@@ -10,18 +10,22 @@ use camdeck_sitemap::model::{BlindSpotEntry, SiteFile};
 use camdeck_sitemap::pose::CameraPose;
 
 use super::badge;
+use super::markers::zoom;
 use crate::sitemap::reach_m;
 use crate::story::site::Site;
 use crate::ui::map::view::frame as framed;
 use crate::ui::story_card::text;
 use crate::ui::theme;
 
-/// Margin around the cameras and the grid, metres.
-const MARGIN_M: f32 = 2.0;
-/// The side of the map when nothing is on it, metres.
-const EMPTY_HALF_M: f32 = 5.0;
+/// The fitted map is never closer than this many metres a side, so one camera (or several at the
+/// same spot) stands in the middle with a usual cone, about 8 m far, in view.
+const MIN_SPAN_M: f32 = 16.0;
+/// Free pixels above the topmost camera, for its glyph and the name of its area, and under the
+/// lowest one, for its name and pill. The sides are kept free by the zoom stack's margin.
+const TOP_PX: f32 = 40.0;
+const BOTTOM_PX: f32 = 64.0;
 /// Corners on the arc of a camera cone.
-pub const CONE_STEPS: usize = 12;
+const CONE_STEPS: usize = 12;
 /// A cone never opens wider than this, degrees (a wider one is no longer convex).
 const MAX_CONE_DEG: f32 = 170.0;
 /// Opacity of the cones.
@@ -46,8 +50,15 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// The transform that shows the box `min..max` (metres) whole inside `rect`.
+    /// The transform that shows the box `min..max` (metres) whole inside `rect`, with room for the
+    /// marker of a camera on its edge.
     pub fn fit(rect: Rect, min: [f32; 2], max: [f32; 2]) -> Self {
+        // On a very low canvas the map keeps at least half of the height.
+        let most = rect.height() * 0.25;
+        let rect = Rect::from_min_max(
+            rect.min + egui::vec2(0.0, TOP_PX.min(most)),
+            rect.max - egui::vec2(0.0, BOTTOM_PX.min(most)),
+        );
         let w = (max[0] - min[0]).max(1.0);
         let h = (max[1] - min[1]).max(1.0);
         let scale = (rect.width() / w).min(rect.height() / h);
@@ -139,48 +150,41 @@ impl Cone {
     }
 }
 
-/// The box (metres) that holds the grid, every camera on the map and the far edge of each cone
-/// drawn by `cone_of`, with a margin. A camera in the tray ([`badge::linked`] is false) is not
-/// drawn, so its made-up place does not stretch the map.
-pub fn bounds(
-    site: &SiteFile,
-    cone_of: impl Fn(&camdeck_sitemap::ViewKey, &CameraPose) -> Option<Cone>,
-) -> ([f32; 2], [f32; 2]) {
-    let mut lo = [f32::INFINITY; 2];
-    let mut hi = [f32::NEG_INFINITY; 2];
-    let mut take = |p: [f32; 2]| {
-        for i in 0..2 {
-            lo[i] = lo[i].min(p[i]);
-            hi[i] = hi[i].max(p[i]);
-        }
-    };
-    let g = &site.grid;
-    if g.w > 0 && g.h > 0 {
-        take(cell_corner(g.origin[0], g.origin[1]));
-        take(cell_corner(
-            g.origin[0] + g.w as i32,
-            g.origin[1] + g.h as i32,
-        ));
-    }
-    let on_map = site
+/// The box (metres) the fitted view holds: every camera on the map and every blind spot the owner
+/// named, at least [`MIN_SPAN_M`] a side. Cones, the seen ground and the blind spots only the
+/// build found do not count: they may run past the edge, and the map does not move when a camera
+/// turns. A camera in the tray ([`badge::linked`] is false) is not drawn, so it does not count.
+pub fn bounds(site: &SiteFile) -> ([f32; 2], [f32; 2]) {
+    let cameras = site
         .cameras
         .iter()
-        .filter(|(view, pose)| badge::linked(site, &view.camera, pose));
-    for (view, pose) in on_map {
-        take(pose.xy.value);
-        if let Some(c) = cone_of(view, pose) {
-            arc(pose, c, reach_m(pose), CONE_STEPS)
-                .into_iter()
-                .for_each(&mut take);
-        }
-    }
-    if !lo[0].is_finite() {
-        return ([-EMPTY_HALF_M; 2], [EMPTY_HALF_M; 2]);
-    }
-    (
-        [lo[0] - MARGIN_M, lo[1] - MARGIN_M],
-        [hi[0] + MARGIN_M, hi[1] + MARGIN_M],
-    )
+        .filter(|(view, pose)| badge::linked(site, &view.camera, pose))
+        .map(|(_, pose)| pose.xy.value);
+    let named = site
+        .blind_spots
+        .iter()
+        .filter(|spot| spot_name(spot).is_some())
+        .flat_map(|spot| &spot.spot.cells)
+        .flat_map(|&(cx, cy)| [cell_corner(cx, cy), cell_corner(cx + 1, cy + 1)]);
+    let (lo, hi) = cameras
+        .chain(named)
+        .map(|p| (p, p))
+        .reduce(|(lo, hi), (p, _)| {
+            (
+                [lo[0].min(p[0]), lo[1].min(p[1])],
+                [hi[0].max(p[0]), hi[1].max(p[1])],
+            )
+        })
+        .unwrap_or_default();
+    let [x, y] = [0, 1].map(|i| (MIN_SPAN_M - (hi[i] - lo[i])).max(0.0) * 0.5);
+    ([lo[0] - x, lo[1] - y], [hi[0] + x, hi[1] + y])
+}
+
+/// The fitted view of `site` on a map of `rect`: its [`bounds`], clear of the zoom stack.
+pub fn fitted(rect: Rect, site: &SiteFile) -> Frame {
+    let (min, max) = bounds(site);
+    let room = rect.shrink2(egui::vec2(zoom::CLEAR_X, theme::space::SM));
+    Frame::fit(room, min, max)
 }
 
 /// The corner of cell `(cx, cy)` with the smallest coordinates, metres.
@@ -245,11 +249,7 @@ fn cone(painter: &egui::Painter, frame: &Frame, pose: &CameraPose, c: Cone, unsu
     let edge = Stroke::new(1.5, colour.gamma_multiply(EDGE_ALPHA));
     let wedge = |reach: f32| {
         let mut pts = vec![frame.to_screen(pose.xy.value)];
-        pts.extend(
-            arc(pose, c, reach, CONE_STEPS)
-                .into_iter()
-                .map(|m| frame.to_screen(m)),
-        );
+        pts.extend(arc(pose, c, reach).into_iter().map(|m| frame.to_screen(m)));
         pts
     };
     let reach = reach_m(pose);
@@ -267,14 +267,14 @@ fn cone(painter: &egui::Painter, frame: &Frame, pose: &CameraPose, c: Cone, unsu
     painter.add(Shape::convex_polygon(wedge(reach * 0.5), fill, edge));
 }
 
-/// The far edge of what a camera sees along `c`: `steps + 1` points, metres, on an arc of
+/// The far edge of what a camera sees along `c`: [`CONE_STEPS`] + 1 points, metres, on an arc of
 /// radius `reach` round the camera, the cone's width capped so the wedge stays convex.
-pub fn arc(pose: &CameraPose, c: Cone, reach: f32, steps: usize) -> Vec<[f32; 2]> {
+fn arc(pose: &CameraPose, c: Cone, reach: f32) -> Vec<[f32; 2]> {
     let apex = pose.xy.value;
     let half = (pose.hfov_deg.value * 0.5).clamp(1.0, MAX_CONE_DEG * 0.5);
-    (0..=steps)
+    (0..=CONE_STEPS)
         .map(|i| {
-            let t = i as f32 / steps as f32;
+            let t = i as f32 / CONE_STEPS as f32;
             let a = (c.yaw_deg + (2.0 * t - 1.0) * half).to_radians();
             [apex[0] + a.sin() * reach, apex[1] + a.cos() * reach]
         })
@@ -314,3 +314,6 @@ pub(super) fn story_ends(
     let toward = story.toward.as_ref().and_then(|k| badge::drawn_at(site, k));
     Some((from, toward))
 }
+
+#[cfg(test)]
+mod tests;

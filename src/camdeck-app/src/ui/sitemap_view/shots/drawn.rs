@@ -4,6 +4,7 @@
 
 use camdeck_geo::ConfidenceLabel;
 use camdeck_geo::{Method, Source};
+use camdeck_sitemap::model::BlindSpotEntry;
 use camdeck_sitemap::pose::CameraPose;
 use eframe::egui::{self, Color32, Pos2, Rect};
 use egui::epaint::{ClippedShape, Shape};
@@ -154,12 +155,15 @@ fn a_spot_the_build_found_is_fainter_than_one_the_owner_named() {
 fn a_picked_blind_spot_without_a_name_gets_its_number() {
     let mut shot = fixture::shot(Scene::Blind, Lang::En);
     let site = shot.state.sitemap.site.as_mut().expect("a built map");
-    let last = site.blind_spots.len();
-    let spot = site.blind_spots.last_mut().expect("a spot");
+    // This one stands between the cameras, so the fitted view shows it without its name too.
+    let is_inside = |s: &BlindSpotEntry| s.name.as_deref() == Some(SPOTS[0].en);
+    let at = site.blind_spots.iter().position(is_inside);
+    let at = at.expect("the spot inside the house");
+    let spot = &mut site.blind_spots[at];
     spot.name = None;
     shot.view.spot = Some(spot.key);
     let (_, shapes) = drawn(shot);
-    let number = format!("Blind spot {last}");
+    let number = format!("Blind spot {}", at + 1);
     let said = words(&shapes);
     assert!(said.iter().any(|(text, _)| *text == number), "no {number}");
 }

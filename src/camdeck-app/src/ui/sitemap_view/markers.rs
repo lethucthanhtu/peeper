@@ -94,9 +94,7 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
     let entries = legend::entries(cx);
     let (rect, foot) = framed::split(ui, whole, &entries);
     let cone = |v: &ViewKey, p: &CameraPose| cx.on_map(v, p).then(|| mark::cone(cx, v, p))?;
-    let (min, max) = canvas::bounds(cx.site, cone);
-    let room = rect.shrink2(Vec2::new(zoom::CLEAR_X, theme::space::SM));
-    let fit = Frame::fit(room, min, max);
+    let fit = canvas::fitted(rect, cx.site);
     let site = zoom::site_key(cx.site);
     let frame = zoom::frame(ui, rect, fit, site);
     let mut focused = None;
@@ -203,9 +201,12 @@ fn blind_spots(
     frame: &Frame,
     mem: &mut ViewState,
 ) -> Vec<(Rect, String)> {
+    let map = ui.max_rect();
     let mut pills = Vec::new();
     for (i, entry) in cx.site.blind_spots.iter().enumerate() {
-        let Some(rect) = spot_rect(frame, &entry.spot.cells) else {
+        // A spot outside the map would take the focus unseen; the side pane lists it.
+        let rect = spot_rect(frame, &entry.spot.cells).filter(|rect| rect.intersects(map));
+        let Some(rect) = rect else {
             continue;
         };
         let id = ui.scope_id().with(("map2d", "spot", entry.key));

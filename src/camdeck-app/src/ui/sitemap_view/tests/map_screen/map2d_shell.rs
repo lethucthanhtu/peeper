@@ -96,7 +96,7 @@ fn the_empty_text_wraps_within_420_px() {
         let state = state_with(2);
         i18n::set_lang(lang);
         let rig = super::rig(state);
-        let body = rig.harness.get_by_label(i18n::t(Key::SmEmptyBody));
+        let body = rig.harness.get_by_label(map2d::empty_body());
         assert!(body.rect().width() <= 420.0 + 0.5, "{:?}", body.rect());
     }
 }

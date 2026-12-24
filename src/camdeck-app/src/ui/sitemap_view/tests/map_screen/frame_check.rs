@@ -35,12 +35,12 @@ fn the_empty_map_says_that_cameras_may_turn_and_only_that_pictures_stay() {
     let said = [
         (
             Lang::En,
-            ["may turn by themselves", "pictures stay on this PC"],
+            ["may turn by themselves", "Pictures stay on this PC"],
             ["Nothing moves", "nothing leaves"],
         ),
         (
             Lang::Vi,
-            ["có thể tự xoay", "hình ảnh không rời khỏi máy tính này"],
+            ["có thể tự xoay", "Ảnh chụp ở lại máy này"],
             ["Không camera nào bị di chuyển", "không có gì rời khỏi"],
         ),
     ];

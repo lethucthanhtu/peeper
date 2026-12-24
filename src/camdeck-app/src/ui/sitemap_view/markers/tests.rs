@@ -1,5 +1,5 @@
 //! The canvas as a whole: zoom and pan from the keyboard and the buttons, the scale bar and its
-//! confidence, and the fitted view holding every camera's cone. Synthetic fixture only.
+//! confidence, and the fitted view holding every camera. Synthetic fixture only.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -12,9 +12,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 use camdeck_geo::{Estimate, Source};
 
-use super::canvas::{self, Cone};
+use super::canvas;
 use crate::i18n;
-use crate::sitemap::reach_m;
 use crate::state::AppState;
 use crate::story::site::Site;
 use crate::ui::sitemap_view::tests::blind_spot;
@@ -140,35 +139,17 @@ fn the_scale_bar_is_hidden_at_low_confidence() {
 }
 
 #[test]
-fn the_fitted_bounds_hold_every_cone() {
-    let state = spatial_map();
-    let Some(site) = state.sitemap.site.as_ref() else {
-        panic!("a built map");
-    };
-    let cone = |_: &camdeck_sitemap::ViewKey, p: &camdeck_sitemap::pose::CameraPose| {
-        Some(Cone {
-            yaw_deg: p.yaw_deg.value,
-            known: true,
-            indoor: false,
-        })
-    };
-    let (min, max) = canvas::bounds(site, cone);
-    let mut seen = 0;
-    for (view, pose) in &site.cameras {
-        let Some(c) = cone(view, pose) else { continue };
-        for [x, y] in canvas::arc(pose, c, reach_m(pose), canvas::CONE_STEPS) {
-            seen += 1;
-            assert!(
-                x >= min[0] - 1e-3 && x <= max[0] + 1e-3,
-                "{x} outside {min:?}..{max:?}"
-            );
-            assert!(
-                y >= min[1] - 1e-3 && y <= max[1] + 1e-3,
-                "{y} outside {min:?}..{max:?}"
-            );
-        }
+fn the_fitted_bounds_hold_every_camera_and_ignore_the_cones() {
+    let mut site = spatial_map().sitemap.site.expect("a built map");
+    let (min, max) = canvas::bounds(&site);
+    assert!(!site.cameras.is_empty());
+    for pose in site.cameras.values_mut() {
+        let [x, y] = pose.xy.value;
+        assert!(x >= min[0] && x <= max[0], "{x} outside {min:?}..{max:?}");
+        assert!(y >= min[1] && y <= max[1], "{y} outside {min:?}..{max:?}");
+        pose.yaw_deg.value += 120.0;
     }
-    assert!(seen > 0, "the fixture has cones");
+    assert_eq!(canvas::bounds(&site), (min, max), "a turned cone");
 }
 
 /// The on-screen box of the map surface.

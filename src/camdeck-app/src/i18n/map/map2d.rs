@@ -46,6 +46,14 @@ words!(
 );
 
 words!(
+    /// What the scan reads, under the headline of the empty map.
+    empty_body,
+    empty_body_in,
+    "Peeper reads pictures from your cameras to guess their position and heading. While the map is open, turning (PTZ) cameras may turn by themselves for a while.",
+    "Peeper quét ảnh từ các camera để đoán vị trí và hướng nhìn. Khi bản đồ đang mở, camera xoay (PTZ) có thể tự xoay một lúc."
+);
+
+words!(
     /// The panel card on the empty map: how the build works.
     how_title,
     how_title_in,
@@ -59,6 +67,14 @@ words!(
     how_auto_in,
     "Starts by itself when a camera is live",
     "Tự bắt đầu khi có camera đang phát"
+);
+
+words!(
+    /// A line of the "How the map is built" card.
+    how_local,
+    how_local_in,
+    "Pictures stay on this PC",
+    "Ảnh chụp ở lại máy này"
 );
 
 words!(
