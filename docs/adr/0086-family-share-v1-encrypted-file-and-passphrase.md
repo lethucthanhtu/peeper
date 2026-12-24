@@ -16,8 +16,9 @@
 STATUS planned one ADR for two items: sign-in by email code, and family share. This ADR covers
 **family share v1 only**. It leaves out:
 
-- **Sign-in by email code.** It has its own decision and will get its own ADR. Nothing here depends
-  on it, and the share file works with no Peeper account at all.
+- **Sign-in by email code.** It has its own decision. **ADR-0087 is reserved for it**, not this
+  ADR (the map auto-scan setting takes ADR-0088). Nothing here depends on it, and the share file
+  works with no Peeper account at all.
 - **The server-backed family** of ADR-0066 (groups, invites, key wraps, signed logs, revocation by
   re-keying). It is not built, and this ADR does not build any part of it.
 - **QR codes and any mobile entry.** Decided out of v1 (decision 1).
@@ -83,7 +84,10 @@ can also decrypt that camera's cloud and SD recordings when they have a route to
 account is still needed for the cloud route, which the file does not carry).
 
 - The sharer ticks, per camera, **Include the camera password**. It is on by default for a camera
-  that has a stored secret and off for one that has none. **(proposed; open question 1)**
+  that has a stored secret and off for one that has none, **except the `ezviz-h8c`, where it is
+  off by default** until a real-device check shows that its code can be changed (S4). While that
+  is unverified, the tick for an H8c carries the line: "Peeper has not verified that this code can
+  be changed. Sharing it may be permanent." **(proposed; open question 1)**
 - A camera shared without its secret imports as `needs_secret`, as a camera does today after a
   Studio import. The sharer then tells the recipient the password another way.
 - Reason for including it: a family camera with no password is a camera the family cannot open,
@@ -128,9 +132,15 @@ file**. That is the same home network, or a VPN or Tailscale that the family alr
   being shared.
 - The file records an address at export time. If the router hands the camera a new address, the
   imported camera fails like any camera whose address changed. A new file fixes it.
-- On export, Peeper shows each host. A host that is not a private, link-local or `.local` name gets
-  a warning: "This camera is reachable from the internet. Whoever opens the file can try it." It
-  warns; it does not block. **(proposed; open question 5)**
+- On export, Peeper shows each host. A host outside the **no-warning list** gets a warning: "This
+  camera is reachable from the internet. Whoever opens the file can try it." It warns; it does not
+  block. **(proposed; open question 5)** The same list drives the import preview.
+- **No-warning list (proposed).** IPv4: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` (RFC 1918),
+  `100.64.0.0/10` (carrier-grade NAT space, which Tailscale uses), `169.254.0.0/16` (link-local) and
+  `127.0.0.0/8` (loopback). IPv6: `fc00::/7` (unique local), `fe80::/10` (link-local) and `::1`.
+  Names: `*.local`, `*.home.arpa` and `*.ts.net` (Tailscale MagicDNS), plus single-label names with
+  no dot, which resolve only on the local network. Every other address or name warns. Tests in S2
+  cover each range and its edges.
 
 ### File format v1 (proposed)
 
@@ -205,21 +215,27 @@ The order matters, so the cheap and unauthenticated checks come before the expen
 
 1. **Size.** Refuse a file over 1 MiB before reading it, and read at most that many bytes plus one
    so a file that grows, or a special file, cannot pass the check.
-2. **Header.** Magic must be `PSH`, else "This is not a Peeper share file". A version above this
-   build's gives "This file was made by a newer Peeper. Update Peeper to open it" and runs no KDF.
-   A version of 0 or an unknown older one is a bad format.
+2. **Header.** Magic must be `PSH`, else `BadFormat` and "This is not a valid Peeper share file".
+   Any version other than 1 returns `UnsupportedVersion(v)` (as `RecoveryRecipient::from_bytes`
+   does) and runs no KDF. The UI shows "This file was made by a newer Peeper. Update Peeper to open
+   it" for a version above 1, and "This share file version is not supported" for version 0.
 3. **KDF bounds.** `KdfParams::validate`: below `FLOOR` is `WeakKdf`, above `CEILING` (256 MiB, 10
    passes, 16 lanes) is `BadFormat`. Both refuse before Argon2id allocates anything.
 4. **Derive and open.** Argon2id on a worker thread with an "Opening the file" state, one run at a
-   time. A wrong passphrase, a changed byte and a truncated tail all fail the tag. The UI shows one
-   message for all three: "Wrong passphrase, or the file is damaged." It must not tell them apart.
+   time. A wrong passphrase, a changed byte in the salt, nonce, body or tag, and a file cut inside
+   the ciphertext (still at least 72 bytes: the 56-byte header plus the 16-byte tag) all fail the
+   tag, and the UI shows one message: "Wrong passphrase, or the file is damaged." It must not tell
+   them apart. A file shorter than 72 bytes never reaches this step: it is `BadFormat` and shows
+   "This is not a valid Peeper share file".
    A file within the ceiling can still cost up to 256 MiB and some seconds once; the user starts
    each run and none runs in the background.
 5. **Parse and validate the payload.** The payload is authenticated but **not trusted**: whoever
    sends a file knows the passphrase, so a hostile sender can craft a valid file. Limits: at most
    64 cameras; `name` and `group` pass `label_ok` (at most 256 bytes, no control or bidi
    characters); every other text field is at most 512 bytes (`MAX_TEXT`) with no control
-   characters; a secret is at most 2048 bytes (`MAX_VALUE_BYTES`); `host` is a bare host name or IP
+   characters. `label_ok` is `pub(super)` inside `record_sync` and `mapper::text_ok` checks length
+   only, so the import code adds the `char::is_control` check itself and S2 shares or widens
+   `label_ok` instead of copying its bidi list; a secret is at most 2048 bytes (`MAX_VALUE_BYTES`); `host` is a bare host name or IP
    with no scheme, user information, path, whitespace or control character (the LAN URL builder
    in `camdeck-lan/src/presets.rs` refuses only `@ / ? #`, so the importer adds the rest); ports 1 to 65535; `main_path` and `sub_path` with no
    credential-style query (`user=`, `password=`, `token=`, ADR-0066 address pinning); a known
@@ -291,10 +307,10 @@ What the owner does instead:
 | Hostile file as a resource attack | Size cap before reading; KDF bounds before any allocation; no compression; typed payload with caps. | One run within the ceiling costs up to 256 MiB and some seconds, started by the user. |
 | Tampering, downgrade of KDF cost, version change | The header is the AAD; a cheaper `m_kib` derives another key and fails the tag. | None found. |
 | Imported camera redirects the user's secrets | Import uses only the file's own secret for that camera. It sends none of the user's credentials. | The camera host receives the file's own password, which the sender chose. |
-| Passphrase seen on screen or in the clipboard | Shown once; never stored; wiped from memory. Copy exists on purpose. | A clipboard manager may keep it. Open question 2 notes auto-clear as a later step. |
+| Passphrase seen on screen or in the clipboard | Shown once; never stored; wiped from memory on a best-effort basis. Copy exists on purpose. | A clipboard manager may keep it. Open question 2 notes auto-clear as a later step. |
 | Recipient's PC compromised | None specific. Same as any saved camera password (DPAPI, ADR-0007). | Same-user threats are out of scope (SECURITY.md). |
 | Recipient's sync forwards the password to the recipient's server | The import screen warns when sync is on. | Easy accounts expose it to the sync operator (ADR-0081). |
-| Recipient shares onward: exports the imported cameras again, or copies the file | None technical. An imported camera is an ordinary camera and can be exported like any other; the file is a bearer. The family-share page shows the reminder card for it too. | The sharer cannot see or stop it. The only control is who gets the file and passphrase, and a password change. |
+| Recipient shares onward: exports the imported cameras again, or copies the file | None technical. An imported camera is an ordinary camera and can be exported like any other; the file is a bearer. Peeper shows the reminder card to whoever exports again, which helps that person remember to change the password, not the original sharer. | The original sharer cannot see or stop it. The only control is who gets the file and passphrase, and a password change. |
 | Sender regrets | None possible. | See "No revocation". |
 
 ## Slices and acceptance tests
@@ -308,10 +324,11 @@ generator and parser.
 - Round trip returns the same plaintext. A wrong passphrase, and a flipped byte in the salt, the
   nonce, the body or the tag, each return `WrongKey`. So does a change of `m_kib`, `t` or `p` to
   another value inside `FLOOR..=CEILING` (the header is the AAD, and the key changes too).
-- A flipped magic returns `BadFormat`. A changed version returns `UnsupportedVersion`. A parameter
-  changed to a value outside the bounds returns `WeakKdf` (below `FLOOR`) or `BadFormat` (above
-  `CEILING`), before Argon2id runs (`KdfParams::validate`). A truncated file and an empty input
-  return `BadFormat`.
+- A flipped magic returns `BadFormat`. Any version byte other than 1 (0, 2, 255) returns
+  `UnsupportedVersion`. A parameter changed to a value outside the bounds returns `WeakKdf` (below
+  `FLOOR`) or `BadFormat` (above `CEILING`), before Argon2id runs (`KdfParams::validate`). An empty
+  input and a file shorter than 72 bytes return `BadFormat`. A file of 72 bytes or more cut inside
+  the ciphertext returns `WrongKey`, and the UI shows the same message as a wrong passphrase.
 - Version 2 returns `UnsupportedVersion` and runs no Argon2id (the test counts calls).
 - `m_kib` of `CEILING + 1` returns `BadFormat` in under a second with no large allocation. A
   below-floor `t` returns `WeakKdf`.
@@ -338,16 +355,23 @@ plan an import against a `Config`.
   **Already added** and two new. A Replace on the shared login updates the password of all
   matching cameras.
 - A host with a space, a tab, a newline or another control character is refused.
+- Public-host warning: no warning for `10.1.2.3`, `172.16.0.1`, `172.31.255.254`, `192.168.1.10`,
+  `100.64.0.1`, `100.127.255.254`, `169.254.1.1`, `127.0.0.1`, `fd12::1`, `fe80::1`, `::1`,
+  `cam.local`, `nas.home.arpa`, `host.tail1234.ts.net` and `cam1`; a warning for `8.8.8.8`,
+  `172.32.0.1`, `100.128.0.1`, `192.169.0.1`, `2001:db8::1` and `cam.example.com`.
 - Rows fail with a reason for: a `bridge:` provider, a host with a scheme or user information, port
   0, a text over 512 bytes, a control or bidi character, a path with `password=`, an unknown
   preset, a secret over 2048 bytes, a 65th camera. The other rows still import.
 - Every imported camera gets a fresh id; two imports of one file give two different sets.
 - A failing config save removes the secrets just written. An unavailable store imports with
   `needs_secret` set.
-- A cargo-fuzz target in `fuzz/fuzz_targets/` (proptest is not in the repo), `fuzz_share_file`,
-  feeds random bytes through the header check and the KDF bounds, and random JSON through the
-  payload parse and the import plan, and never panics. It does not run Argon2id, which is too slow
-  per input.
+- Parser corpus tests, not a fuzz target (proptest is not in the repo, and `fuzz/Cargo.toml` keeps
+  `camdeck-sync` and `camdeck-app` out of the fuzz build on purpose). Two `tests/parser_corpus.rs`
+  files, in the pattern the other crates use: one in `camdeck-sync` runs random and mutated bytes
+  through the header check and the KDF bounds; one in `camdeck-app` runs random and mutated JSON
+  through the payload parse and the import plan. Both must never panic. Neither runs Argon2id,
+  which is too slow per input. If the owner later wants a real fuzz target, the payload types and
+  plan must first move to a crate the fuzz workspace already depends on.
 
 **S3. Export screen.** Settings page **Family share**, **Share cameras**: LAN cameras with a tick
 and a secret choice, a cloud camera greyed with "Share it in the vendor's app", the passphrase shown
@@ -368,6 +392,15 @@ passphrase field, working state, preview with untick and Replace, Confirm, resul
   network imports; both cameras open live view; PC 1 then changes a camera password and exports
   again; PC 2 imports, ticks Replace, and the camera opens. This is not a critical feature, but the
   release gate (ADR-0080) asks for the same evidence kind.
+- **H8c code change (owner-attended; needs the owner's own `ezviz-h8c` and the EZVIZ app, so an
+  agent cannot run it).** The check tries to change the verification code in the EZVIZ app, then
+  records: whether it can be changed, whether the LAN stream opens with the new code, and whether
+  the old code stops working. It also records what happens to encrypted recordings. Until this
+  check is done, an H8c is shared with its password off by default and the warning line above. If
+  the code **cannot** be changed, the product says so on the H8c export screen and in the user
+  guide: "This code cannot be changed, so sharing it cannot be undone. Share it only with people
+  you trust with this camera for good." It does not offer a revocation tip for the H8c. If it
+  **can**, the H8c default becomes the same as other cameras (a follow-up edit to this ADR).
 
 **S5. Docs.** `docs/user-guide.md` (how to share, how to pass the passphrase, what to do when
 someone should lose access), `docs/features.md` (the Family share row), STATUS. `PRIVACY.md` needs
@@ -394,9 +427,11 @@ export or import).
 Each has a recommended answer; the owner answers "1A 2A".
 
 1. **Include camera passwords by default?**
-   - A (recommended): yes per camera, on when a secret is stored, with the warning line (and the
-     extra H8c line: the code also decrypts that camera's recordings).
-   - B: off by default, the sharer ticks. Safer, but the common case needs an extra step and a
+   - A (recommended): included by default per camera when a secret is stored, with the warning
+     line, but **off by default for `ezviz-h8c`** until it is verified that its code can be
+     changed (S4, owner-attended). The H8c line also says the code decrypts that camera's
+     recordings.
+   - B: off by default for every camera, the sharer ticks. Safer, but the common case needs an extra step and a
      password sent by another message.
 2. **Passphrase: generated only, or typed too?**
    - A (recommended): generated only. Strongest and simplest; no entropy rules to get wrong. The
@@ -413,7 +448,7 @@ Each has a recommended answer; the owner answers "1A 2A".
 4. **Share more than cameras in v1** (preset names and schedules, areas, the map)?
    - A (recommended): no. v1 is cameras, groups and secrets. A later `schema` adds the rest.
    - B: add preset names and schedules now. More value, a bigger payload to validate and test.
-5. **A host that is not a private address on export.**
+5. **A host outside the no-warning list (private, Tailscale, link-local, local names) on export and import.**
    - A (recommended): warn and allow.
    - B: refuse to export it.
 6. **File extension and association.**
