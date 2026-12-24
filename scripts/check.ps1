@@ -38,6 +38,9 @@ if ($E2E) {
 
 # Cheap and git-only, so it runs before any cargo step. Baseline: scripts\file-size-baseline.txt.
 Invoke-Step 'file size' { & (Join-Path $PSScriptRoot 'check-file-size.ps1') }
+# fuzz/ is its own workspace, so a version bump leaves its lock file behind and only the Security
+# workflow would notice. Fix: cargo update --workspace --manifest-path fuzz/Cargo.toml
+Invoke-Step 'fuzz lock file' { cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml | Out-Null }
 Invoke-Step 'fmt' { cargo fmt --all -- --check }
 Invoke-Step 'clippy' { cargo clippy --workspace --all-targets --all-features -- -D warnings }
 Invoke-Step 'typos' { typos }

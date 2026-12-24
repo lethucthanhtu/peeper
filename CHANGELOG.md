@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: the 2D map now fills its frame and no longer shifts when a camera turns, and the empty Map shows its frame, a legend and what a scan reads.
 
 ### Fixed
+- Security CI: refreshed `fuzz/Cargo.lock` after the version bumps, and `scripts/check.ps1` now stops when it is stale.
+- Installer check: the list of checked files now shows full names when the build folder is given by its short Windows name.
 - Map: Esc closes the Map again when a scan or a map build starts while the "Forget learned paths" question is open or while you are placing a camera by hand.
 - Map: the empty Map now says that cameras that can turn may turn by themselves while it is open, the area chips are hidden while a failed re-scan shows its banner, and a scan that failed with no result says so.
 - Map: on the 2D map, your answer to "Is this camera indoors or outdoors?" is now kept. It shows as yours right away, is still there after a restart or a new map build, can be undone, and does not change what the map says about your other cameras.
