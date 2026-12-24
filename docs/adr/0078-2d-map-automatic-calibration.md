@@ -446,8 +446,8 @@ Rules (owner decision 2 = A):
 | M2D-00 | Approved mockup | The owner has approved 13 frames (7 main, 5 edge, an index) from a messy seeded demo site, this ADR and this list | Owner OK recorded (2026-12-13); frame PNGs stored outside the repo; the mockup is the artifact | S0 | none |
 | M2D-01 | Gate harness | One command (`map_eval --gates`, section 5d) prints every gate with its abstention rate, class (G/I) and baseline, runs the G and I runners, and exits non-zero on a FAIL. Unbuilt gates print NOT BUILT | Test with a seeded failing case that the exit code is non-zero; CI job runs the command on held-out seeds (I gates in the nightly job if over the time limit in 5d) | S0 | M2D-28 to M2D-32 |
 | M2D-02 | One metric canvas | The Map is always the top-down canvas; no sketch frame, no "area sketch" wording | Screenshot vs frames "empty" and "placed" | S1 | M2D-00 |
-| M2D-03 | Scale bar, zoom, pan, fit, readable labels | A scale bar is shown; cones are not clipped; camera names have a halo and do not overlap | Screenshot; keyboard zoom test | S1 | M2D-02 |
-| M2D-04 | Confidence badge and one-tap correction | Every fact shows Good/Fair/Low and its source; one tap confirms or changes it | Screenshot per badge state; test that an owner edit wins | S1 | M2D-02 |
+| M2D-03 | Scale bar, zoom, pan, fit, readable labels | A scale bar is shown; cones are cut at the edge of the map, as in the mockup; camera names have a halo and do not overlap | Screenshot; keyboard zoom test | S1 | M2D-02 |
+| M2D-04 | Confidence badge and one-tap correction | Every fact shows Good/Fair/Low and its source; one tap confirms or changes it. Field of view and Reach: the tap comes in a later slice of its own (amendment 2026-12-24) | Screenshot per badge state; test that an owner edit wins | S1 | M2D-02 |
 | M2D-05 | Build without calibration questions | The map builds by itself; no heading, height, distance, inside/outside, scale or north prompt can appear | UI test: no calibration-question state is reachable; the build starts when cameras are live. The scan progress line (M2D-16) asks nothing and has its own tests | S1 | M2D-02 |
 | M2D-06 | Unlinked tray | Unlinked cameras sit beside the map with a reason, not in a fake row | Screenshot "low confidence" | S1 | M2D-02 |
 | M2D-07 | Inside/outside label | Each camera shows an inside/outside icon, word and badge; "Unsure" is neutral. Before S6 it uses only the existing guess | Screenshot; mount accuracy test | S1 | M2D-04 |
@@ -534,3 +534,9 @@ The owner changed decision 1: every PTZ camera turns by itself when the map is b
 - `ScanEvent::Start` carries its origin. A start from the scan dialog still needs the session's approval; a start from the map does not. All other start checks apply to both.
 - The empty frame of the mockup has no consent card any more. The scan shows as progress.
 - The owner also decided that walls are estimated from the PTZ scan with the existing 3D wall code and drawn dashed. That is slice S6. It needs the newest finished scan of each camera, so that one is kept.
+
+## Amendment 2026-12-24: the owner accepts three differences of S1
+
+- **Cones.** A view cone is cut at the edge of the map, as the mockup draws it. M2D-03 said "cones are not clipped"; it now follows the mockup.
+- **Field of view and Reach.** They have no Confirm or Change in S1. A later slice of its own adds them, with a place to save the owner's answer. Until then the rule in section 3 (one tap on every fact) does not hold for these two.
+- **Empty map.** It gets no extra buttons ("Start scan", "Place by hand"). The map starts to build by itself.

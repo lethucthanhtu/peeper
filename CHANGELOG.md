@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: on the 2D map, your own answers are marked "Owner" instead of "By you", a card says why indoors or outdoors matters and what your answer changed, the question opens where it covers no camera or area name when there is room, and the Undo note has two lines.
 - Map: the 2D map now fills its frame and no longer shifts when a camera turns, and the empty Map shows its frame, a legend and what a scan reads.
 
+### Removed
+- Map: the 3D map is dropped. You can no longer build or open a 3D map from the Map screen; the 2D map stays and builds by itself.
+
 ### Fixed
 - Security CI: refreshed `fuzz/Cargo.lock` after the version bumps, and `scripts/check.ps1` now stops when it is stale.
 - Installer check: the list of checked files now shows full names when the build folder is given by its short Windows name.

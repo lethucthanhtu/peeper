@@ -166,7 +166,8 @@ The build says or draws these differently from the mockup on purpose.
   fact, and so does M2D-04, which belongs to S1. The app stores no owner answer for either: the
   field of view comes from the camera, a table or a default, and reach is computed from the other
   facts. In the slice table, S3 covers the lens field of view, which is a better measured value and
-  not an owner's answer. No slice covers an owner's answer for the field of view or for Reach.
+  not an owner's answer. The owner accepted this on 2026-12-24: Confirm and Change for these two
+  come in a later slice of their own.
 - **The Garden marker says "Fair" in `e-low`, not "Low".** The pill says how sure the place is, and
   the place is Fair in the mockup's own card too. The rough field of view and reach show in their
   rows and in the dashed cone.
@@ -178,7 +179,8 @@ The build says or draws these differently from the mockup on purpose.
   starts by itself and asks for no consent (ADR-0078 sections 3 and 4). So these are left out: the
   titles "Before you scan" and "Allow cameras to turn", "Fixed cameras need no approval",
   "Turning stays off until you allow each camera ...", the consent rows, "5-15 seconds", and the
-  buttons "Start scan" and "Place by hand". The card "How the map is built" stands there instead.
+  buttons "Start scan" and "Place by hand". The owner accepted this on 2026-12-24: nothing is added.
+  The card "How the map is built" stands there instead.
   The second sentence under the title changes with it. The mockup says "If you allow it, a turning (PTZ)
   camera scans for another 5–15 seconds." The build says "While the map is open, turning (PTZ)
   cameras may turn by themselves for a while." ("Khi bản đồ đang mở, camera xoay (PTZ) có thể tự
@@ -245,8 +247,8 @@ The build says or draws these differently from the mockup on purpose.
   wall.
 - **A built map has a faint brown tint on its ground.** It marks the blind spots the build found,
   the ground no camera sees.
-- **Cones are cut at the edge of the map.** The mockup does the same, while M2D-03 in ADR-0078 says
-  "cones are not clipped". The first view fits the cameras and the named blind spots, not the
+- **Cones are cut at the edge of the map.** The mockup does the same, and M2D-03 in ADR-0078 says so
+  since 2026-12-24. The first view fits the cameras and the named blind spots, not the
   cones. Zooming out shows the cones whole.
 - **A blind spot without a name may lie outside the first view.** It then has no box on the map, but
   the side pane lists it. Once it has a name, the first view includes it.

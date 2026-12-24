@@ -109,17 +109,18 @@ build and an unsigned iOS build, and neither has a recorded test on a real phone
 | Map as released: area sketch and built map ([ADR-0069](adr/0069-every-camera-on-the-site-map.md), [ADR-0071](adr/0071-wall-and-corner-placement.md)) | Released; replaced on `main` by the next row | Not checked | Not yet | Not yet |
 | 2D map on one canvas ([ADR-0070](adr/0070-one-map-screen.md), [ADR-0078](adr/0078-2d-map-automatic-calibration.md)) | On main (not released), in every build | Not checked | Not yet | Not yet |
 | Automatic look-around of PTZ cameras while the Map is open ([ADR-0078](adr/0078-2d-map-automatic-calibration.md)) | On main (not released); not tested on a real camera | Not checked | Not yet | Not yet |
-| 3D build of the map ([ADR-0067](adr/0067-map-placement-cues-and-weighted-solve.md), [ADR-0073](adr/0073-3d-site-map.md)) | Released; on `main`: Preview build only, see below | Not checked | Not yet | Not yet |
+| 3D build of the map ([ADR-0067](adr/0067-map-placement-cues-and-weighted-solve.md), [ADR-0073](adr/0073-3d-site-map.md)) | Released; dropped from the next release, see below | Not checked | Not yet | Not yet |
 | Walls found automatically for the 2D map | Not yet | – | Not yet | Not yet |
 | Set a known distance between two cameras | Released | Not checked | Not yet | Not yet |
 | Confirm or change a camera's position and direction ([ADR-0078](adr/0078-2d-map-automatic-calibration.md)) | On main (not released) | Not checked | Not yet | Not yet |
 
-**The 3D build changes with the next release.** In `v0.5.50` any user can start it from the
+**The 3D build is dropped from the next release** (owner, 2026-12-24). In `v0.5.50` any user can start it from the
 Map, if the PC passes the hardware check and is not on battery, a 2D map is already built and
 the map file can be written. On `main` a normal build drops the start command
 ([`preview.rs`](../src/camdeck-app/src/state/preview.rs)); only a `preview` build accepts it.
 The screens that started and showed the 3D map are also gone from `main`, so even a `preview`
-build has no button for it today. If nothing changes, users lose the 3D map when they update.
+build has no button for it today. Users lose the 3D map when they update; the 2D map stays. The
+release notes say so.
 
 ### Account and sync
 
