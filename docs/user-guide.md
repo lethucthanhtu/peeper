@@ -1532,7 +1532,7 @@ The map is drawn in relative coordinates, not on a street map.
   wedge with a dashed edge and a hatch lies under its cone. It is measured from the home direction
   of the camera, so it can reach further to one side, and shows what the camera saw while it
   turned, edge to edge: its field of view is already inside it. A live heading moves the cone only,
-  not the wedge. When the camera's place or its home direction is rough, the wedge has no hatch.
+  not the wedge. When the camera's place or its home direction is only a guess, the wedge has no hatch.
   When the range is rough or unknown there is no wedge, and the camera card says "Turning range: unknown".
 - **Blind spots:** Places no camera covers are drawn as "Drawn blind spot" boxes. The side panel
   lists them with their size. Type a name in **Name this spot** to keep it.

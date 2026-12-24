@@ -51,8 +51,8 @@ pub(super) struct TurnRange {
     span_deg: f32,
     /// How far the camera sees, metres.
     reach: f32,
-    /// Neither the reach in metres nor the home heading is rough. Otherwise only the edge and a
-    /// faint fill are drawn.
+    /// Neither the reach in metres is rough nor the home heading a guess
+    /// (`SiteFile::heading_guessed`). Otherwise only the edge and a faint fill are drawn.
     sure: bool,
 }
 
@@ -63,7 +63,8 @@ pub(super) fn ranges(cx: &Ctx) -> Vec<TurnRange> {
     });
     home.filter_map(|(view, pose)| {
         let range = known(cx.site, &view.camera)?;
-        let rough = canvas::unsure(cx.site, pose) || pose.yaw_deg.label() == ConfidenceLabel::Low;
+        let guessed = cx.site.heading_guessed(&view.camera, pose.yaw_deg.source);
+        let rough = canvas::unsure(cx.site, pose) || guessed;
         Some(TurnRange {
             apex: pose.xy.value,
             from_deg: pose.yaw_deg.value + range.from_deg,

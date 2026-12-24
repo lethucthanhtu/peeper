@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use camdeck_geo::Estimate;
+use camdeck_geo::{Estimate, Method, Source};
 use camdeck_sitemap::ViewKey;
 use camdeck_sitemap::pose::PoseState;
 use eframe::egui::{self, pos2, vec2};
@@ -210,29 +210,54 @@ fn hatched(state: AppState) -> usize {
     shapes.iter().filter(of_the_hatch).count()
 }
 
-#[test]
-fn a_rough_reach_or_heading_leaves_the_hatch_out() {
-    let sure = || {
-        let mut state = scanned(-60.0, 30.0);
-        let site = state.sitemap.site.as_mut().expect("a built map");
-        site.scale = Estimate {
-            cov: 0.0025,
-            ..site.scale
-        };
-        for pose in site.cameras.values_mut() {
-            pose.height_m.cov = 0.01;
-            pose.yaw_deg.source = camdeck_geo::Source::OwnerSet;
-        }
-        state
+/// The map with a sure reach (scale and height) and Gate's home heading set to `yaw`, `cov` and
+/// `source`.
+fn with_heading(yaw: f32, cov: f32, source: Source) -> AppState {
+    let mut state = scanned(-60.0, 30.0);
+    let site = state.sitemap.site.as_mut().expect("a built map");
+    site.scale = Estimate {
+        cov: 0.0025,
+        ..site.scale
     };
+    for pose in site.cameras.values_mut() {
+        pose.height_m.cov = 0.01;
+        pose.yaw_deg = Estimate {
+            value: yaw,
+            cov,
+            source,
+        };
+    }
+    state
+}
+
+#[test]
+fn a_rough_reach_leaves_the_hatch_out() {
+    let measured = Source::Auto(Method::SharedFeatures);
     let rough = || {
-        let mut state = sure();
+        let mut state = with_heading(90.0, 4.0, measured);
         state.sitemap.site.as_mut().expect("a built map").scale.cov = 1.0;
         state
     };
-    assert!(hatched(sure()) > 3);
+    assert!(hatched(with_heading(90.0, 4.0, measured)) > 3);
     assert_eq!(drawn(rough()).len(), 1, "still drawn");
     assert_eq!(hatched(rough()), 0);
+}
+
+#[test]
+fn a_guessed_heading_leaves_the_hatch_out_whatever_the_compass_says() {
+    // 120 degrees with 2 degrees of sigma is Good by relative sigma; the map only guessed it.
+    let guess = Source::Auto(Method::Transit);
+    let state = with_heading(120.0, 4.0, guess);
+    assert_eq!(drawn(state.clone()).len(), 1, "still drawn");
+    assert_eq!(hatched(state), 0);
+}
+
+#[test]
+fn a_measured_heading_near_north_keeps_the_hatch() {
+    // 2 degrees with 2 degrees of sigma is Low by relative sigma; the camera was measured.
+    for source in [Source::Auto(Method::SharedFeatures), Source::OwnerSet] {
+        assert!(hatched(with_heading(2.0, 4.0, source)) > 3, "{source:?}");
+    }
 }
 
 #[test]

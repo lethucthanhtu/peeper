@@ -215,7 +215,7 @@ The build says or draws these differently from the mockup on purpose.
   mockup's ranges, 180° for Gate and 140° for Garden. The range is the extent of picture edges, so
   the field of view is already inside it. With low confidence or no range there is no wedge, and the
   camera card says "Turning range: unknown" ("Phạm vi xoay: chưa rõ"). When the position or the
-  home heading is rough, the wedge has no hatch.
+  home heading is only a guess, the wedge has no hatch.
   The legend row "PTZ sweep range" shows only when a wedge is drawn. The card has a row "Turning
   range" ("about 120°") with its confidence and Auto, and no **Confirm** or **Change**: the
   value is what the camera saw in the last scan and nothing in the model takes an answer from the

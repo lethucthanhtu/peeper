@@ -38,7 +38,8 @@ impl SiteFile {
         });
     }
 
-    fn heading_guessed(&self, cam: &CameraKey, source: Source) -> bool {
+    /// Whether a heading of `cam` that came from `source` is a guess.
+    pub fn heading_guessed(&self, cam: &CameraKey, source: Source) -> bool {
         match source {
             Source::Auto(Method::Transit) => true,
             Source::Default => *cam != self.origin.camera,
