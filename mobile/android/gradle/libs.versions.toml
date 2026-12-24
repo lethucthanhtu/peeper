@@ -10,6 +10,12 @@ coroutines = "1.9.0"
 jna = "5.15.0"
 junit = "4.13.2"
 robolectric = "4.14.1"
+# The android-all jars Robolectric 4.14.1 loads, one per Android level; see app/build.gradle.kts.
+# sdk34 is the level the tests run on (@Config(sdk = [34])). sdk35 is the app's targetSdk, whose jar
+# Robolectric also loads for the system resources. Change them together with robolectric, the tests'
+# sdk and targetSdk: each Robolectric release maps a level to one build (here, preinstrumented i7).
+robolectricAndroidAllSdk34 = "14-robolectric-10818077-i7"
+robolectricAndroidAllSdk35 = "15-robolectric-12650502-i7"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -28,6 +34,8 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 junit = { module = "junit:junit", version.ref = "junit" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+robolectric-android-all-sdk34 = { module = "org.robolectric:android-all-instrumented", version.ref = "robolectricAndroidAllSdk34" }
+robolectric-android-all-sdk35 = { module = "org.robolectric:android-all-instrumented", version.ref = "robolectricAndroidAllSdk35" }
 androidx-compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
 androidx-compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 

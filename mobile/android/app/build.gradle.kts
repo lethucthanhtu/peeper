@@ -115,6 +115,26 @@ android {
     }
 }
 
+// Robolectric downloads its android-all jars itself at test run time, outside Gradle, so it has no
+// dependency cache and no retry, and one refused download fails every Robolectric test. Resolve the
+// jars through Gradle instead (cached by setup-java's Gradle cache, retried by Gradle) and tell
+// Robolectric to read them from a local directory and never go online.
+// One configuration per jar: both are the same module, and one configuration would keep only the
+// newest version.
+val robolectricAndroidAll = listOf(libs.robolectric.android.all.sdk34, libs.robolectric.android.all.sdk35).map { jar ->
+    configurations.detachedConfiguration(dependencies.create(jar.get())).apply { isTransitive = false }
+}
+val robolectricJarsDir = layout.buildDirectory.dir("robolectric-android-all")
+val prepareRobolectricJars by tasks.registering(Sync::class) {
+    from(robolectricAndroidAll)
+    into(robolectricJarsDir)
+}
+tasks.withType<Test>().configureEach {
+    inputs.files(prepareRobolectricJars).withPropertyName("robolectricAndroidAll")
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricJarsDir.get().asFile.absolutePath)
+}
+
 dependencies {
     implementation(project(":core"))
 
