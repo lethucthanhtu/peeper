@@ -64,13 +64,13 @@ fn a_camera_in_the_tray_does_not_stretch_the_map() {
     let Some(mut site) = state.sitemap.site.clone() else {
         panic!("a built map");
     };
-    let before = canvas::bounds(&site, |_, _| None);
+    let before = canvas::bounds(&site);
     for (view, pose) in &mut site.cameras {
         if view.camera != site.origin.camera {
             pose.xy.value = [500.0, 500.0];
         }
     }
-    assert_eq!(canvas::bounds(&site, |_, _| None), before);
+    assert_eq!(canvas::bounds(&site), before);
 }
 
 #[test]
