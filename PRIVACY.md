@@ -53,38 +53,39 @@ sent anywhere for detection.
 
 #### Learned paths
 
-Story tracking is off until you turn it on in Settings. While it is off, Peeper keeps
-no tracks or stories and learns no paths. While it is on:
+Story tracking is off until you turn it on in Settings. While it is off, Peeper keeps no tracks or
+stories and learns no paths. While it is on:
 
 - **What it uses:** the boxes that local detection on this PC draws around people, vehicles and
   animals. From them Peeper follows each one through a camera's view (a track) and notes when one
   leaves a view and may have shown up on another camera (a story).
 - **What stays in memory:** tracks and stories. Peeper never writes them to disk. It drops each
-  one after about 10 minutes at most while the cameras are being analysed. If analysis stops, the
-  last ones can stay in memory until it runs again. Turning story tracking off or closing Peeper
-  drops them all.
+  one after about 10 minutes at most while its camera is being analysed. When a camera is no longer
+  analysed, its last ones can stay in memory until it is analysed again. Turning story tracking
+  off or closing Peeper drops them all.
 - **Clothing colours:** not used by default. If `story_appearance` is turned on in `config.toml`,
-  Peeper also compares the colours of people to tell them apart. These too stay in memory only.
-- **What predictions use:** the counts described below and the time since someone left a view.
-  From these Peeper works out which camera they may reach next and when. A prediction is a guess
-  from past counts. It is not saved.
+  Peeper also compares the colours of people to tell them apart, on live video and in the pictures
+  it takes to build the 2D map. These colours stay in memory only.
+- **What predictions use:** the counts described below, the zone where someone left a view, and the
+  time since then. From these Peeper works out which camera they may reach next and when. A
+  prediction is a guess from past counts. It is not saved.
 
 Peeper writes the counts to `learned.json` in the `sitemap` folder of the data folder, so that it
 still knows the usual paths after a restart.
 
-- **What it holds:** the zones learned for each camera view, with how often a track started or
-  ended there; how many times someone or something moved between two zones, counted by travel time
-  in 1-second steps; and, for each exit zone, how many times a track ended there and where it
-  probably went: left the site, indoors, standing still, or into a blind spot.
+- **What it holds:** the ids of your cameras; the zones learned for each camera view, with how
+  often a track started or ended there; how many times someone or something moved between two
+  zones, counted by travel time in 1-second steps; and, for each exit zone, how many times a track
+  ended there and where it probably went: left the site, indoors, or standing still.
 - **What it never holds:** no person or track ids, no appearance data, no time stamps or time
   of day, and no pictures. It cannot tell who walked or when.
 - **Where it goes:** nowhere. It stays on this PC and is not synced, not sent and not read by
   MCP.
 - **How to wipe it:** turn story tracking off, which deletes the file. Press **Forget learned
   paths** on the Map toolbar to delete it and reset what the map has learned so far. Remove a
-  camera, which drops that camera's zones and counts (a camera removed while
-  learning was off is dropped the next time it starts). A file that is locked when you wipe it
-  is deleted again a minute later.
+  camera, which drops that camera's zones and counts (a camera removed while Peeper was closed is
+  dropped the next time Peeper starts with story tracking on). A file that is locked when you wipe
+  it is deleted again a minute later.
 
 If you use **Import from EZVIZ Studio**, Peeper reads that app's profile from your user folders
 to copy the camera list. It does this only when you start the import.
