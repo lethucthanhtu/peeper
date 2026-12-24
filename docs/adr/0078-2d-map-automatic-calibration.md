@@ -165,7 +165,7 @@ Decimal numbers on the map go through one formatter: a comma in Vietnamese, a do
 
 Rules:
 - The build starts by itself once cameras are live. PTZ cameras that are due are scanned first (section 4); the build itself only reads pictures. It runs again when the camera set changes, or at 10:00 when the stills were taken at night (existing `daylight.rs`). The "Build map" click, the sweep checkbox and every build question go away.
-- Every fact carries a badge (Good/Fair/Low plus source) with a "why" tooltip. Correction is optional and takes one tap: Confirm or Change on the badge. An owner edit becomes source `owner` and wins.
+- Every fact carries a badge (Good/Fair/Low plus source) with a "why" tooltip. Correction is optional and takes one tap: Confirm or Change on the badge (not yet for Field of view and Reach, see the amendment of 2026-12-24). An owner edit becomes source `owner` and wins.
 - **Never asked (calibration prompts):**
   - heading, or "which way it looks";
   - height, or distance between cameras;
@@ -535,8 +535,10 @@ The owner changed decision 1: every PTZ camera turns by itself when the map is b
 - The empty frame of the mockup has no consent card any more. The scan shows as progress.
 - The owner also decided that walls are estimated from the PTZ scan with the existing 3D wall code and drawn dashed. That is slice S6. It needs the newest finished scan of each camera, so that one is kept.
 
-## Amendment 2026-12-24: the owner accepts three differences of S1
+## Amendment 2026-12-24: the owner's answers on S1, 3D and walls
 
 - **Cones.** A view cone is cut at the edge of the map, as the mockup draws it. M2D-03 said "cones are not clipped"; it now follows the mockup.
 - **Field of view and Reach.** They have no Confirm or Change in S1. A later slice of its own adds them, with a place to save the owner's answer. Until then the rule in section 3 (one tap on every fact) does not hold for these two.
 - **Empty map.** It gets no extra buttons ("Start scan", "Place by hand"). The map starts to build by itself.
+- **3D map.** It is dropped from the next release, not only paused. The code stays behind `preview`, and ADR-0073 is not continued.
+- **Walls.** Finding walls automatically is stopped, because a small error in the camera angle gives false walls. M2D-20 and the wall part of S6 are not planned. If walls come later, the user draws them by hand.
