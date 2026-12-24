@@ -1,5 +1,6 @@
 //! The maths behind a camera heading on the map: a heading to a screen point, to the whole degrees
-//! the owner reads and to a compass point. No drawing and no egui state, so it is all unit tested.
+//! the owner reads and to a way on the map (up, right). No drawing and no egui state, so it is all
+//! unit tested.
 //!
 //! A heading is in degrees clockwise from map up (0 = up, 90 = right), the same convention as the
 //! camera cones: the direction on the site plane is `(sin, cos)` with +y up.
@@ -14,49 +15,35 @@ pub fn tip(centre: Pos2, deg: f32, len: f32) -> Pos2 {
     Pos2::new(centre.x + a.sin() * len, centre.y - a.cos() * len)
 }
 
+/// The heading from `centre` to the screen point `to`, degrees: the way back from [`tip`].
+pub fn towards(centre: Pos2, to: Pos2) -> f32 {
+    let d = to - centre;
+    d.x.atan2(-d.y).to_degrees()
+}
+
 /// A heading as the whole degrees the owner reads and types, 0 to 359.
 pub fn shown_deg(yaw: f32) -> u16 {
     let whole = wrap_deg(yaw).round() as i32;
     whole.rem_euclid(360) as u16
 }
 
-/// The eight compass points, for a heading said in words.
+/// Which way on the map, for a heading said in words. The map does not know where north is, so
+/// these are never compass points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Compass {
-    /// Map up.
-    North,
-    /// Up and right.
-    NorthEast,
-    /// Right.
-    East,
-    /// Down and right.
-    SouthEast,
-    /// Down.
-    South,
-    /// Down and left.
-    SouthWest,
-    /// Left.
-    West,
-    /// Up and left.
-    NorthWest,
+pub enum Way {
+    Up,
+    Right,
+    Down,
+    Left,
 }
 
-impl Compass {
-    /// The compass point nearest to the heading `deg`; each point covers 45 degrees around its
-    /// own heading, so 22 degrees is still north and 23 is north-east.
+impl Way {
+    /// The way nearest to the heading `deg`; each covers 90 degrees around its own heading, so 44
+    /// degrees is still up and 45 is right.
     pub fn of(deg: f32) -> Self {
-        const ALL: [Compass; 8] = [
-            Compass::North,
-            Compass::NorthEast,
-            Compass::East,
-            Compass::SouthEast,
-            Compass::South,
-            Compass::SouthWest,
-            Compass::West,
-            Compass::NorthWest,
-        ];
-        let sector = ((wrap_deg(deg) + 22.5) / 45.0).floor() as usize;
-        ALL[sector % ALL.len()]
+        const ALL: [Way; 4] = [Way::Up, Way::Right, Way::Down, Way::Left];
+        let quarter = ((wrap_deg(deg) + 45.0) / 90.0).floor() as usize;
+        ALL[quarter % ALL.len()]
     }
 }
 
@@ -79,6 +66,14 @@ mod tests {
     }
 
     #[test]
+    fn towards_undoes_tip() {
+        for deg in [0.0, 45.0, 90.0, 179.0, -90.0] {
+            let to = tip(at(10.0, 10.0), deg, 50.0);
+            assert!(near(towards(at(10.0, 10.0), to), deg), "{deg}");
+        }
+    }
+
+    #[test]
     fn shown_degrees_are_whole_and_never_negative() {
         assert_eq!(shown_deg(0.0), 0);
         assert_eq!(shown_deg(-90.0), 270);
@@ -90,24 +85,20 @@ mod tests {
     }
 
     #[test]
-    fn compass_points_sit_on_their_headings() {
-        assert_eq!(Compass::of(0.0), Compass::North);
-        assert_eq!(Compass::of(45.0), Compass::NorthEast);
-        assert_eq!(Compass::of(90.0), Compass::East);
-        assert_eq!(Compass::of(135.0), Compass::SouthEast);
-        assert_eq!(Compass::of(180.0), Compass::South);
-        assert_eq!(Compass::of(225.0), Compass::SouthWest);
-        assert_eq!(Compass::of(270.0), Compass::West);
-        assert_eq!(Compass::of(315.0), Compass::NorthWest);
-    }
-
-    #[test]
-    fn compass_edges_and_wrap() {
-        assert_eq!(Compass::of(22.0), Compass::North);
-        assert_eq!(Compass::of(23.0), Compass::NorthEast);
-        assert_eq!(Compass::of(337.0), Compass::NorthWest);
-        assert_eq!(Compass::of(338.0), Compass::North);
-        assert_eq!(Compass::of(359.9), Compass::North);
-        assert_eq!(Compass::of(-90.0), Compass::West);
+    fn a_heading_is_the_way_it_is_nearest_to() {
+        for (deg, way) in [
+            (0.0, Way::Up),
+            (90.0, Way::Right),
+            (180.0, Way::Down),
+            (270.0, Way::Left),
+            (44.0, Way::Up),
+            (45.0, Way::Right),
+            (314.0, Way::Left),
+            (315.0, Way::Up),
+            (359.9, Way::Up),
+            (-90.0, Way::Left),
+        ] {
+            assert_eq!(Way::of(deg), way, "{deg}");
+        }
     }
 }

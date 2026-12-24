@@ -199,8 +199,8 @@ fn a_given_answer_can_be_changed() {
         .get_by_role_and_label(Role::Button, &name)
         .click();
     rig.harness.run();
-    let row = label_of(&rig, "Inside or outside: Outside");
-    assert_eq!(row, "Inside or outside: Outside · 100% · Owner");
+    let row = label_of(&rig, "Indoor / outdoor: Outside");
+    assert_eq!(row, "Indoor / outdoor: Outside · 100% · Owner");
     rig.harness
         .get_by_role_and_label(Role::Button, "Change Yard to inside")
         .scroll_to_me();

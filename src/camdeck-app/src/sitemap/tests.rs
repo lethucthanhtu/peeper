@@ -25,6 +25,7 @@ mod distance;
 mod facing;
 mod flat_answer;
 mod forget;
+mod heading_undo;
 mod live_heading;
 mod measure;
 mod offline;

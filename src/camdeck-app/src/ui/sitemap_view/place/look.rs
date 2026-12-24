@@ -1,11 +1,11 @@
-//! How placing by hand looks: the dashed outline of the camera and the line over the map.
+//! How placing by hand looks: the dashed outline of the camera, the arrow of its heading and the
+//! line over the map.
 
 use eframe::egui::{self, Pos2, Rect, Role, Sense, Shape, Stroke, Vec2};
 
 use super::super::markers::{set_a11y, zoom};
-use super::super::panels;
+use super::super::{bearing, mark, panels};
 use super::RADIUS_PX;
-use crate::i18n::map::map2d_place as say;
 use crate::ui::confirm::polite;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{self, ButtonKind, radius, size, space, text};
@@ -36,14 +36,60 @@ pub(super) fn paint(ui: &egui::Ui, rect: Rect, at: Pos2, name: &str, focused: bo
     painter.galley(top, name, p.text);
 }
 
-/// The line at the top of the map, left of the zoom buttons, with Cancel when `cancel`. Returns
-/// whether Cancel was pressed.
-pub(super) fn bar(ui: &mut egui::Ui, rect: Rect, line: &str, cancel: bool) -> bool {
+/// The dashed arrow of a heading from the camera at `centre` to `tip`, with `words` ("left · 270°")
+/// beyond it. A screen reader hears the words again each time they change.
+pub(super) fn arrow(
+    ui: &egui::Ui,
+    rect: Rect,
+    centre: Pos2,
+    yaw: f32,
+    len: f32,
+    words: &str,
+    focused: bool,
+) {
     let p = theme::palette();
     let painter = ui.painter_at(rect);
-    let word = say::cancel();
+    let shaft = [
+        bearing::tip(centre, yaw, RADIUS_PX),
+        bearing::tip(centre, yaw, len),
+    ];
+    let stroke = Stroke::new(2.0, p.accent);
+    painter.extend(Shape::dashed_line(&shaft, stroke, 4.0, 3.0));
+    let head = mark::head(centre, yaw, len);
+    painter.add(Shape::convex_polygon(head.to_vec(), p.accent, Stroke::NONE));
+    if focused {
+        painter.circle_stroke(shaft[1], RADIUS_PX, Stroke::new(2.0, p.accent));
+    }
+    let font = theme::font_semibold(text::BODY_SM);
+    let galley = painter.layout_no_wrap(words.to_owned(), font, p.text);
+    let pad = Vec2::new(space::XS, space::XXS);
+    let far = len + RADIUS_PX + galley.size().x / 2.0;
+    let room = Rect::from_min_max(
+        rect.min + galley.size() / 2.0 + pad,
+        rect.max - galley.size() / 2.0 - pad,
+    );
+    let middle = room.clamp(bearing::tip(centre, yaw, far));
+    let tag = Rect::from_center_size(middle, galley.size());
+    painter.rect_filled(tag.expand2(pad), radius::MD, p.bg_card);
+    painter.galley(tag.min, galley, p.text);
+    let id = egui::Id::unique(("map2d", "place", "heading"));
+    let resp = ui.interact(tag, id, Sense::hover());
+    set_a11y(ui, &resp, Role::Status, words, None);
+    polite(ui, &resp);
+}
+
+/// The line at the top of the map, left of the zoom buttons, with a button when `button` names
+/// one. Returns its box and the button.
+pub(super) fn bar(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    line: &str,
+    button: Option<&str>,
+) -> (Rect, Option<egui::Response>) {
+    let p = theme::palette();
+    let painter = ui.painter_at(rect);
     let font = theme::font_semibold(text::BODY);
-    let button_w = if cancel {
+    let button_w = if let Some(word) = button {
         let word = painter.layout_no_wrap(word.to_owned(), font, p.accent);
         word.size().x + 2.0 * space::MD
     } else {
@@ -82,15 +128,15 @@ pub(super) fn bar(ui: &mut egui::Ui, rect: Rect, line: &str, cancel: bool) -> bo
         line_galley,
         p.text,
     );
-    if !cancel {
-        return false;
-    }
+    let Some(word) = button else {
+        return (whole, None);
+    };
     let spot = Rect::from_center_size(
         egui::pos2(whole.right() - space::XS - button_w / 2.0, whole.center().y),
         Vec2::new(button_w, size::MIN_HIT),
     );
-    ui.scope_builder(egui::UiBuilder::new().max_rect(spot), |ui| {
-        panels::button(ui, ButtonKind::Ghost, word).clicked()
-    })
-    .inner
+    let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(spot), |ui| {
+        panels::button(ui, ButtonKind::Ghost, word)
+    });
+    (whole, Some(shown.inner))
 }

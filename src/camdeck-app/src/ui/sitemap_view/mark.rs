@@ -13,9 +13,9 @@ use camdeck_sitemap::model::Placement;
 use camdeck_sitemap::pose::CameraPose;
 
 use super::badge::{self, Badge};
-use super::bearing::{self, Compass};
+use super::bearing::{self, Way};
 use super::canvas::{self, Cone};
-use super::facing::compass_word;
+use super::facing::way_word;
 use super::markers::Ctx;
 use super::words;
 use crate::i18n::map::badge::{self as badge_say, Word};
@@ -76,7 +76,7 @@ pub fn cone(cx: &Ctx, view: &ViewKey, pose: &CameraPose) -> Option<Cone> {
     }
 }
 
-/// The name of a camera for a screen reader and its tooltip: "Camera Gate, facing north-east,
+/// The name of a camera for a screen reader and its tooltip: "Camera Gate, facing up,
 /// 40 degrees", with ", guessed" for a guess, or "Gate moved, direction unknown".
 pub fn label(name: &str, known: bool, facing: Option<Facing>) -> String {
     match facing {
@@ -98,19 +98,16 @@ pub fn label(name: &str, known: bool, facing: Option<Facing>) -> String {
 }
 
 /// The screen-reader name of a camera marker: its `label` and how sure its position is, in the
-/// words of the side pane. "Camera Gate, facing north. Position: Fair", or "Position: 100%" for a
+/// words of the side pane. "Camera Gate, facing up. Position: Fair", or "Position: 100%" for a
 /// place the owner set.
 pub fn a11y_name(label: &str, position: &Badge) -> String {
     let sure = badge::sureness(position.level, Some(position.source));
     format!("{label}. {}: {sure}", badge_say::t(Word::Position))
 }
 
-/// "facing north-east, 40 degrees" for a heading of `yaw_deg` clockwise from map up.
+/// "facing up, 40 degrees" for a heading of `yaw_deg` clockwise from map up.
 fn phrase(yaw_deg: f32) -> String {
-    say::facing(
-        compass_word(Compass::of(yaw_deg)),
-        bearing::shown_deg(yaw_deg),
-    )
+    say::facing(way_word(Way::of(yaw_deg)), bearing::shown_deg(yaw_deg))
 }
 
 /// Paints the facing mark of a camera whose glyph fills `glyph`: a dashed, faded arrow when its heading is
@@ -147,7 +144,7 @@ pub fn paint(painter: &egui::Painter, glyph: Rect, facing: Facing) -> Option<Rec
 }
 
 /// The three corners of the arrow head pointing along `deg`, its base `from` pixels off `centre`.
-fn head(centre: Pos2, deg: f32, from: f32) -> [Pos2; 3] {
+pub(super) fn head(centre: Pos2, deg: f32, from: f32) -> [Pos2; 3] {
     let tip = bearing::tip(centre, deg, from + HEAD_PX);
     let base = bearing::tip(centre, deg, from);
     let side = (bearing::tip(centre, deg + 90.0, 1.0) - centre) * (HEAD_PX * 0.5);
@@ -170,15 +167,15 @@ mod tests {
     }
 
     #[test]
-    fn the_label_says_the_compass_point_and_degrees() {
+    fn the_label_says_the_way_and_degrees() {
         i18n::set_lang(i18n::Lang::En);
         assert_eq!(
             label("Gate", true, Some(heading(40.0, false))),
-            "Camera Gate, facing north-east, 40 degrees"
+            "Camera Gate, facing up, 40 degrees"
         );
         assert_eq!(
             label("Gate", true, Some(heading(40.0, true))),
-            "Camera Gate, facing north-east, 40 degrees, guessed"
+            "Camera Gate, facing up, 40 degrees, guessed"
         );
         assert_eq!(
             label("Gate", true, Some(Facing::Unknown)),

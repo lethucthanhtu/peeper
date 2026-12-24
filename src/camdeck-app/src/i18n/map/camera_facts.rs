@@ -66,6 +66,19 @@ words!(
     "Ước lượng từ độ cao, độ nghiêng và góc nhìn của camera."
 );
 
+/// "Change heading of Gate": the screen-reader name of the heading's Change link.
+pub fn change_heading(camera: &str) -> String {
+    change_heading_in(current(), camera)
+}
+
+/// Same as [`change_heading`], in a chosen language.
+pub fn change_heading_in(lang: Lang, camera: &str) -> String {
+    match lang {
+        Lang::En => format!("Change heading of {camera}"),
+        Lang::Vi => format!("Đổi hướng của {camera}"),
+    }
+}
+
 /// "Confirm heading of Gate": the screen-reader name of the heading's Confirm link.
 pub fn confirm_heading(camera: &str) -> String {
     confirm_heading_in(current(), camera)

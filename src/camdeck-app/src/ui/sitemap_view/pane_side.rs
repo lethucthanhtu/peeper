@@ -1,18 +1,20 @@
 //! The side half of the built Map screen: one column of cards in the order of the mockup. Low
 //! confidence first when the map is unsure, then how many cameras are placed, why the open camera's
-//! side matters, the facts of that camera, the cameras not on the map yet, what the last scan
+//! side matters while that is asked, the facts of that camera, the cameras not on the map yet, what the last scan
 //! found, the areas with no camera, the blind spots and the live stories.
 
 mod aim;
 mod facts;
+mod unsure;
 
 use camdeck_geo::ConfidenceLabel;
 use camdeck_sitemap::model::{Placement, SiteFile};
 use eframe::egui;
 
+use super::iso::PlaceFrom;
 use super::{ViewState, badge, edit, markers, measure, place_label, sweep, tray};
 use crate::i18n::map::badge::{self as badge_say, Word};
-use crate::i18n::map::map2d_cards;
+use crate::i18n::map::{map2d_cards, map2d_why};
 use crate::i18n::{self, Key};
 use crate::state::Msg;
 use crate::story::site::Site;
@@ -33,7 +35,7 @@ pub(super) fn show(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             if cx.site.scale.label() == ConfidenceLabel::Low {
-                low::show(ui);
+                low::show(ui, &unsure::body(cx));
             }
             summary::show(ui, counts(cx.site), |ui| {
                 if cx.state.sitemap.read_only {
@@ -56,9 +58,9 @@ pub(super) fn show(
         });
 }
 
-/// Above the facts of the open camera, so that it is in view while the question is open: why
-/// inside or outside matters, and after the owner's answer what it changed. Nothing for a camera
-/// in the tray.
+/// Above the facts of the open camera, so that it is in view: why inside or outside matters while
+/// that is asked, and what the owner's answer changed for as long as it can be undone. Nothing at
+/// any other time, nor for a camera in the tray.
 fn why_card(ui: &mut egui::Ui, cx: &markers::Ctx<'_>, mem: &ViewState) {
     let Some((view, pose)) = facts::open_camera(cx, mem) else {
         return;
@@ -67,14 +69,18 @@ fn why_card(ui: &mut egui::Ui, cx: &markers::Ctx<'_>, mem: &ViewState) {
         return;
     }
     let place = cx.place(&view.camera);
-    if place_label::owner_said(&place) {
-        let indoor = place.side == Placement::Inside;
+    let indoor = place.side == Placement::Inside;
+    if mem.correct.is_editing() {
+        let reason = match place.from {
+            Some(PlaceFrom::Mount) => map2d_why::from_mount(indoor).to_owned(),
+            Some(PlaceFrom::Position) => map2d_why::from_position(indoor).to_owned(),
+            Some(PlaceFrom::Owner) | None => place_label::badge(&place)
+                .map_or_else(|| badge_say::t(Word::WhyUnsure).to_owned(), |b| b.why),
+        };
+        why::why(ui, &reason);
+    } else if place_label::owner_said(&place) && mem.correct.corrected() == Some(&view.camera) {
         why::changed(ui, &cx.name(&view.camera), indoor);
-        return;
     }
-    let guess = place_label::badge(&place).map(|b| b.why);
-    let reason = guess.unwrap_or_else(|| badge_say::t(Word::WhyUnsure).to_owned());
-    why::why(ui, &reason);
 }
 
 /// How many cameras the map is sure, fairly sure and unsure of. A camera in the tray counts as

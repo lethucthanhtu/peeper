@@ -85,6 +85,11 @@ fn a_low_confidence_map_has_no_id_clash() {
 }
 
 #[test]
+fn a_low_confidence_map_with_a_tray_has_no_id_clash() {
+    assert_no_clash(Scene::LowConfidenceTray);
+}
+
+#[test]
 fn correcting_a_camera_has_no_id_clash() {
     assert_no_clash(Scene::Correct);
 }

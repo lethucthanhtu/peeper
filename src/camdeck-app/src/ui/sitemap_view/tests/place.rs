@@ -24,6 +24,7 @@ use crate::ui::map::sketch::Map2dState;
 use crate::ui::sitemap_view::ViewState;
 use crate::ui::theme;
 
+mod heading;
 mod placing;
 mod ways_out;
 

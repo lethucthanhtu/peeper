@@ -3,6 +3,8 @@
 
 use crate::i18n::{Lang, current};
 
+pub mod turn;
+
 words!(
     /// The button that takes new pictures from every camera and builds the map again.
     more_photos,

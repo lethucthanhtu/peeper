@@ -54,6 +54,21 @@ pub(super) fn rig_with(state: AppState, mem: ViewState) -> Rig {
 }
 
 /// The map with the popover open on Yard, Indoors picked.
+const CHANGE: &str = "Change Yard to inside";
+
+/// Opens the question about Yard from its card.
+fn ask(rig: &mut Rig) {
+    rig.harness
+        .get_by_role_and_label(Role::Button, CHANGE)
+        .scroll_to_me();
+    rig.harness
+        .get_by_role_and_label(Role::Button, CHANGE)
+        .focus();
+    rig.harness.run();
+    rig.harness.key_press(egui::Key::Enter);
+    rig.harness.run();
+}
+
 fn correcting(state: AppState) -> Rig {
     let mut mem = ViewState::default();
     mem.correct.open(yard(), Mount::Indoor, None);
@@ -145,7 +160,7 @@ fn an_arrow_key_picks_the_other_answer() {
 }
 
 #[test]
-fn the_guess_pill_names_its_guess_and_opens_the_popover_with_focus_back_on_esc() {
+fn the_guess_pill_stands_on_the_map_only_while_its_question_is_open() {
     let state = yard_outdoor();
     let name = camera_name(&state, 1);
     let mut rig = rig_with(state, ViewState::default());
@@ -155,10 +170,13 @@ fn the_guess_pill_names_its_guess_and_opens_the_popover_with_focus_back_on_esc()
     rig.harness.run();
     let pill = say::guess_a11y("Yard", true);
     assert_eq!(pill, "Correct the guess for Yard: auto-detected outdoor");
-    rig.harness
-        .get_by_role_and_label(Role::Button, &pill)
-        .click();
-    rig.harness.run();
+    let is_up = |rig: &Rig| {
+        let pill = rig.harness.query_by_role_and_label(Role::Button, &pill);
+        pill.is_some()
+    };
+    assert!(!is_up(&rig));
+    ask(&mut rig);
+    assert!(is_up(&rig));
     // The guess was outdoors, so the popover offers the other side.
     let indoors = rig
         .harness
@@ -168,7 +186,8 @@ fn the_guess_pill_names_its_guess_and_opens_the_popover_with_focus_back_on_esc()
     rig.harness.key_press(Key::Escape);
     rig.harness.run();
     assert!(rig.harness.query_by_role(Role::RadioGroup).is_none());
-    let back = rig.harness.get_by_role_and_label(Role::Button, &pill);
+    assert!(!is_up(&rig));
+    let back = rig.harness.get_by_role_and_label(Role::Button, CHANGE);
     assert!(back.accesskit_node().is_focused(), "the focus goes back");
     // Esc closed the popover only: the map is still on Yard.
     assert!(facts(&rig).is_empty());
@@ -183,14 +202,7 @@ fn change_in_the_camera_card_opens_the_popover_and_sends_nothing() {
         .get_by_role_and_label(Role::Button, &name)
         .click();
     rig.harness.run();
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Change Yard to inside")
-        .scroll_to_me();
-    rig.harness.run();
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Change Yard to inside")
-        .click();
-    rig.harness.run();
+    ask(&mut rig);
     let group = rig.harness.get_by_role(Role::RadioGroup);
     assert_eq!(
         group.accesskit_node().label().as_deref(),
@@ -221,10 +233,7 @@ fn confirm_gives_the_focus_to_the_camera_chip() {
         .click();
     rig.harness.run();
     let pill = say::guess_a11y("Yard", true);
-    rig.harness
-        .get_by_role_and_label(Role::Button, &pill)
-        .click();
-    rig.harness.run();
+    ask(&mut rig);
     rig.harness
         .get_by_role_and_label(Role::Button, say::confirm())
         .click();

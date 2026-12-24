@@ -349,7 +349,8 @@ fn cameras(
             level: position.level,
             spoken,
             camera: view.camera.clone(),
-            guess: label::guessed(&place).filter(|_| editable && selected),
+            guess: label::guessed(&place)
+                .filter(|_| editable && selected && mem.correct.is_editing()),
         });
     }
     msgs

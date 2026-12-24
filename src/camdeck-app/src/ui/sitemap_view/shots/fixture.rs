@@ -12,8 +12,9 @@ use camdeck_sitemap::model::{BlindSpotEntry, Mount, MountEstimate, PoseBasis, Si
 use camdeck_sitemap::pose::CameraPose;
 use camdeck_sitemap::{CameraKey, ViewKey};
 
-use super::demo::{AREAS, CAMS, GARDEN, GATE, KITCHEN, SIDE, SPOTS};
+use super::demo::{AREAS, CAMS, GARDEN, GATE, KITCHEN, SPOTS};
 use super::frames::Scene;
+use super::low;
 use super::place::place;
 use crate::i18n::{self, Lang};
 use crate::sitemap::{CameraAnalysis, SitemapEffect, SitemapMsg, build_site, regrid, update};
@@ -76,14 +77,11 @@ pub(super) fn shot(scene: Scene, lang: Lang) -> Shot {
             sitemap(&mut state, SitemapMsg::Failed("demo".into()));
         }
         Scene::LowConfidence => {
-            built(&mut state, lang, |site| {
-                site.scale.cov = 0.25;
-                for n in [SIDE, GARDEN] {
-                    for (_, pose) in views_of(site, n) {
-                        pose.xy.source = Source::Default;
-                    }
-                }
-            });
+            built(&mut state, lang, low::rough);
+            view.selected = Some(view_of(&state, GARDEN));
+        }
+        Scene::LowConfidenceTray => {
+            built(&mut state, lang, low::unlinked);
             view.selected = Some(view_of(&state, GARDEN));
         }
     }
@@ -103,7 +101,9 @@ fn cameras(lang: Lang) -> AppState {
             format!("192.0.2.{}", 10 + n),
         ));
     }
-    AppState::new(&dir, &cfg, Layout::default())
+    let mut state = AppState::new(&dir, &cfg, Layout::default());
+    state.sitemap.ptz_caps = [GATE, GARDEN].map(|n| (dev(n), low::turning())).into();
+    state
 }
 
 fn pick(lang: Lang, vi: &'static str, en: &'static str) -> &'static str {
@@ -153,7 +153,7 @@ fn built(state: &mut AppState, lang: Lang, adjust: impl FnOnce(&mut SiteFile)) {
         panic!("the build did not ask the solver");
     };
     let mut site = build_site(&analyses, previous.as_deref(), 1, false).expect("a demo site");
-    site.scale.cov = 0.0025;
+    site.scale.cov = 0.04;
     for (n, cam) in CAMS.iter().enumerate() {
         for (_, pose) in views_of(&mut site, n) {
             place(pose, cam);
@@ -178,7 +178,10 @@ fn built(state: &mut AppState, lang: Lang, adjust: impl FnOnce(&mut SiteFile)) {
     }
 }
 
-fn views_of(site: &mut SiteFile, n: usize) -> impl Iterator<Item = (&ViewKey, &mut CameraPose)> {
+pub(super) fn views_of(
+    site: &mut SiteFile,
+    n: usize,
+) -> impl Iterator<Item = (&ViewKey, &mut CameraPose)> {
     let cam = key(n);
     site.cameras
         .iter_mut()

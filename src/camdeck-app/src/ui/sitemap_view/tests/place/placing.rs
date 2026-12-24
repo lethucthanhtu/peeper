@@ -73,16 +73,17 @@ fn after_placing_the_keyboard_is_on_the_new_camera() {
 }
 
 #[test]
-fn after_placing_the_why_card_stands_above_the_facts() {
+fn after_placing_the_card_says_the_owner_put_it_there_and_asks_nothing() {
     let mut rig = Rig::placing();
     rig.press(Key::Enter);
-    let at = |role, label: &str| rig.harness.get_by_role_and_label(role, label).rect();
-    let why = at(Role::Heading, map2d_why::why_title());
-    // Only the card of the camera that was just placed has a position by the owner.
+    let why = map2d_why::why_title();
+    assert!(
+        rig.harness.query_by_label(why).is_none(),
+        "nothing is asked"
+    );
     let mut facts = rig.harness.get_all_by_role(Role::Label);
     let says = |l: String| l.starts_with("Position: ") && l.ends_with("100% · Owner");
-    let fact = facts.find(|n| n.accesskit_node().label().is_some_and(says));
-    assert!(why.bottom() < fact.expect("Yard's position").rect().top());
+    assert!(facts.any(|n| n.accesskit_node().label().is_some_and(says)));
 }
 
 #[test]

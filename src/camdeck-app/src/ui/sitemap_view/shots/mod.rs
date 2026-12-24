@@ -19,12 +19,13 @@ mod explain;
 mod fixture;
 mod frames;
 mod id_clash;
+mod low;
 #[cfg(feature = "map-shots")]
 mod pair;
 mod place;
 #[cfg(feature = "map-shots")]
 mod render;
-mod sweep;
+pub(super) mod sweep;
 
 #[cfg(feature = "map-shots")]
 #[test]

@@ -165,6 +165,7 @@ fn step(state: &mut AppState, m: SitemapMsg, now: Now) -> Vec<Effect> {
         SitemapMsg::Solved(site) => solved(&mut state.sitemap, *site),
         SitemapMsg::Failed(why) => forward(&mut state.sitemap, BuildMsg::Failed(why)),
         SitemapMsg::Edit(view, edit) => edit_camera(&mut state.sitemap, view, edit),
+        SitemapMsg::UndoHeading(undo) => super::heading_undo::undo(&mut state.sitemap, undo),
         SitemapMsg::RenameBlindSpot { key, name } => {
             let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
             let renamed =
@@ -225,7 +226,7 @@ fn wait_for_daylight(s: &mut SitemapState) -> Vec<Effect> {
 }
 
 /// The site, unless there is none or it came from a newer version (shown, never written).
-fn writable(s: &mut SitemapState) -> Option<&mut SiteFile> {
+pub(super) fn writable(s: &mut SitemapState) -> Option<&mut SiteFile> {
     if s.read_only { None } else { s.site.as_mut() }
 }
 
@@ -366,10 +367,17 @@ fn edit_camera(s: &mut SitemapState, view: ViewKey, edit: OwnerEdit) -> Vec<Effe
         return Vec::new();
     }
     site.set_edit(view.clone(), edit);
-    regrid(site);
+    redraw(s, &view)
+}
+
+/// Draws the map again after the pose of `view` changed, tells the pose tracker, and saves.
+pub(super) fn redraw(s: &mut SitemapState, view: &ViewKey) -> Vec<Effect> {
+    if let Some(site) = s.site.as_mut() {
+        regrid(site);
+    }
     if let (Some(site), Some(PoseState::Known { pose, .. })) =
-        (s.site.as_ref(), s.poses.get_mut(&view))
-        && let Some(new) = site.cameras.get(&view)
+        (s.site.as_ref(), s.poses.get_mut(view))
+        && let Some(new) = site.cameras.get(view)
     {
         *pose = new.clone();
     }

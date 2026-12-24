@@ -34,6 +34,7 @@ mod edit;
 mod facing;
 mod grid;
 mod heading;
+mod heading_undo;
 mod layout;
 mod live_heading;
 mod offline;
@@ -56,6 +57,7 @@ pub use edit::{DistanceRefused, MAX_POSITION_M, clean_edit, distance_between, di
 pub use facing::facings;
 pub(crate) use facing::{forget, observed};
 pub use grid::{reach_m, regrid};
+pub use heading_undo::HeadingUndo;
 pub use layout::{build_all, build_site};
 pub(crate) use live_heading::jumped as scene_jumped;
 pub use live_heading::{Found, StopSignal};
@@ -210,6 +212,9 @@ pub enum SitemapMsg {
         /// The owner's answer.
         mount: camdeck_sitemap::model::Mount,
     },
+    /// Takes back the heading the owner just set: the map holds the estimate from before again.
+    /// Does nothing when the map or that heading changed since.
+    UndoHeading(HeadingUndo),
     /// The PTZ observer read this pan (ONVIF generic, -1..1) from a camera, as it already does
     /// to find the preset; nothing extra is asked of the camera.
     Panned(camdeck_core::ids::DeviceId, f32),

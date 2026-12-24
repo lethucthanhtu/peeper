@@ -22,13 +22,14 @@ use crate::ui::sitemap_view::{badge, mark};
 use crate::ui::theme::{self, ThemeMode};
 
 /// The scenes that show a built map.
-const BUILT: [Scene; 6] = [
+const BUILT: [Scene; 7] = [
     Scene::Placed,
     Scene::Blind,
     Scene::Correct,
     Scene::CorrectDone,
     Scene::ScanFailed,
     Scene::LowConfidence,
+    Scene::LowConfidenceTray,
 ];
 
 /// The boxes of the shapes `keep` picks.

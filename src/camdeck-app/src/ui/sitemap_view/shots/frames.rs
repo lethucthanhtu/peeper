@@ -23,9 +23,11 @@ pub(super) enum Scene {
     ScanFailed,
     /// The first build failed: no map to keep.
     ScanFailedNoMap,
-    /// A built map the build is unsure of: a rough scale, the Side and Garden cameras still in
-    /// the tray, the Garden camera selected.
+    /// A built map the build is unsure of: a rough scale, rough heights and fields of view for
+    /// the Side and Garden cameras, the Garden camera selected.
     LowConfidence,
+    /// The same rough scale with the Side and Garden cameras still in the tray.
+    LowConfidenceTray,
 }
 
 /// What the harness does with a frame.
@@ -169,8 +171,15 @@ pub(super) const FRAMES: &[Frame] = &[
         id: "e-low",
         mockup: "map2d-e-low.png",
         slice: "S1",
-        state: "rough scale, Side and Garden cameras in the tray",
+        state: "seven cameras placed, rough scale, Side and Garden cameras unsure",
         status: Status::Rendered(Scene::LowConfidence),
+    },
+    Frame {
+        id: "e-low-tray",
+        mockup: "map2d-e-low.png",
+        slice: "S1",
+        state: "rough scale, Side and Garden cameras in the tray",
+        status: Status::Rendered(Scene::LowConfidenceTray),
     },
     Frame {
         id: "e-off",

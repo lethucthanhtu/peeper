@@ -1,5 +1,6 @@
-//! What the owner can do about a camera that is not on the map yet: take new pictures from every
-//! camera, or say by hand where it stands. A button that cannot work says why under it.
+//! What the owner can do about a camera that is not on the map yet, or that the map is unsure of:
+//! take new pictures from every camera, or say by hand where it stands. Each button says what it
+//! does in its tooltip; the reason a button is off stands under them.
 
 use camdeck_sitemap::ViewKey;
 use camdeck_sitemap::build::{STILL_SPACING_S, STILLS_PER_CAMERA};
@@ -10,9 +11,27 @@ use super::super::super::{ViewState, place};
 use crate::i18n::map::map2d_place as say;
 use crate::sitemap::{SitemapMsg, all_offline};
 use crate::state::{AppState, Msg};
+use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{self, ButtonKind, size, space, text};
 
-/// Draws "Take more photos" and "Place by hand", each with one line under it.
+/// The side of the camera icon on "Take more photos".
+const ICON: f32 = 14.0;
+/// The space left and right of a label, small enough for both English labels on one line.
+const PAD_X: f32 = 8.0;
+
+/// One of the two buttons.
+struct Help<'a> {
+    kind: ButtonKind,
+    icon: Option<Icon>,
+    label: &'static str,
+    /// What it does: its tooltip and its screen-reader description.
+    help: &'a str,
+    /// Why it cannot work now.
+    off: Option<&'static str>,
+}
+
+/// Draws "Take more photos" and "Place by hand" side by side (one under the other in a narrow
+/// window), and under them why one is off.
 pub(super) fn show(
     ui: &mut egui::Ui,
     cx: &Ctx,
@@ -21,43 +40,96 @@ pub(super) fn show(
     msgs: &mut Vec<Msg>,
 ) {
     ui.add_space(space::SM);
-    let off = photos_off(cx.state);
-    let help = say::more_photos_help(minutes());
-    if action(ui, ButtonKind::Primary, say::more_photos(), &help, off).clicked() {
-        msgs.push(Msg::Sitemap(SitemapMsg::StartBuild));
+    let photos = Help {
+        kind: ButtonKind::Primary,
+        icon: Some(Icon::Camera),
+        label: say::more_photos(),
+        help: &say::more_photos_help(minutes()),
+        off: photos_off(cx.state),
+    };
+    let by_hand = Help {
+        kind: ButtonKind::Secondary,
+        icon: None,
+        label: say::by_hand(),
+        help: say::by_hand_help(),
+        off: cx.state.sitemap.read_only.then(say::read_only),
+    };
+    let room = ui.available_width();
+    let needs = [&photos, &by_hand].map(|it| needed(ui, it));
+    let spare = room - space::SM - needs[0] - needs[1];
+    let (dir, widths) = if spare >= 0.0 {
+        (egui::Direction::LeftToRight, needs.map(|w| w + spare / 2.0))
+    } else {
+        (egui::Direction::TopDown, [room; 2])
+    };
+    ui.with_layout(
+        egui::Layout::from_main_dir_and_cross_align(dir, egui::Align::Min),
+        |ui| {
+            let spacing = ui.spacing_mut();
+            spacing.item_spacing = egui::Vec2::splat(space::SM);
+            spacing.button_padding.x = PAD_X;
+            spacing.icon_spacing = 0.0;
+            if button(ui, &photos, widths[0]).clicked() {
+                msgs.push(Msg::Sitemap(SitemapMsg::StartBuild));
+            }
+            let resp = button(ui, &by_hand, widths[1]);
+            if resp.clicked() {
+                place::start(ui.ctx(), cx, mem, view, resp.id);
+            }
+        },
+    );
+    let mut reasons: Vec<&str> = photos.off.into_iter().chain(by_hand.off).collect();
+    reasons.dedup();
+    for why in reasons {
+        let muted = theme::palette().text_muted;
+        let line = RichText::new(why).size(text::BODY_SM).color(muted);
+        // The card shortens long words; a reason must be read whole.
+        ui.add(egui::Label::new(line).wrap());
     }
     ui.add_space(space::SM);
-    let off = cx.state.sitemap.read_only.then(say::read_only);
-    let help = say::by_hand_help();
-    let resp = action(ui, ButtonKind::Secondary, say::by_hand(), help, off);
-    if resp.clicked() {
-        place::start(ui.ctx(), cx, mem, view, resp.id);
-    }
 }
 
-/// A button as wide as the card and, under it, `help` or the reason it is `off`.
-fn action(
-    ui: &mut egui::Ui,
-    kind: ButtonKind,
-    label: &str,
-    help: &str,
-    off: Option<&str>,
-) -> egui::Response {
-    let line = off.unwrap_or(help);
-    let wide = egui::vec2(ui.available_width(), size::MIN_HIT);
-    let button = theme::button(kind, label).min_size(wide);
-    let resp = theme::add_kind(ui, kind, button, off.is_none());
+/// How wide the button of `it` must be to show its whole label.
+fn needed(ui: &egui::Ui, it: &Help) -> f32 {
+    let font = theme::font_semibold(text::BODY_SM);
+    let ink = theme::palette().text;
+    let label = ui.painter().layout_no_wrap(it.label.to_owned(), font, ink);
+    let icon = it.icon.map_or(0.0, |_| ICON + space::XS);
+    (label.size().x + icon + 2.0 * PAD_X).ceil()
+}
+
+/// A button `width` wide.
+fn button(ui: &mut egui::Ui, it: &Help, width: f32) -> egui::Response {
+    let on = it.off.is_none();
+    let ink = match it.kind {
+        ButtonKind::Primary => theme::palette().on_accent,
+        _ => theme::palette().text,
+    };
+    // The themed button has one text size; the smaller label goes in beside an empty one.
+    // `left_text` leaves the spare room right of the label and puts each atom left of the one
+    // before it, so a second spacer, added last, centres the icon and the label.
+    let font = theme::font_semibold(text::BODY_SM);
+    let mut atoms = egui::Atoms::new(RichText::new(it.label).font(font).color(ink));
+    if let Some(icon) = it.icon {
+        let room = egui::vec2(ICON + space::XS, ICON);
+        atoms.push_right(egui::Atom::paint(room, move |ui: &egui::Ui, args| {
+            let at = egui::Rect::from_min_size(args.rect.min, egui::Vec2::splat(ICON));
+            icons::paint(ui.painter(), at, icon, ink);
+        }));
+    }
+    atoms.push_right(egui::Atom::grow());
+    let button = theme::button(it.kind, "")
+        .left_text(atoms)
+        .min_size(egui::vec2(width, size::MIN_HIT));
+    let resp = theme::add_kind(ui, it.kind, button, on);
     theme::paint_focus_ring(ui, &resp, theme::radius::CONTROL);
-    set_a11y(ui, &resp, egui::Role::Button, label, Some(line));
-    if off.is_some() {
+    let line = it.off.unwrap_or(it.help);
+    set_a11y(ui, &resp, egui::Role::Button, it.label, Some(line));
+    if !on {
         ui.ctx()
             .accesskit_node_builder(resp.id, |node| node.set_disabled());
     }
-    let muted = theme::palette().text_muted;
-    let line = RichText::new(line).size(text::BODY_SM).color(muted);
-    // The card shortens long words; these lines must be read whole.
-    ui.add(egui::Label::new(line).wrap());
-    resp
+    resp.on_hover_text(line).on_disabled_hover_text(line)
 }
 
 /// Why no new pictures can be taken now; `None` when they can.

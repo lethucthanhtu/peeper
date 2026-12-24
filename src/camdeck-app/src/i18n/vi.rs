@@ -1731,7 +1731,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmPlacing => "Đang đặt các camera và vẽ bản đồ...",
         Key::SmFailed => "Không thể dựng bản đồ. Hãy thử lại sau ít phút.",
         Key::SmLow => "Thấp",
-        Key::SmFair => "Tạm được",
+        Key::SmFair => "Vừa",
         Key::SmGood => "Tốt",
         Key::SmCanvasA11y => "Bản đồ. Số camera: {cams}. Số điểm mù: {spots}.",
         Key::SmCameraLabel => "Camera {camera}",

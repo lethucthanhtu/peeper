@@ -52,7 +52,7 @@ fn the_position_row_has_the_place_in_metres() {
     row(
         || map(|p| p.xy.value = [0.7, 5.3]),
         "Position: 0.7 ; 5.3 m · Fair · Default",
-        "Vị trí: 0,7 ; 5,3 m · Tạm được · Mặc định",
+        "Vị trí: 0,7 ; 5,3 m · Vừa · Mặc định",
     );
 }
 
@@ -61,7 +61,7 @@ fn an_unsure_scale_gives_no_metres() {
     let state = state_with_map(2);
     let rig = rig(state, empty_site());
     rig.harness.get_by_label("Position: Fair · Default");
-    assert!(rig.harness.query_by_label_contains("Reach: ").is_none());
+    rig.harness.get_by_label("Reach: Unsure · Low · Auto");
 }
 
 #[test]
@@ -74,8 +74,8 @@ fn the_owner_s_heading_is_100_percent() {
     };
     row(
         state,
-        "Heading: North-east · 40° · 100% · Owner",
-        "Hướng: Đông bắc · 40° · 100% · Chủ nhà",
+        "Heading: Facing up · 40° · 100% · Owner",
+        "Hướng: Hướng lên · 40° · 100% · Chủ nhà",
     );
     let rig = rig(state(), empty_site());
     assert!(
@@ -123,7 +123,7 @@ fn only_the_owner_s_chip_is_painted_as_100_percent() {
             ["Owner", "100%"],
             ["Chủ nhà", "100%"],
         ),
-        (auto, 1.0, ["Auto", "Fair"], ["Tự động", "Tạm được"]),
+        (auto, 1.0, ["Auto", "Fair"], ["Tự động", "Vừa"]),
         (auto, 1.0e6, ["Auto", "Low"], ["Tự động", "Thấp"]),
     ] {
         assert_eq!(view_chips(source, cov, Lang::En), en);
@@ -140,8 +140,8 @@ fn a_guessed_heading_is_low() {
                 p.yaw_deg.source = Source::Auto(Method::Transit);
             })
         },
-        "Heading: East · 90° · Low · Auto",
-        "Hướng: Đông · 90° · Thấp · Tự động",
+        "Heading: Facing right · 90° · Low · Auto",
+        "Hướng: Hướng phải · 90° · Thấp · Tự động",
     );
 }
 
@@ -199,12 +199,12 @@ fn the_field_of_view_row_is_never_good_without_the_owner() {
             })
         },
         "Field of view: 76° · Fair · Default",
-        "Góc nhìn: 76° · Tạm được · Mặc định",
+        "Góc nhìn: 76° · Vừa · Mặc định",
     );
 }
 
 #[test]
-fn the_reach_row_says_no_source_because_the_map_holds_none() {
+fn the_reach_row_says_the_app_worked_it_out() {
     let state = || {
         map(|p| {
             p.hfov_deg.value = 76.0;
@@ -218,8 +218,8 @@ fn the_reach_row_says_no_source_because_the_map_holds_none() {
     let en = super::super::words::num(metres);
     row(
         state,
-        &format!("Reach: {en} m · Fair"),
-        &format!("Tầm nhìn: {} m · Tạm được", en.replace('.', ",")),
+        &format!("Reach: {en} m · Fair · Auto"),
+        &format!("Tầm nhìn: {} m · Vừa · Tự động", en.replace('.', ",")),
     );
 }
 
@@ -235,4 +235,28 @@ fn why_a_fact_is_this_sure_is_a_description_not_more_text() {
         Some(why),
         "still there for a screen reader"
     );
+}
+
+#[test]
+fn only_a_camera_that_can_turn_says_ptz_in_its_title() {
+    use camdeck_core::caps::PtzCaps;
+    let turning = |caps| {
+        let mut state = map(|_| ());
+        state.sitemap.ptz_caps.insert(super::dev(0), caps);
+        rig(state, empty_site())
+    };
+    let presets = PtzCaps {
+        presets: true,
+        ..PtzCaps::default()
+    };
+    let is_title = |rig: &super::Rig, name| {
+        let title = rig.harness.query_by_role_and_label(Role::Heading, name);
+        title.is_some()
+    };
+    assert!(is_title(&turning(presets), "Gate · PTZ"));
+    assert!(is_title(&turning(PtzCaps::default()), "Gate"));
+    // Yard can turn, and the card is about Gate.
+    let mut state = map(|_| ());
+    state.sitemap.ptz_caps.insert(super::dev(1), presets);
+    assert!(is_title(&rig(state, empty_site()), "Gate"));
 }

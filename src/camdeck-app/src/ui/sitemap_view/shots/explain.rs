@@ -10,7 +10,7 @@ use super::drawn::{drawn, drawn_all, words};
 use super::fixture;
 use super::frames::Scene;
 use crate::i18n::Lang;
-use crate::i18n::map::badge::{Word, t_in};
+use crate::i18n::map::badge::{OWNER_PERCENT, Word, t_in};
 use crate::i18n::map::{map2d_canvas, map2d_edit as say, map2d_why};
 use crate::ui::theme;
 
@@ -71,7 +71,7 @@ fn the_toast_shows_two_lines_and_undo_with_its_icon() {
         let (canvas, shapes) = drawn(fixture::shot(Scene::CorrectDone, lang));
         let said = words(&shapes);
         let title = say::corrected_title_in(lang, name_of(KITCHEN, lang), true);
-        let source = say::corrected_source_in(lang, t_in(lang, Word::Owner), 100);
+        let source = say::corrected_source_in(lang, t_in(lang, Word::Owner), OWNER_PERCENT);
         let (title, source) = (find(&said, &title), find(&said, &source));
         assert!(title.bottom() <= source.top(), "{lang:?}: two lines");
         let undo = find(&said, say::undo_in(lang));

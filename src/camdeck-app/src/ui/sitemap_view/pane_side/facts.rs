@@ -10,11 +10,12 @@ use eframe::egui;
 
 use super::super::badge::{self, Badge};
 use super::super::markers::Ctx;
+use super::super::place::start_heading;
 use super::super::words::num;
 use super::super::{ViewState, edit, place_label};
 use super::aim;
 use crate::i18n::map::badge::{self as say, Word};
-use crate::sitemap::SitemapMsg;
+use crate::sitemap::{SitemapMsg, key_of};
 use crate::state::Msg;
 use crate::ui::map::view::cards::camera::{self, Action, Chips, Fact};
 
@@ -26,6 +27,8 @@ pub(super) enum Effect {
     Send(SitemapMsg),
     /// Put the camera's dot under the pointer so the next click moves it.
     Move(ViewKey),
+    /// Point the way the camera looks on the map.
+    Aim(ViewKey),
     /// Open the correction popover at the camera with this side picked.
     Correct(CameraKey, Mount),
 }
@@ -44,14 +47,21 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         Ok(b) => std::iter::once(position(cx, view, &b))
             .chain(aim::heading(cx, view, pose))
             .chain([aim::field_of_view(pose)])
-            .chain(aim::reach(cx, pose))
+            .chain([aim::reach(cx, pose)])
             .chain([place(cx, &view.camera)])
             .collect(),
         Err(_) => Vec::new(),
     };
-    let in_tray = rows.is_empty();
+    let low = |(fact, _): &Row| {
+        let badge = fact.badge.as_ref();
+        badge.is_some_and(|b| b.level == ConfidenceLabel::Low)
+    };
+    let needs_help = rows.is_empty() || rows.iter().any(low);
     let (facts, effects): (Vec<Fact>, Vec<Vec<Effect>>) = rows.into_iter().unzip();
-    let tapped = camera::show(ui, &cx.name(&view.camera), &facts, editable, |ui| {
+    let tapped = camera::show(ui, &title(cx, &view.camera), &facts, editable, |ui| {
+        if needs_help {
+            help::show(ui, cx, mem, view, msgs);
+        }
         // On a narrow window the pickers shorten their words instead of widening the column
         // (which would push every card below past the window).
         let half = ui.available_width() / 2.0;
@@ -60,16 +70,31 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
         crate::ui::map::side::show(ui, cx.state, &[], Some(&view.camera), msgs);
         edit::known_distance(ui, cx, mem, &view.camera, editable, msgs);
-        if in_tray {
-            help::show(ui, cx, mem, view, msgs);
-        }
     });
     let effect = tapped.and_then(|(f, a)| effects.into_iter().nth(f)?.into_iter().nth(a));
     match effect {
         Some(Effect::Send(m)) => msgs.push(Msg::Sitemap(m)),
         Some(Effect::Move(v)) => mem.focus_camera = Some(v),
+        Some(Effect::Aim(v)) => {
+            let back = ui.memory(|m| m.focused()).unwrap_or(ui.scope_id());
+            start_heading(ui.ctx(), cx, mem, &v, back);
+        }
         Some(Effect::Correct(c, m)) => mem.correct.open(c, m, ui.memory(|m| m.focused())),
         None => {}
+    }
+}
+
+/// The card's title: the camera's name, with "PTZ" after it when the camera can turn.
+fn title(cx: &Ctx, camera: &CameraKey) -> String {
+    let name = cx.name(camera);
+    let turns = cx.state.sitemap.ptz_caps.iter().any(|(id, caps)| {
+        let moves = caps.continuous || caps.presets || caps.absolute || caps.relative;
+        (moves || caps.tap_to_point) && key_of(cx.state, id) == *camera
+    });
+    if turns {
+        format!("{name} · PTZ")
+    } else {
+        name
     }
 }
 
@@ -107,7 +132,7 @@ fn position(cx: &Ctx, view: &ViewKey, b: &Badge) -> Row {
     (fact, effects)
 }
 
-/// "Inside or outside: Outside · Fair · Auto", why, and the taps: Confirm or Change a guess,
+/// "Indoor / outdoor: Outside · Fair · Auto", why, and the taps: Confirm or Change a guess,
 /// Change the owner's answer, or Inside and Outside when nobody can tell.
 fn place(cx: &Ctx, camera: &CameraKey) -> Row {
     let place = cx.place(camera);

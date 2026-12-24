@@ -9,15 +9,17 @@ use camdeck_sitemap::pose::CameraPose;
 use super::facts::{Effect, Row, action, fact};
 use crate::i18n::map::badge::{self as say, Word};
 use crate::i18n::map::camera_facts as words;
+use crate::i18n::map::facing as facing_say;
 use crate::sitemap::SitemapMsg;
-use crate::ui::sitemap_view::bearing::{self, Compass};
-use crate::ui::sitemap_view::facing::compass_word;
+use crate::ui::sitemap_view::bearing::{self, Way};
+use crate::ui::sitemap_view::facing::way_word;
 use crate::ui::sitemap_view::markers::Ctx;
 use crate::ui::sitemap_view::words::num;
 use crate::ui::sitemap_view::{canvas, mark};
 
-/// "Heading: East · 90° · Low · Auto", with Confirm while the map's own heading is not the
-/// owner's. A camera that moved says its heading is unsure. `None` when the map has no heading.
+/// "Heading: Facing right · 90° · Low · Auto", with Confirm while the map's own heading is not the
+/// owner's, and Change. A camera that moved says its heading is unsure and offers neither: a new
+/// heading would not say where it looks now. `None` when the map has no heading.
 pub(super) fn heading(cx: &Ctx, view: &ViewKey, pose: &CameraPose) -> Option<Row> {
     let (yaw, stored, guessed) = match mark::of(cx, view) {
         Some(Facing::Known(h)) => (h.yaw_deg, h.source == FacingSource::Stored, h.guessed),
@@ -40,17 +42,20 @@ pub(super) fn heading(cx: &Ctx, view: &ViewKey, pose: &CameraPose) -> Option<Row
     } else {
         why(from)
     };
-    let point = capitalised(compass_word(Compass::of(yaw)));
-    let value = format!("{point} · {}°", bearing::shown_deg(yaw));
+    let value = facing_say::row(way_word(Way::of(yaw)), bearing::shown_deg(yaw));
     let badge = Some((level(from, guessed), Some(from)));
     let mut fact = fact(words::heading(), Some(value), badge, why);
     let mut effects = Vec::new();
+    let name = cx.name(&view.camera);
     if stored && from != Word::Owner {
-        let name = words::confirm_heading(&cx.name(&view.camera));
-        fact.actions.push(action(Word::Confirm, name));
+        fact.actions
+            .push(action(Word::Confirm, words::confirm_heading(&name)));
         let edit = SitemapMsg::Edit(view.clone(), OwnerEdit::CameraYaw(yaw));
         effects.push(Effect::Send(edit));
     }
+    fact.actions
+        .push(action(Word::Change, words::change_heading(&name)));
+    effects.push(Effect::Aim(view.clone()));
     Some((fact, effects))
 }
 
@@ -65,18 +70,19 @@ pub(super) fn field_of_view(pose: &CameraPose) -> Row {
     (fact, Vec::new())
 }
 
-/// "Reach: 7.9 m · Fair": the length of the drawn cone. The map holds no source for it. `None`
-/// while the scale is too rough to give metres.
-pub(super) fn reach(cx: &Ctx, pose: &CameraPose) -> Option<Row> {
-    if cx.site.scale.label() == ConfidenceLabel::Low {
-        return None;
-    }
+/// "Reach: 7.9 m · Fair · Auto": the length of the drawn cone, which the app works out. No metres
+/// while the scale is too rough to give any.
+pub(super) fn reach(cx: &Ctx, pose: &CameraPose) -> Row {
+    let no_metres = cx.site.scale.label() == ConfidenceLabel::Low;
     let rough = canvas::unsure(cx.site, pose) || pose.hfov_deg.label() == ConfidenceLabel::Low;
-    let value = Some(format!("{} m", num(crate::sitemap::reach_m(pose))));
-    // The map cannot say where it is from, so it is never more than Fair.
-    let badge = Some((level(Word::Auto, rough), None));
-    let fact = fact(words::reach(), value, badge, words::why_reach());
-    Some((fact, Vec::new()))
+    let value = if no_metres {
+        say::t(Word::Unsure).to_owned()
+    } else {
+        format!("{} m", num(crate::sitemap::reach_m(pose)))
+    };
+    let badge = Some((level(Word::Auto, rough), Some(Word::Auto)));
+    let fact = fact(words::reach(), Some(value), badge, words::why_reach());
+    (fact, Vec::new())
 }
 
 /// How sure a fact is: Good only when the owner set it, Low when it is `rough`.
@@ -102,12 +108,4 @@ fn why(source: Word) -> &'static str {
         Word::Default => words::why_default(),
         _ => words::why_auto(),
     }
-}
-
-/// `word` with a capital first letter.
-fn capitalised(word: &str) -> String {
-    let mut chars = word.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
 }

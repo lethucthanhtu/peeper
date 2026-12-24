@@ -66,15 +66,46 @@ words!(
     "Độ tin cậy thấp"
 );
 
-words!(
-    /// The body of the low-confidence card.
-    low_body,
-    low_body_in,
-    "The cameras saw too little in common to place everything well. Places on this map may be \
-     several metres off.",
-    "Các camera thấy quá ít điểm chung để đặt mọi thứ cho chuẩn. Vị trí trên bản đồ này có thể \
-     lệch vài mét."
-);
+/// The body of the low-confidence card: the scale is unknown, whether far parts are `dashed` for
+/// it, and `names`, the cameras whose reach is the least sure.
+pub fn low_body(dashed: bool, names: &[String]) -> String {
+    low_body_in(current(), dashed, names)
+}
+
+/// Same as [`low_body`], in a chosen language.
+pub fn low_body_in(lang: Lang, dashed: bool, names: &[String]) -> String {
+    let mut body = match (lang, dashed) {
+        (Lang::En, true) => {
+            "The far part of every view is dashed, because the scale is unknown.".to_owned()
+        }
+        (Lang::En, false) => "The scale of this map is unknown.".to_owned(),
+        (Lang::Vi, true) => "Phần xa của mọi vùng nhìn bị gạch đứt vì chưa rõ tỉ lệ.".to_owned(),
+        (Lang::Vi, false) => "Chưa rõ tỉ lệ của bản đồ này.".to_owned(),
+    };
+    if let (true, Some(who)) = (dashed, listed(lang, names)) {
+        body += &match lang {
+            Lang::En => format!(" Peeper is least sure how far {who} can see."),
+            Lang::Vi => format!(" Peeper kém chắc nhất về tầm nhìn của {who}."),
+        };
+    }
+    body += match lang {
+        Lang::En => " The scale bar is hidden.",
+        Lang::Vi => " Thước đo bị ẩn.",
+    };
+    body
+}
+
+/// "A", "A and B", or "A, B and 3 more"; `None` without a name.
+fn listed(lang: Lang, names: &[String]) -> Option<String> {
+    Some(match (lang, names) {
+        (_, []) => return None,
+        (_, [a]) => a.clone(),
+        (Lang::En, [a, b]) => format!("{a} and {b}"),
+        (Lang::Vi, [a, b]) => format!("{a} và {b}"),
+        (Lang::En, [a, b, more @ ..]) => format!("{a}, {b} and {} more", more.len()),
+        (Lang::Vi, [a, b, more @ ..]) => format!("{a}, {b} và {} camera khác", more.len()),
+    })
+}
 
 #[cfg(test)]
 mod tests {
@@ -87,7 +118,6 @@ mod tests {
             (fair_rows_in(Lang::En), fair_rows_in(Lang::Vi)),
             (low_rows_in(Lang::En), low_rows_in(Lang::Vi)),
             (low_title_in(Lang::En), low_title_in(Lang::Vi)),
-            (low_body_in(Lang::En), low_body_in(Lang::Vi)),
         ] {
             assert!(!en.is_empty() && !vi.is_empty());
             assert_ne!(en, vi);
@@ -95,5 +125,43 @@ mod tests {
         assert_eq!(placed_in(Lang::En, 5, 7), "5/7 cameras placed");
         assert_eq!(placed_in(Lang::Vi, 5, 7), "5/7 camera đã đặt");
         assert_eq!(need_look_in(Lang::Vi, 2), "2 cần xem lại");
+    }
+
+    fn names(n: usize) -> Vec<String> {
+        ["Side", "Garden", "Gate", "Porch"][..n]
+            .iter()
+            .map(|&s| s.to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_low_card_names_one_two_or_many_cameras() {
+        for (n, en, vi) in [
+            (1, "how far Side can see.", "tầm nhìn của Side."),
+            (2, "how far Side and Garden can see.", "của Side và Garden."),
+            (
+                4,
+                "far Side, Garden and 2 more can",
+                "Side, Garden và 2 camera khác.",
+            ),
+        ] {
+            let body = low_body_in(Lang::En, true, &names(n));
+            assert!(body.contains(en) && body.contains("dashed"), "{body}");
+            let body = low_body_in(Lang::Vi, true, &names(n));
+            assert!(body.contains(vi) && body.contains("gạch đứt"), "{body}");
+        }
+    }
+
+    #[test]
+    fn the_low_card_says_dashed_only_when_a_dashed_cone_is_drawn() {
+        assert!(!low_body_in(Lang::En, true, &[]).contains("least sure"));
+        assert_eq!(
+            low_body_in(Lang::En, false, &names(1)),
+            "The scale of this map is unknown. The scale bar is hidden."
+        );
+        assert_eq!(
+            low_body_in(Lang::Vi, false, &names(1)),
+            "Chưa rõ tỉ lệ của bản đồ này. Thước đo bị ẩn."
+        );
     }
 }

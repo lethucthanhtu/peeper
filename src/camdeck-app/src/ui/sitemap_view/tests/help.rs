@@ -32,6 +32,10 @@ pub(super) fn open_yard(rig: &mut Rig) {
 fn yard(state: AppState) -> Rig {
     let mut rig = rig(state, empty_site());
     open_yard(&mut rig);
+    rig.harness
+        .get_by_role_and_label(Role::Button, PHOTOS)
+        .scroll_to_me();
+    rig.harness.run();
     rig.msgs.borrow_mut().clear();
     rig
 }
@@ -56,6 +60,19 @@ fn is_off(rig: &mut Rig, label: &str, why: &str) {
     assert_eq!(asked(rig), [""; 0]);
 }
 
+/// Both buttons work, on one line.
+fn both_stand_side_by_side(rig: &Rig) {
+    let at = |label| {
+        let button = rig.harness.get_by_role_and_label(Role::Button, label);
+        assert!(!button.accesskit_node().is_disabled(), "{label}");
+        assert!(button.rect().height() >= 32.0, "{label}");
+        button.rect()
+    };
+    let (photos, by_hand) = (at(PHOTOS), at(BY_HAND));
+    assert!(photos.right() <= by_hand.left());
+    assert_eq!(photos.y_range(), by_hand.y_range());
+}
+
 #[test]
 fn a_camera_in_the_tray_offers_new_photos_and_placing_by_hand() {
     let mut state = state_with_unlinked_map(2);
@@ -70,15 +87,50 @@ fn a_camera_in_the_tray_offers_new_photos_and_placing_by_hand() {
         (BY_HAND, BY_HAND_HELP),
     ] {
         let button = rig.harness.get_by_role_and_label(Role::Button, label);
-        assert!(!button.accesskit_node().is_disabled(), "{label}");
-        assert!(button.rect().height() >= 32.0, "{label}");
-        rig.harness.get_by_role_and_label(Role::Label, help);
+        let node = button.accesskit_node();
+        assert_eq!(node.description().as_deref(), Some(help), "{label}");
     }
+    both_stand_side_by_side(&rig);
 }
 
 #[test]
-fn a_camera_on_the_map_does_not() {
-    let rig = rig(state_with_map(2), empty_site());
+fn a_camera_the_map_is_unsure_of_offers_both_and_they_work() {
+    // A map of unknown scale: the reach of every camera is a rough guess.
+    let mut state = state_with_map(2);
+    live(&mut state, 0);
+    let mut rig = rig(state, empty_site());
+    rig.harness.get_by_role_and_label(Role::Heading, "Gate");
+    both_stand_side_by_side(&rig);
+    rig.harness
+        .get_by_role_and_label(Role::Button, BY_HAND)
+        .scroll_to_me();
+    rig.harness.run();
+    rig.msgs.borrow_mut().clear();
+    rig.harness
+        .get_by_role_and_label(Role::Button, PHOTOS)
+        .click();
+    rig.harness.run();
+    assert_eq!(asked(&rig), ["Sitemap(StartBuild)"]);
+    rig.harness
+        .get_by_role_and_label(Role::Button, BY_HAND)
+        .click();
+    rig.harness.run();
+    rig.harness
+        .get_by_label_contains("Click the map where Gate is.");
+}
+
+#[test]
+fn a_camera_the_map_is_sure_of_does_not() {
+    let mut state = state_with_map(2);
+    let site = state.sitemap.site.as_mut().expect("a map");
+    site.scale.value = 1.0;
+    site.scale.cov = 0.0001;
+    for pose in site.cameras.values_mut() {
+        pose.height_m.cov = 0.01;
+        pose.yaw_deg.cov = 1.0;
+        pose.hfov_deg.cov = 1.0;
+    }
+    let rig = rig(state, empty_site());
     rig.harness.get_by_role_and_label(Role::Heading, "Gate");
     for label in [PHOTOS, BY_HAND] {
         assert!(rig.harness.query_by_label(label).is_none(), "{label}");

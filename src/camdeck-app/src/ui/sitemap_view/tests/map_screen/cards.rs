@@ -53,7 +53,9 @@ fn the_low_confidence_card_shows_only_when_the_map_is_unsure() {
         let rig = rig(state, empty_site());
         rig.harness
             .get_by_role_and_label(Role::Heading, say::low_title_in(lang));
-        rig.harness.get_by_label(say::low_body_in(lang));
+        // Only the camera the map starts at is on it, and its cone is dashed.
+        rig.harness
+            .get_by_label(&say::low_body_in(lang, true, &["Gate".to_owned()]));
     }
     // A measured scale (sure to within 1 %) makes the map sure, so the card goes away.
     let mut state = state_with_map(2);

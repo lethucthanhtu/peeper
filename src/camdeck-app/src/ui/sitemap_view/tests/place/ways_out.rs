@@ -138,6 +138,17 @@ fn escape_right_after_placing_still_answers_an_open_forget_question() {
     assert!(rig.harness.query_by_label(map2d::forget_ask()).is_none());
 }
 
+#[test]
+fn a_sweep_ends_placing_and_leaves_escape_to_the_map() {
+    let mut rig = Rig::placing();
+    crate::ui::sitemap_view::shots::sweep::start(&mut rig.state.borrow_mut(), dev(0));
+    rig.harness.run();
+    assert!(!rig.is_placing());
+    rig.press(Key::Escape);
+    assert_eq!(rig.closes(), 1);
+    assert!(rig.edits().is_empty());
+}
+
 /// Lets the line about the failure run out.
 fn failure_passes(rig: &mut Rig) {
     rig.harness.get_by_role_and_label(Role::Status, FAILED);

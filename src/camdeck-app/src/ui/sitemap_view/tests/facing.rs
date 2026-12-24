@@ -42,7 +42,7 @@ fn a_placed_camera_is_named_with_the_way_it_looks() {
     let rig = rig(built(40.0, Source::OwnerSet), empty_site());
     let mark = rig
         .harness
-        .get_by_label_contains("Camera Gate, facing north-east, 40 degrees.");
+        .get_by_label_contains("Camera Gate, facing up, 40 degrees.");
     assert_eq!(mark.accesskit_node().role(), Role::Button);
 }
 
@@ -79,6 +79,6 @@ fn a_pan_the_camera_reported_turns_the_mark_live() {
     let rig = rig(state, empty_site());
     let mark = rig
         .harness
-        .get_by_label_contains("Camera Gate, facing east, 85 degrees.");
+        .get_by_label_contains("Camera Gate, facing right, 85 degrees.");
     assert_eq!(mark.accesskit_node().role(), Role::Button);
 }

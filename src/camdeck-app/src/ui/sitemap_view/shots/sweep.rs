@@ -9,7 +9,7 @@ use crate::state::scan::{ConfigMode, ScanConfig, ScanEvent, make_scannable, plan
 use crate::state::{AppState, Msg, update};
 
 /// Starts the sweep of `camera`, from its first saved position to its second.
-pub(super) fn start(state: &mut AppState, camera: DeviceId) {
+pub(in crate::ui::sitemap_view) fn start(state: &mut AppState, camera: DeviceId) {
     make_scannable(state, &camera);
     let caps = PtzCaps {
         continuous: true,

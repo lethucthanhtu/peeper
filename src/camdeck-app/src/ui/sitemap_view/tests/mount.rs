@@ -46,7 +46,7 @@ fn a_clear_outdoor_camera_is_not_asked_and_says_it_is_estimated() {
     );
     let label = tip(&rig, &name);
     assert!(
-        label.contains("Inside or outside: Outside · Fair · Auto"),
+        label.contains("Indoor / outdoor: Outside · Fair · Auto"),
         "{label}"
     );
 
@@ -54,7 +54,7 @@ fn a_clear_outdoor_camera_is_not_asked_and_says_it_is_estimated() {
         .get_by_role_and_label(Role::Button, &name)
         .click();
     rig.harness.run();
-    let row = label_of(&rig, "Inside or outside: Outside");
+    let row = label_of(&rig, "Indoor / outdoor: Outside");
     assert!(row.ends_with("· Auto"), "{row}");
     rig.harness
         .get_by_role_and_label(Role::Button, "Confirm Yard is outside");
@@ -104,15 +104,15 @@ fn the_owner_s_word_beats_a_sure_estimate() {
     let mut rig = rig(state, empty_site());
     let label = tip(&rig, &name);
     assert!(
-        label.contains("Inside or outside: Inside · 100% · Owner"),
+        label.contains("Indoor / outdoor: Inside · 100% · Owner"),
         "{label}"
     );
     rig.harness
         .get_by_role_and_label(Role::Button, &name)
         .click();
     rig.harness.run();
-    let row = label_of(&rig, "Inside or outside: Inside");
-    assert_eq!(row, "Inside or outside: Inside · 100% · Owner");
+    let row = label_of(&rig, "Indoor / outdoor: Inside");
+    assert_eq!(row, "Indoor / outdoor: Inside · 100% · Owner");
     assert!(
         rig.harness
             .query_by_label("Confirm Yard is inside")
@@ -158,13 +158,13 @@ fn the_sketch_settles_a_camera_its_position_cannot() {
         "the sketch is a sure signal"
     );
     let label = tip(&rig, &name);
-    assert!(label.contains("Inside or outside: Outside · "), "{label}");
+    assert!(label.contains("Indoor / outdoor: Outside · "), "{label}");
     rig.harness
         .get_by_role_and_label(Role::Button, &name)
         .click();
     rig.harness.run();
     rig.harness
-        .get_by_label_contains("Inside or outside: Outside · ");
+        .get_by_label_contains("Indoor / outdoor: Outside · ");
 }
 
 #[test]
@@ -177,19 +177,19 @@ fn the_flat_map_shows_inside_outside_and_unsure() {
     // app's own guess is never Good. Yard: by the wall, not known.
     let sure = tip(&rig, &gate);
     assert!(
-        sure.contains("Inside or outside: Inside · Fair · Auto"),
+        sure.contains("Indoor / outdoor: Inside · Fair · Auto"),
         "{sure}"
     );
     let unsure = tip(&rig, &yard_name);
     assert!(
-        unsure.contains("Inside or outside: Unsure. The app cannot tell yet."),
+        unsure.contains("Indoor / outdoor: Unsure. The app cannot tell yet."),
         "{unsure}"
     );
     rig.harness
         .get_by_role_and_label(Role::Button, &yard_name)
         .click();
     rig.harness.run();
-    rig.harness.get_by_label("Inside or outside: Unsure");
+    rig.harness.get_by_label("Indoor / outdoor: Unsure");
     rig.harness
         .get_by_role_and_label(Role::Button, "Confirm Yard is outside")
         .scroll_to_me();

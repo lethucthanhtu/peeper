@@ -12,7 +12,7 @@ use crate::ui::map::view::toast::STAY_S;
 use crate::ui::sitemap_view::ViewState;
 
 /// Moves the clock `secs` on and draws a frame.
-fn wait(rig: &mut Rig, secs: f64) {
+pub(super) fn wait(rig: &mut Rig, secs: f64) {
     let now = rig.harness.ctx.input(|i| i.time);
     rig.harness.input_mut().time = Some(now + secs);
     rig.harness.step();

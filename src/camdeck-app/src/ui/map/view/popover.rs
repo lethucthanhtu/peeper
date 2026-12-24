@@ -100,6 +100,11 @@ impl Correct {
         self.toast.is_some()
     }
 
+    /// The camera whose correction the Undo toast is about.
+    pub(crate) fn corrected(&self) -> Option<&CameraKey> {
+        self.toast.as_ref().map(Toast::camera)
+    }
+
     /// Shows the Undo toast for `camera`, just `set` by the owner, `previous` before.
     pub(crate) fn arm(&mut self, camera: CameraKey, set: Mount, previous: Mount) {
         self.toast = Some(Toast::new(camera, set, previous));

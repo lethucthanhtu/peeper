@@ -38,7 +38,7 @@ pub fn paint(painter: &Painter, centre: Pos2, square: bool, colour: Color32, sel
         painter.circle(centre, SIDE_PX * 0.5, p.bg_card, edge);
     }
     let icon = Rect::from_center_size(centre, Vec2::splat(ICON_PX));
-    icons::paint(painter, icon, Icon::Camera, colour);
+    icons::paint(painter, icon, Icon::Video, colour);
     if selected {
         let dashes = Stroke::new(1.5, colour);
         painter.extend(Shape::dashed_line(

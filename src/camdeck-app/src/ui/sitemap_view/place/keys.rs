@@ -8,8 +8,17 @@ use super::super::markers;
 use crate::sitemap::SitemapMsg;
 use crate::state::Msg;
 
-/// With Shift, an arrow key moves the outline this many cells.
+/// With Shift, an arrow key makes this many steps.
 const BIG_STEP: f32 = 4.0;
+
+/// How many steps one arrow key makes: one, or [`BIG_STEP`] with Shift.
+pub(super) fn pace(ui: &egui::Ui) -> f32 {
+    if ui.input(|i| i.modifiers.shift) {
+        BIG_STEP
+    } else {
+        1.0
+    }
+}
 
 /// Whether Enter or Space was pressed, the keys that click a button.
 pub(super) fn entered(i: &InputState) -> bool {
@@ -33,7 +42,7 @@ pub(super) fn held(i: &InputState) -> bool {
     i.events.iter().any(repeats)
 }
 
-/// Where an arrow key moves the outline: one cell, or [`BIG_STEP`] cells with Shift.
+/// Where an arrow key moves the outline: one cell, or more with Shift.
 pub(super) fn stepped(
     ui: &egui::Ui,
     resp: &egui::Response,
@@ -45,10 +54,6 @@ pub(super) fn stepped(
     else {
         return None;
     };
-    let by = if ui.input(|i| i.modifiers.shift) {
-        BIG_STEP
-    } else {
-        1.0
-    };
+    let by = pace(ui);
     Some([at[0] + (to[0] - at[0]) * by, at[1] + (to[1] - at[1]) * by])
 }

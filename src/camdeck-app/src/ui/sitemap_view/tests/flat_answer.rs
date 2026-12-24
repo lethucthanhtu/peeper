@@ -15,8 +15,8 @@ use crate::sitemap::{SitemapMsg, update};
 use crate::state::AppState;
 use crate::ui::sitemap_view::ViewState;
 
-const UNSURE: &str = "Inside or outside: Unsure";
-const INSIDE_BY_OWNER: &str = "Inside or outside: Inside · 100% · Owner";
+const UNSURE: &str = "Indoor / outdoor: Unsure";
+const INSIDE_BY_OWNER: &str = "Indoor / outdoor: Inside · 100% · Owner";
 
 /// A 2D map of Gate and Yard.
 fn flat() -> AppState {
@@ -140,7 +140,7 @@ fn the_side_pane_answer_shows_as_the_owners() {
     let mut rig = applying_rig(state, empty_site());
     press(&mut rig, &gate);
     press(&mut rig, "Confirm Gate is inside");
-    let row = label_of(&rig, "Inside or outside: Inside");
+    let row = label_of(&rig, "Indoor / outdoor: Inside");
     assert_eq!(row, INSIDE_BY_OWNER);
     let shown = tip(&rig, &gate);
     assert!(shown.contains(INSIDE_BY_OWNER), "{shown}");
