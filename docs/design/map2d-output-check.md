@@ -99,7 +99,7 @@ drawn by `ui/map/view/frame.rs`.
 | Frame | Drawn by | Not built, and why |
 | --- | --- | --- |
 | index | none | A page of the mockup itself, not a screen of the app |
-| empty | `ui/map/view/cards/empty.rs` | "Before you scan" and "Place by hand" (in the mockup, but in no slice of the ADR). "Start scan" is dropped: the scan starts by itself (ADR-0078 section 3). There is no consent card: ADR-0078 section 4 dropped that step |
+| empty | `ui/map/view/cards/empty.rs`, `ui/map/view/frame.rs` (ground, legend and caption); words in `i18n/map/map2d.rs` | The scale bar: nothing is measured yet, so "Scale unknown, scale bar hidden" stands there. The "Before you scan" card with its consent and its buttons. See "Departures from the mockup" |
 | scanning | `ui/map/view/cards/scanning.rs` | Per-camera counts and time left (S4); the predicted map (S2). There is no PTZ consent: ADR-0078 section 4 dropped that step |
 | scanning-ptz | `ui/map/view/cards/scanning.rs` | The mockup has no frame of a PTZ camera turning; compare the card and **Stop scan** against `map2d-scanning.png` |
 | placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs`, `pane_side/facts.rs`, `pane_side/aim.rs` | Confirm and Change of **Field of view** (S3: there is no owner value to save yet) and of **Reach** (computed, not stored); both rows show their value, source and confidence. The header tools "Blind spots" (S6) and "Prediction" (S2). Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
@@ -162,6 +162,21 @@ The build says or draws these differently from the mockup on purpose.
   it, and the map starts from it. Without that answer the row says Default and Fair.
 - **The camera card has more rows than the mockup's.** Indoor / outdoor, Area and Known distance to
   work today and have no other place, so the card scrolls at 1440x900.
+- **The empty map has no "Before you scan" card.** The build starts by itself and asks for no
+  consent (ADR-0078 sections 3 and 4). So these are left out: the title "Before you scan", "Fixed
+  cameras need no approval", the consent words, "5-15 seconds", and the buttons "Start scan" and
+  "Place by hand". The card "How the map is built" stands there instead.
+- **The legend of the empty map shows only the field of view.** No camera is drawn there, so the
+  other signs would explain nothing.
+- **The line round the ground is drawn only on the empty map.** On a built map it would read as a
+  wall.
+- **A built map has a faint brown tint on its ground.** It marks the blind spots the build found,
+  the ground no camera sees.
+- **Cones are cut at the edge of the map.** The mockup does the same, while M2D-03 in ADR-0078 says
+  "cones are not clipped". The first view fits the cameras and the named blind spots, not the
+  cones. Zooming out shows the cones whole.
+- **A blind spot without a name may lie outside the first view.** It then has no box on the map, but
+  the side pane lists it. Once it has a name, the first view includes it.
 
 ## Quality check
 

@@ -1719,9 +1719,6 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::MapZonesUnplaced => "Chưa có trên bản đồ: {names}",
         Key::MapCameraArea => "Khu vực",
-        Key::SmEmptyBody => {
-            "Peeper vẽ bản đồ thật từ các camera của bạn. Camera xoay được có thể tự xoay một lúc khi Bản đồ đang mở; hình ảnh không rời khỏi máy tính này."
-        }
         Key::SmEmptyHint => "Hiệu quả nhất sau khi vài người đã đi qua lại giữa các camera.",
         Key::SmNoCameras => "Hãy thêm ít nhất một camera để dựng bản đồ.",
         Key::SmBuild => "Dựng bản đồ từ camera",

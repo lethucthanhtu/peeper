@@ -1544,7 +1544,6 @@ define_keys! {
     SettingsStoryTrackingHint,
     MapZonesUnplaced,
     MapCameraArea,
-    SmEmptyBody,
     SmEmptyHint,
     SmNoCameras,
     SmBuild,

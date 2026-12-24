@@ -6,6 +6,7 @@ use eframe::egui::{self, RichText};
 use camdeck_sitemap::build::BuildState;
 
 use super::markers::set_a11y;
+use crate::i18n::map::map2d;
 use crate::i18n::{self, Key};
 use crate::sitemap::SitemapMsg;
 use crate::state::Msg;
@@ -56,7 +57,8 @@ pub(super) fn heading(ui: &mut egui::Ui, text: &str) {
 /// No map yet: a banner above the area sketch with what a built map adds (or that a camera is
 /// missing first). There is no Build button: the build starts by itself once a camera is live.
 pub fn empty(ui: &mut egui::Ui, has_cameras: bool) {
-    note(ui, i18n::t(Key::SmEmptyBody));
+    note(ui, map2d::empty_body());
+    note(ui, map2d::how_local());
     if has_cameras {
         note(ui, i18n::t(Key::SmEmptyHint));
     } else {
