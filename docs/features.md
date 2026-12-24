@@ -161,6 +161,7 @@ This table describes `main`. "Stops the work" means that Peeper no longer does t
 | Detection on this PC | Settings, and a mode per camera | Off | Stops the work and frees the model. |
 | Tracking story | Settings | Off | Stops the work and clears what it held in memory. |
 | Learned paths (on `main` only) | The tracking story switch | Off | Stops the work and deletes the saved file. |
+| Map: auto-turn to scan (on `main` only) ([ADR-0088](adr/0088-map-auto-scan-setting.md)) | Settings | On | Stops the work: a scan the Map started ends and the camera goes back to its first saved position. Scan data is kept, and scans you start yourself still work. |
 | Story: match by appearance | Config file only; also needs the tracking story on | Off | Stops the work. |
 | Cloud sync | Settings, only while you are signed out | On | Stops the work. Sign out first to turn it off. |
 | Sync of passwords and cloud sign-ins (on `main` only) | Settings | On | Stops sending and receiving them. Copies already on the server stay, and the list of accounts still syncs. |
@@ -176,13 +177,15 @@ This table describes `main`. "Stops the work" means that Peeper no longer does t
 | Start with Windows | Settings | Off | Stops the work: the entry in Windows is removed. |
 
 **No switch.** Recording, playback, clip export, listening, push-to-talk, PTZ, presets, the
-panorama scan, the Map, areas, the import and the quick controls have no setting that turns
-them off.
+panorama scan you start yourself, the Map screen, areas, the import and the quick controls have
+no setting that turns them off.
 
-**The Map moves cameras by itself on `main`.** While the Map is open, it turns each PTZ camera
-that is online, has a saved position and has no scan yet. No setting turns this off. **Stop**
-ends the scan that runs, and Peeper does not start one for that camera by itself again. Eco
-mode holds the scans back while it is on.
+**The Map moves cameras by itself on `main`.** While the Map is open and the setting is on, it turns
+each PTZ camera that is online, has a saved position and has no scan yet. Turn off **Auto-turn to
+scan** in **Settings > Detection** to prevent this. **Stop** ends the scan that runs, and Peeper
+does not start one for that camera by itself again. Eco mode holds the scans back while it is on.
+Even with the setting off, a camera that a crash left turned away is sent back once when you open
+the Map.
 
 **Eco mode is not an off switch for one feature.** It reduces work in several places: it slows
 detection, holds back the automatic look-around and stops the background update download.
