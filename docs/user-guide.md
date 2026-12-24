@@ -1531,9 +1531,10 @@ The map is drawn in relative coordinates, not on a street map.
 - **Summary:** "N/M cameras placed", how many need a look, and how many have a good, fair or low
   position.
 - **Camera:** Shows the selected camera, or the first one on the map. **Position** says whether
-  the place is **Auto**, **Owner** or **Default**, and how sure it is (Good, Fair, Low). Click
-  **Confirm** to accept it, or **Change** to select the camera so you can drag it or use the arrow
-  keys. **Inside or outside** works the same way: **Confirm** keeps the guess, **Change** opens a
+  the place is **Auto**, **Owner** or **Default**, and how sure it is (Good, Fair, Low, or 100%
+  for your own answer). Click **Confirm** to accept it, or **Change** to select the camera so you
+  can drag it or use the arrow keys.
+  **Inside or outside** works the same way: **Confirm** keeps the guess, **Change** opens a
   question, "Is the Gate indoors or outdoors?", with **Indoors**, **Outdoors**,
   **Skip, keep as is** and **Confirm**. The question opens on the side of the camera where it
   covers no camera or area name, or, when no side is free, where it still fits the map. A message of

@@ -96,13 +96,6 @@ pub(super) fn start(
     ctx.request_repaint();
 }
 
-/// Ends placing with the map unchanged.
-pub(super) fn stop(ctx: &egui::Context, mem: &mut ViewState) {
-    if mem.placing.take().is_some() {
-        placing(ctx, false);
-    }
-}
-
 fn area(mem: &ViewState) -> Option<String> {
     mem.zone.as_ref().map(|z| z.area_id().to_owned())
 }

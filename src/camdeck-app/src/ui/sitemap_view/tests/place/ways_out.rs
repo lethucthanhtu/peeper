@@ -3,6 +3,7 @@
 use super::super::{dev, effects};
 use super::*;
 use crate::i18n::map::map2d;
+use crate::state::Dialog;
 
 #[test]
 fn escape_ends_placing_and_a_second_escape_closes_the_map() {
@@ -13,6 +14,17 @@ fn escape_ends_placing_and_a_second_escape_closes_the_map() {
     assert!(rig.has_focus(BY_HAND));
     rig.press(Key::Escape);
     assert_eq!(rig.closes(), 1);
+}
+
+#[test]
+fn escape_in_an_open_dialog_leaves_placing_on() {
+    let mut rig = Rig::placing();
+    rig.state.borrow_mut().dialogs.open = Some(Dialog::About);
+    rig.press(Key::Escape);
+    assert!(rig.is_placing(), "Escape is the dialog's");
+    rig.state.borrow_mut().dialogs.open = None;
+    rig.press(Key::Escape);
+    rig.is_over_with_the_map_unchanged();
 }
 
 #[test]

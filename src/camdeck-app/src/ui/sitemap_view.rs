@@ -171,7 +171,6 @@ fn live_cameras(state: &AppState) -> BTreeSet<CameraKey> {
 pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
     let mut msgs = Vec::new();
     if state.sitemap.sweep.is_active() {
-        place::stop(ui.ctx(), mem);
         sweep::progress(ui, state, mem, &mut msgs);
         ui.ctx().request_repaint_after(BUILD_REPAINT);
         return msgs;
@@ -181,14 +180,12 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
         build,
         BuildState::Capturing | BuildState::Analysing { .. } | BuildState::Draft
     ) {
-        place::stop(ui.ctx(), mem);
         panels::building(ui, build, &mut msgs);
         ui.ctx().request_repaint_after(BUILD_REPAINT);
         return msgs;
     }
     let failed = matches!(build, BuildState::Failed(_));
     let Some(site) = state.sitemap.site.as_ref() else {
-        place::stop(ui.ctx(), mem);
         if state.sitemap.read_only {
             panels::unreadable(ui);
             return msgs;

@@ -104,7 +104,7 @@ fn the_owner_s_word_beats_a_sure_estimate() {
     let mut rig = rig(state, empty_site());
     let label = tip(&rig, &name);
     assert!(
-        label.contains("Inside or outside: Inside · Good · Owner"),
+        label.contains("Inside or outside: Inside · 100% · Owner"),
         "{label}"
     );
     rig.harness
@@ -112,7 +112,7 @@ fn the_owner_s_word_beats_a_sure_estimate() {
         .click();
     rig.harness.run();
     let row = label_of(&rig, "Inside or outside: Inside");
-    assert_eq!(row, "Inside or outside: Inside · Good · Owner");
+    assert_eq!(row, "Inside or outside: Inside · 100% · Owner");
     assert!(
         rig.harness
             .query_by_label("Confirm Yard is inside")

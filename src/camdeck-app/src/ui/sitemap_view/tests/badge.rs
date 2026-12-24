@@ -72,7 +72,7 @@ fn the_owner_s_place_is_good_and_needs_no_confirm() {
         SitemapMsg::Edit(yard(), OwnerEdit::CameraPosition([4.0, 3.0])),
     );
     let rig = picked(state, 1);
-    rig.harness.get_by_label("Position: Good · Owner");
+    rig.harness.get_by_label("Position: 100% · Owner");
     assert!(
         rig.harness
             .query_by_label("Confirm position of Yard")
@@ -97,7 +97,7 @@ fn the_owner_s_place_stays_good_after_a_rebuild() {
     assert_eq!(pose.xy.source, Source::OwnerSet);
     assert_eq!(pose.xy.value, [4.0, 3.0]);
     let rig = picked(state, 1);
-    rig.harness.get_by_label("Position: Good · Owner");
+    rig.harness.get_by_label("Position: 100% · Owner");
 }
 
 #[test]

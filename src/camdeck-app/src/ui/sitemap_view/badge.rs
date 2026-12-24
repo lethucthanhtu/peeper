@@ -43,10 +43,19 @@ pub struct Badge {
 }
 
 impl Badge {
-    /// "Fair · Auto".
+    /// "Fair · Auto", or "100% · Owner".
     pub fn text(&self) -> String {
-        say::badge(words::word(self.level), self.source)
+        say::badge(&sureness(self.level, Some(self.source)), self.source)
     }
+}
+
+/// How sure a badge is, for every text that says it: "100%" for the owner's word, which is taken
+/// as it is, else Good, Fair or Low.
+pub fn sureness(level: ConfidenceLabel, source: Option<Word>) -> String {
+    if source == Some(Word::Owner) {
+        return format!("{}%", say::OWNER_PERCENT);
+    }
+    words::word(level).to_owned()
 }
 
 /// Why a camera is in the tray and not on the map.
@@ -121,6 +130,15 @@ fn r90_m(xy: &Estimate<[f32; 2]>) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_owner_s_word_is_a_percentage() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let good = ConfidenceLabel::Good;
+        assert_eq!(sureness(good, Some(Word::Owner)), "100%");
+        assert_eq!(sureness(good, Some(Word::Auto)), "Good");
+        assert_eq!(sureness(good, None), "Good");
+    }
 
     #[test]
     fn the_radius_uses_the_widest_axis() {

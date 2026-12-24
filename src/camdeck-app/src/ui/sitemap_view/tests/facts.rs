@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use eframe::egui::accesskit::Role;
+use eframe::egui::{self, accesskit::Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 use camdeck_geo::{Method, Source};
@@ -65,7 +65,7 @@ fn an_unsure_scale_gives_no_metres() {
 }
 
 #[test]
-fn the_owner_s_heading_is_good() {
+fn the_owner_s_heading_is_100_percent() {
     let state = || {
         map(|p| {
             p.yaw_deg.value = 40.0;
@@ -74,8 +74,8 @@ fn the_owner_s_heading_is_good() {
     };
     row(
         state,
-        "Heading: North-east · 40° · Good · Owner",
-        "Hướng: Đông bắc · 40° · Tốt · Chủ nhà",
+        "Heading: North-east · 40° · 100% · Owner",
+        "Hướng: Đông bắc · 40° · 100% · Chủ nhà",
     );
     let rig = rig(state(), empty_site());
     assert!(
@@ -83,6 +83,52 @@ fn the_owner_s_heading_is_good() {
             .query_by_label_contains("Confirm heading")
             .is_none()
     );
+}
+
+/// The source chip and the level chip painted in the field of view row, in the language `lang`.
+fn view_chips(source: Source, cov: f32, lang: Lang) -> [String; 2] {
+    let state = map(|p| {
+        p.hfov_deg.value = 90.0;
+        p.hfov_deg.source = source;
+        p.hfov_deg.cov = cov;
+    });
+    i18n::set_lang(lang);
+    let rig = rig(state, empty_site());
+    i18n::set_lang(Lang::En);
+    let shapes = &rig.harness.output().shapes;
+    let painted: Vec<&str> = shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text()),
+            _ => None,
+        })
+        .collect();
+    let sources = ["Owner", "Auto", "Chủ nhà", "Tự động"];
+    let row = painted
+        .iter()
+        .position(|t| ["Field of view", "Góc nhìn"].contains(t))
+        .expect("the row");
+    let at = painted[row..].iter().position(|t| sources.contains(t));
+    let at = row + at.expect("the source chip");
+    [painted[at].to_owned(), painted[at + 1].to_owned()]
+}
+
+#[test]
+fn only_the_owner_s_chip_is_painted_as_100_percent() {
+    let auto = Source::Auto(Method::Transit);
+    for (source, cov, en, vi) in [
+        (
+            Source::OwnerSet,
+            0.0,
+            ["Owner", "100%"],
+            ["Chủ nhà", "100%"],
+        ),
+        (auto, 1.0, ["Auto", "Fair"], ["Tự động", "Tạm được"]),
+        (auto, 1.0e6, ["Auto", "Low"], ["Tự động", "Thấp"]),
+    ] {
+        assert_eq!(view_chips(source, cov, Lang::En), en);
+        assert_eq!(view_chips(source, cov, Lang::Vi), vi);
+    }
 }
 
 #[test]

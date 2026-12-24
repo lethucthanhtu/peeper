@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: on the 2D map, your own answers are marked "Owner" instead of "By you", a card says why indoors or outdoors matters and what your answer changed, the question opens where it covers no camera or area name when there is room, and the Undo note has two lines.
 
 ### Fixed
-- Map: Esc closes the Map again when a scan or a map build starts while the "Forget learned paths" question is open.
+- Map: Esc closes the Map again when a scan or a map build starts while the "Forget learned paths" question is open or while you are placing a camera by hand.
 - Map: the empty Map now says that cameras that can turn may turn by themselves while it is open, the area chips are hidden while a failed re-scan shows its banner, and a scan that failed with no result says so.
 - Map: on the 2D map, your answer to "Is this camera indoors or outdoors?" is now kept. It shows as yours right away, is still there after a restart or a new map build, can be undone, and does not change what the map says about your other cameras.
 - EZVIZ cloud live view: G.711 sound sent over RTP is no longer dropped, and the log says once per stream which audio the camera sends and why it cannot be played, such as "audio dropped: unknown codec 0x7260".

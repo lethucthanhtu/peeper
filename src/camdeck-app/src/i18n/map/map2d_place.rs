@@ -58,14 +58,6 @@ words!(
 );
 
 words!(
-    /// Why "Take more photos" is off: a build or a camera scan runs.
-    busy,
-    busy_in,
-    "A scan is already running.",
-    "Đang có một lần quét."
-);
-
-words!(
     /// Why "Take more photos" is off: every camera is offline.
     all_offline,
     all_offline_in,
@@ -138,7 +130,6 @@ mod tests {
                 by_hand_in(lang).to_owned(),
                 by_hand_help_in(lang).to_owned(),
                 read_only_in(lang).to_owned(),
-                busy_in(lang).to_owned(),
                 all_offline_in(lang).to_owned(),
                 hint_in(lang, "Shed"),
                 ghost_in(lang, "Shed"),

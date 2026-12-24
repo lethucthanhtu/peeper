@@ -12,7 +12,7 @@ use camdeck_sitemap::ViewKey;
 use camdeck_sitemap::model::OwnerEdit;
 use eframe::egui::{self, Key, Modifiers, Pos2, Vec2};
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::{key, live, state_with_unlinked_map};
 use crate::i18n;

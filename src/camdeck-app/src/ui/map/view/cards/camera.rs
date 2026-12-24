@@ -8,7 +8,6 @@ use camdeck_geo::ConfidenceLabel;
 use eframe::egui::{self, RichText, accesskit::Role};
 
 use super::card;
-use crate::i18n::{self, Key};
 use crate::ui::icons::{self, Icon};
 use crate::ui::map::a11y::set_a11y;
 use crate::ui::theme::{self, ButtonKind, radius, size, space, text};
@@ -26,15 +25,24 @@ pub(crate) struct Fact {
     pub label: String,
     /// The fact in words, when it has one besides the badge: "Outside".
     pub value: Option<String>,
-    /// How sure, and where from ("Auto", "Owner") when the map holds it; `None` when nobody
-    /// can tell.
-    pub badge: Option<(ConfidenceLabel, Option<String>)>,
+    /// How sure, and where from; `None` when nobody can tell.
+    pub badge: Option<Chips>,
     /// The whole row for a screen reader: "Position: Fair · Auto".
     pub a11y: String,
     /// Why it is this sure, in one sentence: the row's tooltip and description.
     pub why: String,
     /// The taps it offers, in reading order.
     pub actions: Vec<Action>,
+}
+
+/// The chips of a fact.
+pub(crate) struct Chips {
+    /// Picks the icon and the colour of the "how sure" chip.
+    pub level: ConfidenceLabel,
+    /// What that chip reads: "Fair", or "100%" for the owner's word.
+    pub sureness: String,
+    /// Where the fact came from ("Auto", "Owner") when the map holds it.
+    pub source: Option<String>,
 }
 
 /// One tap on a fact.
@@ -95,11 +103,11 @@ fn fact_row(ui: &mut egui::Ui, fact: &Fact, enabled: bool) -> Option<usize> {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = space::XS;
         ui.spacing_mut().button_padding.x = space::XS;
-        if let Some((level, source)) = &fact.badge {
-            if let Some(source) = source {
+        if let Some(chips) = &fact.badge {
+            if let Some(source) = &chips.source {
                 source_pill(ui, source);
             }
-            level_pill(ui, *level);
+            level_pill(ui, chips.level, &chips.sureness);
         }
         if fact.actions.is_empty() {
             return;
@@ -190,16 +198,16 @@ fn source_pill(ui: &mut egui::Ui, word: &str) {
     pill(ui, None, word, pal.text_muted, pal.border_strong);
 }
 
-/// The pill, outlined in its colour, of how sure a fact is: a tick and Good, a dash and Fair, a
-/// warning and Low.
-fn level_pill(ui: &mut egui::Ui, level: ConfidenceLabel) {
+/// The pill, outlined in its colour, of how sure a fact is: a tick for Good, a dash for Fair, a
+/// warning for Low, then `word`.
+fn level_pill(ui: &mut egui::Ui, level: ConfidenceLabel, word: &str) {
     let pal = theme::palette();
-    let (icon, key, colour) = match level {
-        ConfidenceLabel::Good => (Icon::Check, Key::SmGood, pal.success),
-        ConfidenceLabel::Fair => (Icon::Minus, Key::SmFair, pal.warning),
-        ConfidenceLabel::Low => (Icon::Warning, Key::SmLow, pal.text_muted),
+    let (icon, colour) = match level {
+        ConfidenceLabel::Good => (Icon::Check, pal.success),
+        ConfidenceLabel::Fair => (Icon::Minus, pal.warning),
+        ConfidenceLabel::Low => (Icon::Warning, pal.text_muted),
     };
-    pill(ui, Some(icon), i18n::t(key), colour, colour);
+    pill(ui, Some(icon), word, colour, colour);
 }
 
 fn pill(

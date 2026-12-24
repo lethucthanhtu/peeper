@@ -65,8 +65,6 @@ fn photos_off(state: &AppState) -> Option<&'static str> {
     let map = &state.sitemap;
     if map.read_only {
         Some(say::read_only())
-    } else if map.sweep.is_active() || map.build.is_busy() {
-        Some(say::busy())
     } else if all_offline(state) {
         Some(say::all_offline())
     } else {

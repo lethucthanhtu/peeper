@@ -56,14 +56,10 @@ pub(super) fn show(
         });
 }
 
-/// Above the facts of the open camera (the selected one, else the first on the map), so that it is
-/// in view while the question is open: why inside or outside matters, and after the owner's answer
+/// Above the facts of the open camera, so that it is in view while the question is open: why inside or outside matters, and after the owner's answer
 /// what it changed. Nothing for a camera in the tray.
 fn why_card(ui: &mut egui::Ui, cx: &markers::Ctx<'_>, mem: &ViewState) {
-    let cameras = &cx.site.cameras;
-    let selected = mem.selected.as_ref();
-    let open = selected.and_then(|view| cameras.get_key_value(view));
-    let Some((view, pose)) = open.or_else(|| cameras.iter().next()) else {
+    let Some((view, pose)) = facts::open_camera(cx, mem) else {
         return;
     };
     if badge::position(cx.site, &view.camera, pose).is_err() {

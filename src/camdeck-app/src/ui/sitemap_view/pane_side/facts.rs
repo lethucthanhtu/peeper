@@ -4,18 +4,19 @@
 
 use camdeck_geo::ConfidenceLabel;
 use camdeck_sitemap::model::{Mount, OwnerEdit, Placement};
+use camdeck_sitemap::pose::CameraPose;
 use camdeck_sitemap::{CameraKey, ViewKey};
 use eframe::egui;
 
 use super::super::badge::{self, Badge};
 use super::super::markers::Ctx;
-use super::super::words::{num, word};
+use super::super::words::num;
 use super::super::{ViewState, edit, place_label};
 use super::aim;
 use crate::i18n::map::badge::{self as say, Word};
 use crate::sitemap::SitemapMsg;
 use crate::state::Msg;
-use crate::ui::map::view::cards::camera::{self, Action, Fact};
+use crate::ui::map::view::cards::camera::{self, Action, Chips, Fact};
 
 #[path = "help.rs"]
 mod help;
@@ -32,19 +33,16 @@ pub(super) enum Effect {
 /// One fact and what each of its taps does, in the same order.
 pub(super) type Row = (Fact, Vec<Effect>);
 
-/// Draws the card of the open camera: the selected one, else the first on the map.
+/// Draws the card of the open camera.
 pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<Msg>) {
-    let Some(view) = open_view(cx, mem) else {
-        return;
-    };
-    let Some(pose) = cx.site.cameras.get(&view) else {
+    let Some((view, pose)) = open_camera(cx, mem) else {
         return;
     };
     let editable = !cx.state.sitemap.read_only;
     // A camera in the tray has no place to confirm; its card offers the known distance and help.
     let rows: Vec<Row> = match badge::position(cx.site, &view.camera, pose) {
-        Ok(b) => std::iter::once(position(cx, &view, &b))
-            .chain(aim::heading(cx, &view, pose))
+        Ok(b) => std::iter::once(position(cx, view, &b))
+            .chain(aim::heading(cx, view, pose))
             .chain([aim::field_of_view(pose)])
             .chain(aim::reach(cx, pose))
             .chain([place(cx, &view.camera)])
@@ -63,7 +61,7 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         crate::ui::map::side::show(ui, cx.state, &[], Some(&view.camera), msgs);
         edit::known_distance(ui, cx, mem, &view.camera, editable, msgs);
         if in_tray {
-            help::show(ui, cx, mem, &view, msgs);
+            help::show(ui, cx, mem, view, msgs);
         }
     });
     let effect = tapped.and_then(|(f, a)| effects.into_iter().nth(f)?.into_iter().nth(a));
@@ -75,11 +73,16 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
     }
 }
 
-fn open_view(cx: &Ctx, mem: &ViewState) -> Option<ViewKey> {
-    mem.selected
-        .clone()
-        .filter(|v| cx.site.cameras.contains_key(v))
-        .or_else(|| cx.site.cameras.keys().next().cloned())
+/// The camera whose cards are open: the selected one, else the first on the map.
+pub(super) fn open_camera<'a>(
+    cx: &Ctx<'a>,
+    mem: &ViewState,
+) -> Option<(&'a ViewKey, &'a CameraPose)> {
+    let cameras = &cx.site.cameras;
+    let selected = mem.selected.as_ref();
+    selected
+        .and_then(|view| cameras.get_key_value(view))
+        .or_else(|| cameras.iter().next())
 }
 
 /// "Position: 0.7 ; 5.3 m · Fair · Auto" (no metres while the scale is too rough), why, and
@@ -160,13 +163,17 @@ pub(super) fn fact(
     badge: Option<(ConfidenceLabel, Option<Word>)>,
     why: &str,
 ) -> Fact {
-    let badge = badge.map(|(level, source)| (level, source.map(|s| say::t(s).to_owned())));
-    let level = badge.as_ref().map(|(level, _)| word(*level));
-    let source = badge.as_ref().and_then(|(_, source)| source.as_deref());
+    let badge = badge.map(|(level, source)| Chips {
+        level,
+        sureness: badge::sureness(level, source),
+        source: source.map(|s| say::t(s).to_owned()),
+    });
+    let sureness = badge.as_ref().map(|b| b.sureness.as_str());
+    let source = badge.as_ref().and_then(|b| b.source.as_deref());
     let parts: Vec<&str> = value
         .as_deref()
         .into_iter()
-        .chain(level)
+        .chain(sureness)
         .chain(source)
         .collect();
     let a11y = format!("{label}: {}", parts.join(" · "));

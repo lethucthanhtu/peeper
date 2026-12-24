@@ -108,7 +108,7 @@ drawn by `ui/map/view/frame.rs`.
 | correct-done | `ui/map/view/toast.rs`, `undo_icon.rs`, `cards/why.rs` | The "What changes" card replaces "Why it matters" in the same place. The two-line toast has Undo with an icon. See "Departures from the mockup" |
 | e-scan | the site map view over the kept map | Frame count and cause of the failure (S4). There is no PTZ consent card: ADR-0078 section 4 dropped that step |
 | e-scan-nomap | `ui/map/view/cards/failed.rs` | The mockup has no frame without a map; compare the banner and the retry against `map2d-e-scan.png` |
-| e-low | `ui/map/view/frame.rs` (legend and caption), `cards/low.rs`; words in `i18n/map/map2d_canvas.rs` | The scale text says "Scale unknown, scale bar hidden". See "Departures from the mockup" |
+| e-low | `ui/map/view/frame.rs` (legend and caption), `cards/low.rs`, `sitemap_view/pane_side/help.rs` (the two buttons of a camera in the tray), `sitemap_view/place.rs`; words in `i18n/map/map2d_canvas.rs` and `map2d_place.rs` | The scale text says "Scale unknown, scale bar hidden". See "Departures from the mockup" |
 | e-off | none | No offline state; the result only counts cameras skipped offline (S1, S3) |
 | e-stale | none | No stale-map state: the Map screen never reads the age of the map (S3) |
 
@@ -128,13 +128,10 @@ The build says or draws these differently from the mockup on purpose.
 - **"Later scans will not overwrite your choice" is tested.** The test
   `an_unmeasured_camera_keeps_its_guess_and_the_owner_fact_wins` in
   `src/camdeck-app/src/sitemap/layout/mount_tests.rs` proves it.
-- **The toast says 100%.** The app stores an owner's side without a confidence number. An owner
-  fact has no uncertainty, so the toast shows "Source changed to Owner (100%)." The number is
+- **The toast and the chips of the side pane say 100%.** The app stores an owner's side without a
+  confidence number. An owner fact has no uncertainty, so the toast shows "Source changed to Owner
+  (100%)." and the pane shows "Owner" and "100%", on screen and to a screen reader. The number is
   `OWNER_PERCENT` in `src/camdeck-app/src/i18n/map/badge.rs`.
-- **The chip in the side pane says "Good", not "100%" (open).** After an owner's answer the mockup
-  shows "Owner" and "100%"; the build shows "Owner" and "Good". The chip and its spoken text are
-  built in `src/camdeck-app/src/ui/sitemap_view/pane_side/facts.rs`, which passes only the level.
-  To close this, that file passes `OWNER_PERCENT` on for the Owner source.
 - **The card about the question stands above the camera's facts.** The mockup shows it under a
   camera card with one row. The build's camera card has every fact, so under it the card was cut
   off at 1440x900. The test `the_card_about_the_question_is_in_view_without_scrolling` checks both

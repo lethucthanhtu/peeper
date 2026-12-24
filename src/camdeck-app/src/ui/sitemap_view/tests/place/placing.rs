@@ -7,6 +7,7 @@ use camdeck_sitemap::model::SiteFile;
 use super::super::camera_name;
 use super::*;
 use crate::i18n::map::badge::Word;
+use crate::i18n::map::map2d_why;
 use crate::ui::sitemap_view::badge;
 
 #[test]
@@ -72,6 +73,19 @@ fn after_placing_the_keyboard_is_on_the_new_camera() {
 }
 
 #[test]
+fn after_placing_the_why_card_stands_above_the_facts() {
+    let mut rig = Rig::placing();
+    rig.press(Key::Enter);
+    let at = |role, label: &str| rig.harness.get_by_role_and_label(role, label).rect();
+    let why = at(Role::Heading, map2d_why::why_title());
+    // Only the card of the camera that was just placed has a position by the owner.
+    let mut facts = rig.harness.get_all_by_role(Role::Label);
+    let says = |l: String| l.starts_with("Position: ") && l.ends_with("100% · Owner");
+    let fact = facts.find(|n| n.accesskit_node().label().is_some_and(says));
+    assert!(why.bottom() < fact.expect("Yard's position").rect().top());
+}
+
+#[test]
 fn arrow_keys_move_the_outline_and_enter_places_it() {
     let mut start = Rig::placing();
     start.press(Key::Enter);
@@ -87,6 +101,35 @@ fn arrow_keys_move_the_outline_and_enter_places_it() {
     let to = rig.placed_at();
     let want = [from[0] + CELL_M, from[1] + 4.0 * CELL_M];
     assert!(near(to, want), "{from:?} to {to:?}, not {want:?}");
+}
+
+#[test]
+fn arrow_keys_cannot_move_the_outline_off_the_map() {
+    // The outline is painted inside the map, so its clip is the map.
+    let map = |rig: &Rig| {
+        let at = rig.ghost();
+        let shapes = &rig.harness.output().shapes;
+        let ring = shapes
+            .iter()
+            .find(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.center.distance(at) < 1.0));
+        ring.expect("the outline").clip_rect
+    };
+    for key in [
+        Key::ArrowLeft,
+        Key::ArrowRight,
+        Key::ArrowUp,
+        Key::ArrowDown,
+    ] {
+        let mut rig = Rig::placing();
+        let map = map(&rig).expand(0.5);
+        for _ in 0..60 {
+            rig.harness.key_press_modifiers(Modifiers::SHIFT, key);
+            rig.harness.run();
+        }
+        let ghost = rig.harness.get_by_role_and_label(Role::Button, GHOST);
+        let outline = ghost.rect();
+        assert!(map.contains_rect(outline), "{key:?}: {outline} in {map}");
+    }
 }
 
 #[test]
