@@ -36,7 +36,7 @@ the `CAMDECK_HOME` environment variable if you set it. With the installer, `peep
 | Update files | `updates\` | Downloaded installers and the install log. |
 | 2D map | `sitemap\site.json`, `sitemap\stills\` | Where your cameras stand on the map, what they cover, the names you gave blind spots, and when the map was built. The map is built the first time you open **Map** with a live camera, and again when you click **Re-scan** or ask for a retry. To build it, Peeper takes a few pictures from each camera, runs person detection on them on this PC (nothing about people is saved), and deletes them when the build ends, fails or is cancelled. |
 | Camera scans | `scans\` | Pictures that Peeper takes while a PTZ camera turns, the panorama made from them, and details of the scan. You can start a scan yourself, and the Map can start one while it is open. Peeper covers the people and vehicles it finds before it saves a picture, but it can miss some. When a scan that the Map started finishes, Peeper deletes the older scans that the Map started for that camera. Until then, pictures of stopped or failed scans stay. Scans you start yourself always stay. |
-| Learned paths | `sitemap\learned.json` | Only while story tracking is on (it is off by default). Counts that the 2D map learns about how people walk between your cameras. See "Learned paths" below. |
+| Learned paths | `sitemap\learned.json` | Only while story tracking is on (it is off by default). Counts that the 2D map learns about how people, vehicles and animals move between your cameras. See "Learned paths" below. |
 | Small markers | `notify-seen`, `detect-gpu-loading.marker` | A time stamp and a start-up flag. |
 
 Secrets are stored in Windows Credential Manager, protected by your Windows sign-in. Their
@@ -53,21 +53,36 @@ sent anywhere for detection.
 
 #### Learned paths
 
-Peeper writes `learned.json` in the `sitemap` folder of the data folder only while story tracking
-is on. Story tracking is off until you turn it on in Settings. The 2D map uses the file to
-remember, after a restart, where people tend to go next.
+Story tracking is off until you turn it on in Settings. While it is off, Peeper keeps
+no tracks or stories and learns no paths. While it is on:
 
-- **What it holds:** the zones learned for each camera view; how many times someone walked
-  between two zones, counted in 1-second bins; and, for each exit zone, how many times a person
-  went out of sight there and where they went: left the site, indoors, standing still, or into a
-  blind spot.
+- **What it uses:** the boxes that local detection on this PC draws around people, vehicles and
+  animals. From them Peeper follows each one through a camera's view (a track) and notes when one
+  leaves a view and may have shown up on another camera (a story).
+- **What stays in memory:** tracks and stories. Peeper never writes them to disk. It drops each
+  one after about 10 minutes at most while the cameras are being analysed. If analysis stops, the
+  last ones can stay in memory until it runs again. Turning story tracking off or closing Peeper
+  drops them all.
+- **Clothing colours:** not used by default. If `story_appearance` is turned on in `config.toml`,
+  Peeper also compares the colours of people to tell them apart. These too stay in memory only.
+- **What predictions use:** the counts described below and the time since someone left a view.
+  From these Peeper works out which camera they may reach next and when. A prediction is a guess
+  from past counts. It is not saved.
+
+Peeper writes the counts to `learned.json` in the `sitemap` folder of the data folder, so that it
+still knows the usual paths after a restart.
+
+- **What it holds:** the zones learned for each camera view, with how often a track started or
+  ended there; how many times someone or something moved between two zones, counted by travel time
+  in 1-second steps; and, for each exit zone, how many times a track ended there and where it
+  probably went: left the site, indoors, standing still, or into a blind spot.
 - **What it never holds:** no person or track ids, no appearance data, no time stamps or time
   of day, and no pictures. It cannot tell who walked or when.
 - **Where it goes:** nowhere. It stays on this PC and is not synced, not sent and not read by
   MCP.
 - **How to wipe it:** turn story tracking off, which deletes the file. Press **Forget learned
   paths** on the Map toolbar to delete it and reset what the map has learned so far. Remove a
-  camera, which drops that camera's zones, walk-throughs and counts (a camera removed while
+  camera, which drops that camera's zones and counts (a camera removed while
   learning was off is dropped the next time it starts). A file that is locked when you wipe it
   is deleted again a minute later.
 
