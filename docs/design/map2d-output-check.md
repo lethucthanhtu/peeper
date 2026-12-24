@@ -146,7 +146,8 @@ The build says or draws these differently from the mockup on purpose.
   Undo stops the 10 seconds, and the spoken text says so. It is not on the screen.
 - **The header keeps "New area", "Manage areas" and "Back to grid".** The mockup does not draw
   them. They work today, and taking them out would remove what they do.
-- **The scale bar says "~5 m · ±30%", not "±20%".** The confidence table of ADR-0078 fixes one text
+- **The scale bar of `placed` says "~2 m · ±30%", not "5 m · ±20%".** The length follows the zoom,
+  and the first view is closer than the mockup's. The confidence table of ADR-0078 fixes one text
   per level: Good "±10%", Fair "±30%". The demo map has a spread of 20%, which is Fair.
 - **On a map of unknown scale every far cone is dashed.** The mockup dashes only two. Without a
   scale no reach is known, so a solid cone would be false. The low-confidence card says so and
