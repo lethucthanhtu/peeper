@@ -2,7 +2,7 @@
 
 Current state and next step for the project. Update this file at the end of each wave.
 
-Last update: 2026-12-24.
+Last update: 2026-12-25.
 
 Audit result (2026-12-15): the Peeper account sync bug came back because the account and credential layer has no single owner and no per-item status, not because of the sync engine. The owner decided to keep the engine and rebuild that layer ([ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md)). EZVIZ device keys now sync, `bridge_account` records are added, mobile is out of scope for this wave, and LAN cameras across networks need Tailscale or a VPN.
 
@@ -19,7 +19,7 @@ Rules and acceptance sentences: [CRITICAL.md](CRITICAL.md).
 ## Current release
 
 - Latest release: tag `v0.5.50`.
-- `main` is at version 0.5.60. It is not released and not tagged. `origin/main` was pushed to `8e3739f1` on 2026-12-24 (owner OK for that push only).
+- `main` is at version 0.5.60. It is not released and not tagged. `origin/main` is at `816547b7`. The W25 commits are on local `main` only; each push needs its own owner OK.
 - The next release drops the 3D map (owner, 2026-12-24). The line is in [CHANGELOG.md](../CHANGELOG.md) under Unreleased.
 
 ## Owner priorities (2026-12-14)
@@ -110,6 +110,16 @@ Limits of S4:
 - It was tested with automated tests and synthetic pictures only, not with a real camera. An installed build turns real cameras when the Map opens, unless **Auto-turn to scan** is off.
 - A camera with no saved position that Peeper can read never scans by itself. This can include EZVIZ cameras that are reached only through the cloud.
 - If the app closes after a scan is stopped and before the camera is back, the camera is not sent back later.
+
+## Done in W25 (not released)
+
+- **Auto-turn to scan** ([ADR-0088](adr/0088-map-auto-scan-setting.md)): the switch described under W24. A value in the config that cannot be read no longer resets the rest of the config.
+- The step loop of the app runs without a window, in `Engine` ([ADR-0089](adr/0089-engine-seam.md)), so tests can run its steps headless.
+- The core does not import the UI, and `scripts/check-deps.ps1` fails when it does ([ADR-0090](adr/0090-core-stays-ui-free.md)). The rule reads text: it misses a glob import of the crate root and a renamed `crate`.
+- The single-instance guard is held until the UI and Tokio are gone.
+- The Android Robolectric tests run offline.
+
+The full local gate passed on the merged code on 2026-12-25 (6,717 tests passed, 10 skipped; the web build was skipped). Nothing in W25 was checked on a real camera.
 
 ## Next step
 
