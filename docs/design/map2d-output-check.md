@@ -78,7 +78,8 @@ the scan counts of S2 and S6) are not drawn.
 | `p-off` | `map2d-p-off.png` | `S2` | `prediction off` | `not-built` |
 | `e-scan` | `map2d-e-scan.png` | `S4` | `placed, last rebuild failed` | `rendered` |
 | `e-scan-nomap` | `map2d-e-scan.png` | `S4` | `first build failed, no map` | `rendered` |
-| `e-low` | `map2d-e-low.png` | `S1` | `rough scale, Side and Garden cameras in the tray` | `rendered` |
+| `e-low` | `map2d-e-low.png` | `S1` | `seven cameras placed, rough scale, Side and Garden cameras unsure` | `rendered` |
+| `e-low-tray` | `map2d-e-low.png` | `S1` | `rough scale, Side and Garden cameras in the tray` | `rendered` |
 | `e-off` | `map2d-e-off.png` | `S1, S3` | `cameras offline` | `not-built` |
 | `e-stale` | `map2d-e-stale.png` | `S3` | `map out of date` | `not-built` |
 
@@ -101,14 +102,15 @@ drawn by `ui/map/view/frame.rs`.
 | empty | `ui/map/view/cards/empty.rs` | "Before you scan" and "Place by hand" (in the mockup, but in no slice of the ADR). "Start scan" is dropped: the scan starts by itself (ADR-0078 section 3). There is no consent card: ADR-0078 section 4 dropped that step |
 | scanning | `ui/map/view/cards/scanning.rs` | Per-camera counts and time left (S4); the predicted map (S2). There is no PTZ consent: ADR-0078 section 4 dropped that step |
 | scanning-ptz | `ui/map/view/cards/scanning.rs` | The mockup has no frame of a PTZ camera turning; compare the card and **Stop scan** against `map2d-scanning.png` |
-| placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs` | Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
+| placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs`, `pane_side/facts.rs`, `pane_side/aim.rs` | Confirm and Change of **Field of view** (S3: there is no owner value to save yet) and of **Reach** (computed, not stored); both rows show their value, source and confidence. The header tools "Blind spots" (S6) and "Prediction" (S2). Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
 | blind | `sitemap_view/pane_canvas.rs` | Coverage bar with its three figures, area tabs, "maybe hidden" (S6); only the spots the owner named carry a pill; the ones the build found keep a faint tint |
 | predict, predict-en, p-off | none | No prediction view (S2) |
-| correct | `ui/map/view/popover.rs`, `popover/side.rs`, `cards/why.rs`; words in `i18n/map/map2d_why.rs` | The popover opens at the camera, on the side that covers no camera or area name (when no side is free, on one that keeps it on the map). The "Why it matters" card sits above the camera's facts, wholly in view at 1440x900. See "Departures from the mockup" |
-| correct-done | `ui/map/view/toast.rs`, `undo_icon.rs`, `cards/why.rs` | The "What changes" card replaces "Why it matters" in the same place. The two-line toast has Undo with an icon. See "Departures from the mockup" |
+| correct | `ui/map/view/popover.rs`, `popover/side.rs`, `cards/why.rs`; words in `i18n/map/map2d_why.rs` | The popover opens at the camera, on the side that covers no camera or area name (when no side is free, on one that keeps it on the map). The "Why it matters" card shows only while the question is open. It sits above the camera's facts, wholly in view at 1440x900. See "Departures from the mockup" |
+| correct-done | `ui/map/view/toast.rs`, `undo_icon.rs`, `cards/why.rs` | The "What changes" card shows after the answer, in the same place. The two-line toast has Undo with an icon. See "Departures from the mockup" |
 | e-scan | the site map view over the kept map | Frame count and cause of the failure (S4). There is no PTZ consent card: ADR-0078 section 4 dropped that step |
 | e-scan-nomap | `ui/map/view/cards/failed.rs` | The mockup has no frame without a map; compare the banner and the retry against `map2d-e-scan.png` |
-| e-low | `ui/map/view/frame.rs` (legend and caption), `cards/low.rs`, `sitemap_view/pane_side/help.rs` (the two buttons of a camera in the tray), `sitemap_view/place.rs`; words in `i18n/map/map2d_canvas.rs` and `map2d_place.rs` | The scale text says "Scale unknown, scale bar hidden". See "Departures from the mockup" |
+| e-low | `ui/map/view/frame.rs` (legend and caption), `cards/low.rs`, `sitemap_view/pane_side/help.rs` (the two buttons of a camera in the tray or that the map is unsure of), `sitemap_view/place.rs`; words in `i18n/map/map2d_canvas.rs` and `map2d_place.rs` | Confirm and Change of **Field of view** and **Reach**, as in placed. The scale text says "Scale unknown, scale bar hidden". See "Departures from the mockup" |
+| e-low-tray | as e-low, with `ui/map/view/cards/tray.rs` | The mockup has no frame with cameras in the tray; compare the low-confidence card and the two buttons against `map2d-e-low.png` |
 | e-off | none | No offline state; the result only counts cameras skipped offline (S1, S3) |
 | e-stale | none | No stale-map state: the Map screen never reads the age of the map (S3) |
 
@@ -142,6 +144,24 @@ The build says or draws these differently from the mockup on purpose.
   stays 12 px inside the map.
 - **The toast says to a screen reader what pauses its time.** Pointing at the toast or focusing
   Undo stops the 10 seconds, and the spoken text says so. It is not on the screen.
+- **The header keeps "New area", "Manage areas" and "Back to grid".** The mockup does not draw
+  them. They work today, and taking them out would remove what they do.
+- **The scale bar says "~5 m · ±30%", not "±20%".** The confidence table of ADR-0078 fixes one text
+  per level: Good "±10%", Fair "±30%". The demo map has a spread of 20%, which is Fair.
+- **On a map of unknown scale every far cone is dashed.** The mockup dashes only two. Without a
+  scale no reach is known, so a solid cone would be false. The low-confidence card says so and
+  names the cameras Peeper is least sure of.
+- **On a map of unknown scale no row gives metres.** The mockup does. The app has none to give, so
+  Reach says "Unsure" and Position shows only its source and how sure the place is.
+- **The summary stays above the camera in `e-low`.** The mockup leaves it out. The counts are still
+  true at a low scale.
+- **The Garden marker says "Fair" in `e-low`, not "Low".** The pill says how sure the place is, and
+  the place is Fair in the mockup's own card too. The rough field of view and reach show in their
+  rows and in the dashed cone.
+- **The Gate camera reads "0 ; 0 m · Owner · 100%" in `placed`.** In the demo map the owner placed
+  it, and the map starts from it. Without that answer the row says Default and Fair.
+- **The camera card has more rows than the mockup's.** Indoor / outdoor, Area and Known distance to
+  work today and have no other place, so the card scrolls at 1440x900.
 
 ## Quality check
 
