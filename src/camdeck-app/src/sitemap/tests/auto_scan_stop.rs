@@ -14,7 +14,7 @@ const HIDDEN: Window = Window {
     unfocused: true,
 };
 
-fn tell(st: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
+pub(super) fn tell(st: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
     update(st, Msg::Sitemap(m))
 }
 
@@ -25,7 +25,7 @@ fn logic(st: &mut AppState, window: Window) -> Vec<Effect> {
 }
 
 /// The Map screen is drawn: it tells what the cameras can do while no visit is open.
-fn ui(st: &mut AppState) -> Vec<Effect> {
+pub(super) fn ui(st: &mut AppState) -> Vec<Effect> {
     if !st.map_open || st.sitemap.visit != Visit::Away {
         return Vec::new();
     }
@@ -46,7 +46,7 @@ fn hide_and_show(st: &mut AppState) -> Vec<Effect> {
 }
 
 /// The Map of `n` due cameras is open; returns what asks for the first record.
-fn opened(n: u8) -> (AppState, Vec<Effect>) {
+pub(super) fn opened(n: u8) -> (AppState, Vec<Effect>) {
     let mut st = ptz(n);
     tell(&mut st, SitemapMsg::ScansLoaded(records(&[])));
     update(&mut st, Msg::OpenMap);
@@ -67,7 +67,7 @@ fn stopped(n: u8) -> AppState {
     st
 }
 
-fn state_of(st: &AppState, n: u8) -> Option<ScanState> {
+pub(super) fn state_of(st: &AppState, n: u8) -> Option<ScanState> {
     of(st, n).map(|r| r.state)
 }
 

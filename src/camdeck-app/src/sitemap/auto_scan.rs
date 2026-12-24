@@ -136,6 +136,16 @@ pub(super) fn shown(state: &mut AppState, caps: Vec<(DeviceId, PtzCaps)>, now: N
     fx
 }
 
+/// The owner flipped "Auto-turn to scan" (ADR-0088). Off ends the Map's own pass the way Stop does;
+/// on begins one when the Map is open and had none yet.
+pub(super) fn switched(state: &mut AppState, now: Now) -> Vec<Effect> {
+    if state.settings.map.auto_scan {
+        proceed(state, now)
+    } else {
+        sweep::cancel_by_map(state, now)
+    }
+}
+
 /// The Map screen was left.
 pub(super) fn hidden(state: &mut AppState) -> Vec<Effect> {
     state.sitemap.visit = Visit::Away;
@@ -166,7 +176,11 @@ pub(super) fn proceed(state: &mut AppState, now: Now) -> Vec<Effect> {
 }
 
 /// Starts the one pass of this opening of the Map when a camera is due and nothing else runs.
+/// Never while the owner has the automatic scan off; going home after a crash is not held back.
 fn start_due(state: &mut AppState, now: Now) -> Vec<Effect> {
+    if !state.settings.map.auto_scan {
+        return Vec::new();
+    }
     if state.sitemap.visit != Visit::Open || !sweep::may_begin(state) {
         return Vec::new();
     }

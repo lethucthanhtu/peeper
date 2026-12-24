@@ -17,6 +17,7 @@ use crate::state::{AppState, Effect, Msg, PtzCmd};
 mod auto_scan;
 mod auto_scan_pass;
 mod auto_scan_records;
+mod auto_scan_setting;
 mod auto_scan_start;
 mod auto_scan_stop;
 mod auto_scan_window;

@@ -295,6 +295,16 @@ pub(super) fn cancel(state: &mut AppState, now: Now) -> Vec<Effect> {
     reduce_at(state, ScanEvent::Stop, now.tick)
 }
 
+/// [`cancel`] for the pass the open Map began by itself. Any other scan goes on.
+pub(super) fn cancel_by_map(state: &mut AppState, now: Now) -> Vec<Effect> {
+    let sweep = &state.sitemap.sweep;
+    // `by_map` outlives the pass, and a stop without one would reach a scan of the dialog.
+    if !(sweep.by_map && sweep.is_active()) {
+        return Vec::new();
+    }
+    cancel(state, now)
+}
+
 /// The Map screen was left: no further camera starts, in a sweep the owner asked for too
 /// (ADR-0078 section 4). The running scan goes on, and the still build follows it.
 pub(super) fn leave(state: &mut AppState) -> Vec<Effect> {

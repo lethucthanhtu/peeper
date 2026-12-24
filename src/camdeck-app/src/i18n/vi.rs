@@ -1717,6 +1717,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsStoryTrackingHint => {
             "Theo dõi người đi qua các camera. Đường đi của từng người chỉ nằm trong RAM và tự xóa sau 10 phút. Bản đồ chỉ giữ số lượt người đi giữa các camera, trên máy này, cho đến khi bạn tắt mục này."
         }
+        Key::SettingsMapAutoScan => "Tự xoay để quét",
+        Key::SettingsMapAutoScanHint => {
+            "Khi mở bản đồ 2D, camera xoay được sẽ tự xoay để quét rồi quay về vị trí đã lưu. Khi tắt, bản đồ không tự bắt đầu quét; dữ liệu đã quét vẫn được giữ."
+        }
         Key::MapZonesUnplaced => "Chưa có trên bản đồ: {names}",
         Key::MapCameraArea => "Khu vực",
         Key::SmEmptyHint => "Hiệu quả nhất sau khi vài người đã đi qua lại giữa các camera.",

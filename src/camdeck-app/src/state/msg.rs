@@ -7,8 +7,8 @@ use std::time::Instant;
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
     AccentPref, CameraConfig, CameraDetection, CameraPresetSchedule, DetectionConfig,
-    GamepadConfig, Grid, LanguagePref, ListMode, McpConfirmation, NotificationConfig, PopupRect,
-    PresetViewMode, ScheduleTime, SharperZoom, ShortcutsConfig, ThemePref,
+    GamepadConfig, Grid, LanguagePref, ListMode, MapConfig, McpConfirmation, NotificationConfig,
+    PopupRect, PresetViewMode, ScheduleTime, SharperZoom, ShortcutsConfig, ThemePref,
 };
 use camdeck_core::area::DetectionArea;
 use camdeck_core::caps::{DecodeMode, EventKind, LiveQuality, StreamId};
@@ -421,6 +421,8 @@ pub enum Msg {
     SetShortcuts(ShortcutsConfig),
     /// The global detection settings changed; per-camera entries are kept from the state.
     SetDetectionConfig(DetectionConfig),
+    /// The switches of the 2D map changed.
+    SetMapConfig(MapConfig),
     /// One camera's detection mode or classes changed.
     SetCameraDetection(DeviceId, CameraDetection),
     /// Several cameras' detection settings at once (one save, one LAN sync), e.g. "Objects for

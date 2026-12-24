@@ -110,6 +110,7 @@ fn step(state: &mut AppState, m: SitemapMsg, now: Now) -> Vec<Effect> {
         }
         SitemapMsg::MapShown(caps) => auto_scan::shown(state, caps, now),
         SitemapMsg::MapHidden => auto_scan::hidden(state),
+        SitemapMsg::AutoScanSwitched => auto_scan::switched(state, now),
         SitemapMsg::ScansLoaded(file) => auto_scan::loaded(state, file, now),
         SitemapMsg::ScansUnreadable => {
             state.sitemap.scans.unreadable();

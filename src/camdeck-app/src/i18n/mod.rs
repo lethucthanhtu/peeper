@@ -1542,6 +1542,8 @@ define_keys! {
     SettingsReduceMotionHint,
     // --- lane mapp0b ---
     SettingsStoryTrackingHint,
+    SettingsMapAutoScan,
+    SettingsMapAutoScanHint,
     MapZonesUnplaced,
     MapCameraArea,
     SmEmptyHint,
