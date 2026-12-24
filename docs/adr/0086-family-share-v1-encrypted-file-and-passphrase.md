@@ -1,9 +1,9 @@
 # ADR-0086: Family share v1 is an encrypted file and a passphrase
 
-- Status: Accepted in part, 2026-12-24. The owner chose the scope (decision 1 below) and answered
-  the open questions (see "Owner's answers"). The details still marked **(proposed)** are the
-  author's; the owner was not asked about them, and the review of each slice confirms or changes
-  them. No code exists yet: the owner put the 2D map work first.
+- Status: Accepted 2026-12-24, except the details marked **(proposed)**. The owner chose the scope
+  (decision 1 below) and answered the open questions (see "Owner's answers"). The **(proposed)**
+  details are the author's; the owner was not asked about them, and the review of each slice
+  confirms or changes them. No code exists yet: the owner put the 2D map work first.
 - Date: 2026-12-24
 - Narrows the first delivery of: [ADR-0066](0066-family-share-and-credential-sync.md). ADR-0066
   stays Accepted as the long-term design of a server-backed family. This ADR changes none of its
@@ -180,22 +180,23 @@ offset  size  field
 
 ### Passphrase
 
-- **Only Peeper makes it** (owner, answer 2)**:** 80 random bits as 16 Crockford base32 characters in four
-  groups (`XXXX-XXXX-XXXX-XXXX`), the alphabet and grouping of the recovery code (ADR-0066's join
+- **Only Peeper makes it** (owner, answer 2). The code is 80 random bits as 16 Crockford base32
+  characters in four groups (`XXXX-XXXX-XXXX-XXXX`), the alphabet and grouping of the recovery code (ADR-0066's join
   code is a design only and does not exist yet). The reader accepts it in any case, with or without
-  dashes and spaces, and with the Crockford confusable letters mapped. **(proposed)**
+  dashes and spaces, and with the Crockford confusable letters mapped. (The format is **proposed**.)
 - **No typed passphrase in v1.** Peeper cannot enforce an entropy floor on one: a length rule passes
   sixteen copies of one letter.
 - **Argon2id input (proposed).** The input is the **10 decoded bytes** of the code, on export and on
-  import. The importer trims the text and parses it as a generated code. If it does not parse,
-  the importer says that this is not a Peeper passphrase and does not run Argon2id.
+  import. The importer ignores dashes and whitespace, as `RecoveryCode::parse` does. That parser is
+  fixed to the longer recovery code, so S1 adds a share-code type of its own. If the text does not
+  parse, the importer says that this is not a Peeper passphrase and does not run Argon2id.
 - **Why not weaker:** a stolen file is an offline guessing target, so the passphrase carries the
   security. 80 random bits do not fall to guessing at 64 MiB per try.
 - **Passing it on separately.** The export screen shows the passphrase once, with Copy, and says:
   "Send the file and the passphrase by different routes, for example the file in a chat and the
   passphrase read out loud." Peeper never writes the passphrase to disk, to a log, to the config or
-  into the file name. Closing the screen loses it; export again makes a new salt and a
-  new passphrase.
+  into the file name. Closing the screen loses it; export again makes a new salt and a new
+  passphrase.
 - In memory the passphrase, the Argon2id output and the AEAD key sit in `Zeroizing` buffers.
   `aead_decrypt` returns a plain `Vec` (`keyring.rs`), so S1 moves the plaintext into a
   `Zeroizing` buffer straight away; wiping is best effort, since the allocator and the JSON parser
@@ -235,9 +236,8 @@ The order matters, so the cheap and unauthenticated checks come before the expen
    `preset`; a schema above this build's refuses the whole file. A row that fails is listed as
    **Not imported**, with its reason, and does not stop the others.
 6. **Preview, then Confirm.** Nothing is written before the user confirms. The preview lists every
-   camera with name, host and ports, and whether a password is included. A host that is not a
-   private, link-local or `.local` address gets the same warning as at export. The user may untick
-   rows. Names and groups are shown as untrusted text.
+   camera with name, host and ports, and whether a password is included. A host
+   outside the no-warning list gets the same warning as at export. The user may untick rows. Names and groups are shown as untrusted text.
 7. **Write.** Secrets to the credential store first, then `config.toml` through the existing atomic
    save. If the config save fails, the secrets just written are removed. If the credential store is
    unavailable, the camera imports as `needs_secret` and the result says so, as for a typed
@@ -284,11 +284,12 @@ What the owner does instead:
 3. **Use a second camera user** for the family where the camera supports users, so revoking one
    person's route does not lock out the owner. Peeper only suggests this. It does not exist on
    the `ezviz-h8c` (see above).
-4. **A reminder card (owner, answer 7).** Peeper keeps a small local record of each export: the camera
-   ids that had a password in the file and the date, with no secrets. The user can delete the record in
-   Settings. After an export, and when a password is later changed, it shows: "The password of *Gate* was shared on 2026-12-24. Change it
-   on the camera if someone should lose access." Peeper only reminds; it never changes camera
-   passwords (ADR-0066 section 6).
+4. **A reminder card.** Peeper keeps a small record of each export, on this PC only: the camera ids
+   that had a password in the file and the date, with no secrets. The user can delete the record in
+   Settings (owner, answer 7). After an export, and when a password is later changed, the card
+   shows: "The password of *Gate* was shared on 2026-12-24. Change it on the camera if someone
+   should lose access." Peeper only reminds; it never changes camera passwords (ADR-0066 section
+   6). The text of the card and when it shows are **proposed**.
 
 ### Threat model (proposed)
 
@@ -369,14 +370,18 @@ once, a save dialog, the reminder record. English and Vietnamese strings through
 catalogue (ADR-0014).
 - The page works signed out and with no network.
 - The passphrase is not on disk after the screen closes (a test scans the data folder and the log).
-- A public host shows the warning; a private one does not.
+- A public host shows the warning and still exports; a private one shows none.
+- Settings can delete the export record. After that no reminder card shows. A test checks that the
+  record holds no secret.
 - An imported camera is listed for export like any other, with the reminder card.
 
 **S4. Import screen and the real-device check.** Settings **Import a share file**: file picker,
 passphrase field, working state, preview with untick and Replace, Confirm, result.
 - The wrong-passphrase and damaged-file cases show the one message; a newer file shows the update
   message.
-- The preview shows the warning for a public host and none for a private one.
+- A 15-character passphrase shows the "not a Peeper passphrase" message.
+- The preview shows the warning for a public host and none for a private one. The public row can
+  still be imported.
 - Real-path check on two PCs, reported as "checked on real devices" with the devices and the
   version (docs/CRITICAL.md rule 3): PC 1 exports two LAN cameras with passwords; PC 2 on the same
   network imports; both cameras open live view; PC 1 then changes a camera password and exports
@@ -420,13 +425,13 @@ The owner answered on 2026-12-24.
    its code can be changed (S4, owner-attended). The H8c line also says that the code decrypts that
    camera's recordings.
 2. **The passphrase** is always made by Peeper. The sharer cannot choose one.
-3. **Unicode normalisation** needs no decision, because no passphrase is typed by choice.
-4. **The content of v1** is cameras, groups and their secrets. Preset names and schedules, areas and
-   the map wait for a later `schema`.
+3. **Unicode normalisation** was not asked. It falls away, because Peeper makes every passphrase.
+4. **The content of v1** is cameras, groups and their secrets. PTZ preset names, schedules, areas
+   and the map wait for a later `schema`.
 5. **A host outside the no-warning list** gets a warning and is allowed, on export and on import.
 6. **The file** is `.peepershare` and is opened from Settings. There is no file association in v1.
-7. **The local export record** stays: on this PC only, with no secrets, and the user can delete it in
-   Settings.
+7. **The local export record** stays: on this PC only, with no secrets, and the user can delete it
+   in Settings.
 
 ## Alternatives rejected
 
