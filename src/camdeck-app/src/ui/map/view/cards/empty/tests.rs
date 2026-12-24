@@ -52,16 +52,16 @@ fn place(texts: &[(String, Rect)], words: &str) -> Rect {
 fn plan(h: &Harness) -> (Rect, Stroke) {
     let ground = theme::palette().bg_app;
     let shapes = h.output().shapes.iter();
-    let fills = shapes.clone().filter_map(|s| match &s.shape {
+    let mut fills = shapes.clone().filter_map(|s| match &s.shape {
         Shape::Rect(r) if r.fill == ground && r.rect.height() > 200.0 => Some(r.rect),
         _ => None,
     });
-    let rect = fills.last().expect("a dark plan");
-    let edge = shapes.filter_map(|s| match &s.shape {
+    let rect = fills.next_back().expect("a dark plan");
+    let mut edge = shapes.filter_map(|s| match &s.shape {
         Shape::Rect(r) if r.rect == rect && r.stroke.width > 0.0 => Some(r.stroke),
         _ => None,
     });
-    (rect, edge.last().unwrap_or(Stroke::NONE))
+    (rect, edge.next_back().unwrap_or(Stroke::NONE))
 }
 
 #[test]
