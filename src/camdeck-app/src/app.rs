@@ -16,15 +16,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use eframe::egui;
 
 use camdeck_config::paths::DataDir;
-use camdeck_core::ids::DeviceId;
 use camdeck_core::traits::Discovery;
 
+use crate::engine::{Engine, Phase};
 use crate::mcp_confirm::McpGate;
-use crate::single_instance::{Guard, ShellEvent};
-use crate::state::{AppState, Msg, update};
+use crate::single_instance::Guard;
+use crate::state::{AppState, Msg};
 use crate::tray::{self, CloseAction, CloseRequest, MenuLabels, TrayIcon};
 use crate::ui::{self, DialogContext, UiState, bridges, import};
-use crate::wiring::{Runtime, apply};
+use crate::wiring::Runtime;
 use crate::{eco, i18n};
 
 /// `Msg::OpenImport` on first start: a Studio profile is found under `roots` and no import
@@ -33,32 +33,18 @@ pub fn first_start_dialog(roots: &[PathBuf], dir: &DataDir) -> Option<Msg> {
     import::should_offer(roots, dir).map(|_| Msg::OpenImport)
 }
 
-/// Startup progress across the first frames.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
-    /// Nothing started yet.
-    Skeleton,
-    /// Tiles started; bridges start on the next frame.
-    TilesStarted,
-    Running,
-}
-
-mod background;
+#[cfg(test)]
+mod background_tests;
 mod mcp_agents;
 
 pub struct CamDeckApp {
-    pub state: AppState,
-    pub rt: Runtime,
+    /// The window-free core (ADR-0089). First, so the runtime drops before `_tokio`.
+    engine: Engine,
     pub ui: UiState,
     discovery: Option<Arc<dyn Discovery>>,
     bridge_states: bridges::StateLookup,
     /// Keeps the tokio runtime alive for the lifetime of the window.
     _tokio: Option<tokio::runtime::Runtime>,
-    shell: Option<Guard>,
-    exe_dir: PathBuf,
-    phase: Phase,
-    /// When Eco trims the working set (ADR-0034).
-    trimmer: eco::Trimmer,
     /// The AI agent link (ADR-0038): idle until [`Self::start_mcp`].
     pub(crate) mcp: crate::mcp::Mcp,
     /// The loopback HTTP server for AI apps (ADR-0047): idle until [`Self::start_mcp`].
@@ -83,6 +69,21 @@ pub struct CamDeckApp {
     explicit_quit: Arc<AtomicBool>,
 }
 
+/// Lets the MCP handler and `main` keep using `app.state` and `app.rt` (ADR-0089).
+impl std::ops::Deref for CamDeckApp {
+    type Target = Engine;
+
+    fn deref(&self) -> &Engine {
+        &self.engine
+    }
+}
+
+impl std::ops::DerefMut for CamDeckApp {
+    fn deref_mut(&mut self) -> &mut Engine {
+        &mut self.engine
+    }
+}
+
 impl CamDeckApp {
     pub fn new(
         state: AppState,
@@ -93,19 +94,12 @@ impl CamDeckApp {
         exe_dir: PathBuf,
     ) -> CamDeckApp {
         let bridge_states = rt.bridge_states();
-        rt.eco
-            .store(state.settings.eco, std::sync::atomic::Ordering::Relaxed);
         CamDeckApp {
-            state,
-            rt,
+            engine: Engine::new(state, rt, shell, exe_dir),
             ui: UiState::default(),
             discovery,
             bridge_states,
             _tokio: tokio,
-            shell,
-            exe_dir,
-            phase: Phase::Skeleton,
-            trimmer: eco::Trimmer::default(),
             mcp: crate::mcp::Mcp::default(),
             mcp_http: crate::mcp_http::HttpHost::default(),
             mcp_http_epoch_seen: 0,
@@ -215,83 +209,21 @@ impl CamDeckApp {
         }
     }
 
+    /// Advances startup. Only its last step dispatches, so the mirrors are synced after it.
     fn startup(&mut self) {
-        match self.phase {
-            Phase::Skeleton => {
-                self.rt.ffmpeg_ok = camdeck_media::ffmpeg_check::ffmpeg_available(&self.exe_dir);
-                if !self.rt.ffmpeg_ok {
-                    tracing::error!("FFmpeg DLLs are missing next to peeper.exe");
-                }
-                self.rt.sync_lan(&self.state);
-                self.rt.enumerate_gpus();
-                self.rt.start_all(&self.state);
-                self.phase = Phase::TilesStarted;
-            }
-            Phase::TilesStarted => {
-                self.rt.start_bridges(&self.state);
-                self.after_start();
-                self.phase = Phase::Running;
-            }
-            Phase::Running => {}
+        self.engine.startup();
+        if self.phase == Phase::Running {
+            self.sync_shell();
         }
-    }
-
-    /// Once the window is up: fixes a Run value that points at an old exe path, shows how the
-    /// last update install went, and starts the tickers.
-    fn after_start(&mut self) {
-        match crate::autostart::repair_with_options(
-            &*self.rt.run_key,
-            &self.rt.exe_path,
-            self.state.settings.start_minimized,
-        ) {
-            crate::autostart::Repair::Fixed => {
-                tracing::info!("start-up entry now points at this exe")
-            }
-            crate::autostart::Repair::Failed => tracing::warn!("could not fix the start-up entry"),
-            _ => {}
-        }
-        let updates = crate::update::updates_dir(self.rt.data_dir().root());
-        if let Some(report) = crate::update::helper::take_install_report(&updates) {
-            // The helper has no log of its own; what went wrong there lands here.
-            match &report.error {
-                Some(error) => tracing::warn!(result = ?report.result, %error, "update helper"),
-                None => tracing::info!(result = ?report.result, "update helper"),
-            }
-            self.dispatch(vec![Msg::UpdateInstalled(report)]);
-        }
-        crate::update::helper::clear_stale(&updates, crate::update::Version::current());
-        self.start_tickers();
-        self.dispatch(vec![Msg::Sitemap(crate::sitemap::SitemapMsg::Load)]);
-    }
-
-    fn incoming(&mut self) -> Vec<Msg> {
-        let mut msgs = Vec::new();
-        if let Some(shell) = &self.shell {
-            msgs.extend(shell.events().try_iter().map(|e| match e {
-                ShellEvent::Activate => Msg::ShellActivate,
-                // A tile waiting to reconnect retries now; live tiles ignore it.
-                ShellEvent::Resumed | ShellEvent::NetworkChanged => Msg::Resumed,
-            }));
-        }
-        msgs.extend(
-            crate::notify_toast::take_pending_activations()
-                .into_iter()
-                .map(toast_activation),
-        );
-        msgs.extend(self.rt.drain_msgs());
-        msgs.extend(self.rt.tiles.drain_updates());
-        msgs.extend(self.rt.tiles.drain_names());
-        msgs
     }
 
     pub(crate) fn dispatch(&mut self, msgs: Vec<Msg>) {
-        for msg in msgs {
-            for effect in update(&mut self.state, msg) {
-                crate::sitemap::observe(&mut self.state, &effect);
-                apply(effect, &self.state, &mut self.rt);
-            }
-        }
-        self.follow_state();
+        self.engine.dispatch(msgs);
+        self.sync_shell();
+    }
+
+    /// Mirrors the state to what the shell owns: the AI agent switches and the tray menu.
+    fn sync_shell(&mut self) {
         self.sync_mcp_gates();
         self.sync_tray_labels();
     }
@@ -386,49 +318,6 @@ impl CamDeckApp {
     }
 }
 
-/// The message for a clicked toast: the update toast opens the update dialog, any other
-/// carries the camera it was about.
-/// What a toast click does. The launch string names the update toast, an action (the startup
-/// summary opens the notification centre) or else the camera an event toast is about.
-fn toast_activation(launch: String) -> Msg {
-    use crate::actions::{ActionId, from_toast_launch};
-    if launch == crate::update::UPDATE_TOAST_LAUNCH {
-        return Msg::OpenUpdate;
-    }
-    match from_toast_launch(&launch) {
-        // Open rather than toggle: the click must never close a centre that is already open.
-        Some(ActionId::Notifications) => Msg::OpenNotificationCenter,
-        _ => match crate::notify_toast::parse_event_launch(&launch) {
-            Some((dev, alarm)) => {
-                Msg::ToastEventActivated(DeviceId::new(dev), camdeck_core::ids::AlarmId::new(alarm))
-            }
-            None => Msg::ToastActivated(DeviceId::new(launch)),
-        },
-    }
-}
-
-impl CamDeckApp {
-    /// Eco gives cold pages back to Windows after startup and while the window is away.
-    fn trim_when_due(&mut self, window: eco::Window) {
-        let eco = self.state.settings.eco;
-        if self
-            .trimmer
-            .due(std::time::Instant::now(), eco, window.away())
-        {
-            // The call can take tens of milliseconds on a large working set: not on the UI thread.
-            let spawned = std::thread::Builder::new()
-                .name("eco-trim".into())
-                .spawn(|| {
-                    let ok = eco::trim_working_set();
-                    tracing::debug!(ok, "eco trimmed the working set");
-                });
-            if let Err(e) = spawned {
-                tracing::debug!("eco trim thread did not start: {e}");
-            }
-        }
-    }
-}
-
 impl eframe::App for CamDeckApp {
     /// Runs before every frame and, unlike [`Self::ui`], also while the window is hidden (for
     /// example minimised) once a repaint is requested. The scheduler ticker requests one every
@@ -463,8 +352,8 @@ impl eframe::App for CamDeckApp {
             window.hidden = true;
             window.unfocused = true;
         }
-        // First, so a fetch Eco held back goes out when the window is back (ADR-0037).
-        self.dispatch(crate::state::window_msgs(window));
+        self.engine.window_changed(window);
+        self.sync_shell();
         self.serve_agents();
         if !self.ui.mcp_confirmation.prompts.is_empty() {
             // A waiting prompt times out without a click, even with the window hidden.
@@ -476,14 +365,23 @@ impl eframe::App for CamDeckApp {
         // managed here (Eco pauses non-detection streams; non-Eco keeps streams live and
         // still feeds local detection).
         let msgs = if self.state.settings.eco {
-            ui::grid::background(&self.state, &self.rt.tiles, &mut self.ui.grid, window)
+            ui::grid::background(
+                &self.engine.state,
+                &self.engine.rt.tiles,
+                &mut self.ui.grid,
+                window,
+            )
         } else if window.hidden {
-            ui::grid::background_detect(&self.state, &self.rt.tiles, &mut self.ui.grid)
+            ui::grid::background_detect(
+                &self.engine.state,
+                &self.engine.rt.tiles,
+                &mut self.ui.grid,
+            )
         } else {
             Vec::new()
         };
         self.dispatch(msgs);
-        self.trim_when_due(window);
+        self.engine.trim_when_due(window);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -495,19 +393,19 @@ impl eframe::App for CamDeckApp {
         let incoming = self.incoming();
         self.dispatch(incoming);
         let dialogs = DialogContext {
-            data_dir: self.rt.data_dir(),
-            store: &self.rt.store,
+            data_dir: self.engine.rt.data_dir(),
+            store: &self.engine.rt.store,
             discovery: self.discovery.as_ref(),
-            runtime_handle: &self.rt.handle,
-            bridges_root: &self.rt.bridges_root,
+            runtime_handle: &self.engine.rt.handle,
+            bridges_root: &self.engine.rt.bridges_root,
             bridge_states: &self.bridge_states,
-            login_steps: &self.rt.login_steps,
+            login_steps: &self.engine.rt.login_steps,
         };
         let msgs = ui::draw(
             ui,
             frame,
-            &self.state,
-            &self.rt.tiles,
+            &self.engine.state,
+            &self.engine.rt.tiles,
             &dialogs,
             &mut self.ui,
         );
@@ -541,73 +439,11 @@ mod tests {
     use camdeck_lan::provider::LanProvider;
 
     use super::*;
+    use crate::engine::tests::runtime;
+    pub(super) use crate::engine::tests::tokio_rt;
     use crate::state::Dialog;
 
     const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/studio");
-
-    #[test]
-    fn the_update_toast_opens_the_update_dialog() {
-        assert!(matches!(
-            toast_activation(crate::update::UPDATE_TOAST_LAUNCH.to_string()),
-            Msg::OpenUpdate
-        ));
-        assert!(matches!(
-            toast_activation("cam-1".to_string()),
-            Msg::ToastActivated(d) if d == DeviceId::new("cam-1")
-        ));
-    }
-
-    #[test]
-    fn the_startup_summary_toast_opens_the_notification_centre() {
-        use crate::actions::{ActionId, toast_launch};
-        assert!(matches!(
-            toast_activation(toast_launch(ActionId::Notifications)),
-            Msg::OpenNotificationCenter
-        ));
-        // Per-event toasts still focus their camera, even one whose id looks like an action id.
-        for cam in ["cam-1", "view.notifications"] {
-            assert!(matches!(
-                toast_activation(cam.to_string()),
-                Msg::ToastActivated(d) if d == DeviceId::new(cam)
-            ));
-        }
-    }
-
-    #[test]
-    fn an_event_toast_opens_that_event() {
-        let launch = crate::notify_toast::event_launch("cam-1", "al-7");
-        assert!(matches!(
-            toast_activation(launch),
-            Msg::ToastEventActivated(d, a)
-                if d == DeviceId::new("cam-1") && a.as_str() == "al-7"
-        ));
-        // A malformed event launch is only a camera id: it focuses, never opens an event.
-        assert!(matches!(
-            toast_activation("peeper:event:cam-1".to_string()),
-            Msg::ToastActivated(_)
-        ));
-    }
-
-    fn runtime(tokio: &tokio::runtime::Runtime, home: &Path) -> Runtime {
-        let dir = DataDir::resolve(Some(home.join("data").into()), Path::new("E:\\unused"));
-        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
-        let lan = Arc::new(LanProvider::new(store.clone(), None));
-        Runtime::new(
-            tokio.handle().clone(),
-            Arc::new(ConfigStore::new(dir)),
-            store,
-            lan,
-            home.join("bridges"),
-        )
-    }
-
-    pub(super) fn tokio_rt() -> tokio::runtime::Runtime {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .expect("runtime")
-    }
 
     /// A fake Studio folder from the synthetic fixtures, inside `base`.
     fn fake_studio(base: &Path) -> PathBuf {
