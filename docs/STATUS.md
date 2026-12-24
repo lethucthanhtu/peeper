@@ -116,7 +116,7 @@ Limits of S4:
 The account login is provisionally accepted. Next, in this order:
 
 1. Off-LAN EZVIZ audio: read the 0.5.59 logs from a machine off the LAN and fix the cause.
-2. Family share and sign-in by email code. Family share v1 is an encrypted file with a passphrase, on the LAN, for desktop: [ADR-0086](adr/0086-family-share-v1-encrypted-file-and-passphrase.md) is written and proposed, and its open questions wait for the owner. Sign-in by email code gets ADR-0087, not yet written.
+2. Family share and sign-in by email code. Family share v1 is an encrypted file with a passphrase, on the LAN, for desktop: [ADR-0086](adr/0086-family-share-v1-encrypted-file-and-passphrase.md) has the owner's answers of 2026-12-24. Its code starts after the 2D map work, which the owner put first. Sign-in by email code gets ADR-0087, not yet written.
 3. EZVIZ talk off the LAN: the owner chose a live probe. It waits for a time when the owner is at the PC.
 4. ADR-0078 S4: a check on a real camera, with the owner asked first. S6, walls: automatic walls are stopped, because a small error in the camera angle gives false walls. If walls come, the user draws them by hand; that is not built and not planned now. The two trial branches (`lethucthanhtu/s6l1-reader`, `lethucthanhtu/s6r2-walls`) are kept, and no new wall work starts.
 5. ADR-0078 S2: the predicted path on the map, with its accuracy gate.
