@@ -46,9 +46,10 @@ fn a_camera_reached_through_a_cloud_warns_of_motion_alerts() {
 fn a_refused_camera_leaves_the_dialog_of_another_camera_alone() {
     for before in [None, Some(StartError::Busy)] {
         let mut st = due(state_with_map(2));
-        st.settings.eco = true;
         st.scan.rejected = before;
         let mut rig = Rig::new(st, Tiles::default());
+        // Eco comes on while the record is being written: the pass has begun.
+        rig.state.borrow_mut().settings.eco = true;
         rig.records_are_on_disk();
         let st = rig.state.borrow();
         assert!(st.sitemap.sweep.note().is_some(), "the scan was refused");

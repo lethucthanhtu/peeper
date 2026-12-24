@@ -49,12 +49,12 @@ fn open(auto_scan: bool) -> Harness<'static, Hs> {
     h
 }
 
-/// Clicks the switch and returns what it asks to save.
-fn click(auto_scan: bool) -> Vec<bool> {
-    let mut h = open(auto_scan);
+fn switch<'h>(h: &'h Harness<'static, Hs>) -> egui_kittest::Node<'h> {
     h.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMapAutoScan))
-        .click();
-    h.run();
+}
+
+/// The positions the switch asked to save.
+fn asked(h: &Harness<'static, Hs>) -> Vec<bool> {
     let msgs = h.state().msgs.iter();
     msgs.map(|m| match m {
         Msg::SetMapConfig(c) => c.auto_scan,
@@ -65,8 +65,36 @@ fn click(auto_scan: bool) -> Vec<bool> {
 
 #[test]
 fn a_click_asks_to_save_the_other_position_once() {
-    assert_eq!(click(true), [false]);
-    assert_eq!(click(false), [true]);
+    for on in [true, false] {
+        let mut h = open(on);
+        switch(&h).click();
+        h.run();
+        assert_eq!(asked(&h), [!on]);
+    }
+}
+
+#[test]
+fn the_keyboard_flips_the_switch() {
+    for on in [true, false] {
+        let mut h = open(on);
+        h.key_press(egui::Key::Tab);
+        h.run();
+        assert!(switch(&h).is_focused());
+        h.key_press(egui::Key::Space);
+        h.run();
+        assert_eq!(asked(&h), [!on]);
+    }
+}
+
+#[test]
+fn a_screen_reader_gets_the_position_and_the_hint() {
+    for (on, toggled) in [(true, Toggled::True), (false, Toggled::False)] {
+        let h = open(on);
+        let node = switch(&h).accesskit_node();
+        assert_eq!(node.toggled(), Some(toggled));
+        let hint = i18n::t(Key::SettingsMapAutoScanHint);
+        assert_eq!(node.description().as_deref(), Some(hint));
+    }
 }
 
 #[test]

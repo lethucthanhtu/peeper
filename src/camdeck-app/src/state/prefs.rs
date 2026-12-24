@@ -207,6 +207,13 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if !on && state.day_events.take_deferred() {
                 fx.extend(day_events_request(state));
             }
+            // So does the automatic scan of an open Map.
+            if !on {
+                fx.extend(crate::sitemap::update(
+                    state,
+                    crate::sitemap::SitemapMsg::AutoScanSwitched,
+                ));
+            }
             fx
         }
         Msg::SetMcpAllow(on) => {

@@ -15,12 +15,12 @@ use crate::state::scan::{ScanEvent, ScanOrigin};
 use crate::state::update;
 
 /// The owner flips the switch in Settings.
-fn switch(st: &mut AppState, auto_scan: bool) -> Vec<Effect> {
+pub(super) fn switch(st: &mut AppState, auto_scan: bool) -> Vec<Effect> {
     update(st, Msg::SetMapConfig(MapConfig { auto_scan }))
 }
 
 /// `n` due cameras whose records are read, with the switch off and the Map closed.
-fn switched_off(n: u8) -> AppState {
+pub(super) fn switched_off(n: u8) -> AppState {
     let mut st = ptz(n);
     st.settings.map.auto_scan = false;
     tell(&mut st, SitemapMsg::ScansLoaded(records(&[])));
@@ -28,14 +28,14 @@ fn switched_off(n: u8) -> AppState {
 }
 
 /// The first of `n` cameras turns for the Map, and its record is on the disk.
-fn turning_first(n: u8) -> AppState {
+pub(super) fn turning_first(n: u8) -> AppState {
     let (mut st, fx) = opened(n);
     assert!(scans(&answer(&mut st, &fx, true)));
     assert!(st.scan.is_scanning(&dev(0)));
     st
 }
 
-fn is_save_config(fx: &[Effect]) -> bool {
+pub(super) fn is_save_config(fx: &[Effect]) -> bool {
     matches!(fx, [Effect::SaveConfig])
 }
 
