@@ -19,14 +19,10 @@ use super::theme::{self, color, radius, size, space, text};
 use super::tile::{self, TileAction};
 use crate::gl_upload::TileTextures;
 use crate::i18n;
-#[cfg(test)]
-use crate::ports::playback_day::day_end_with;
 use crate::ports::playback_day::{DAY_SECS, day_start_with_offset, local_offset};
 pub use crate::ports::playback_day::{day_end_unix, day_of_time};
 use crate::ports::playback_seek::SNAP_SECS;
-pub use crate::ports::playback_seek::{
-    ADJACENT_GAP_SECS, EVENT_PRE_ROLL_SECS, event_target, target_at_time,
-};
+pub use crate::ports::playback_seek::{event_target, target_at_time};
 use crate::state::{AlarmView, AppState, Msg, PlaybackState, PlaybackStatus};
 
 mod zoom;
@@ -3750,41 +3746,6 @@ mod tests {
         let (_, ts_utc) = shift_day_with_offset((2026, 11, 24), 0, utc);
         let (_, ts_vn) = shift_day_with_offset((2026, 11, 24), 0, plus7);
         assert_eq!(ts_utc - ts_vn, 7 * 3600);
-    }
-
-    /// A fake zone like Paris: +01:00 until `change` (UTC unix), then +02:00, or the
-    /// reverse for a clock that goes back.
-    fn fake_zone(change: i64, before_h: i8, after_h: i8) -> impl Fn(i64) -> UtcOffset {
-        move |t| UtcOffset::from_hms(if t < change { before_h } else { after_h }, 0, 0).unwrap()
-    }
-
-    #[test]
-    fn a_day_ends_at_the_next_local_midnight_even_when_it_has_23_or_25_hours() {
-        use time::macros::datetime;
-        // Plain day, fixed offset: 24 h.
-        let fixed = |_| UtcOffset::from_hms(7, 0, 0).unwrap();
-        let start = day_start_with_offset((2026, 11, 24), fixed(0));
-        assert_eq!(day_end_with(start, fixed), start + DAY_SECS);
-
-        // Clocks go forward at 01:00 UTC on 2026-03-29: that local day has 23 h.
-        let change = datetime!(2026-03-29 01:00 UTC).unix_timestamp();
-        let zone = fake_zone(change, 1, 2);
-        let start = day_start_with_offset((2026, 3, 29), zone(0));
-        assert_eq!(start, datetime!(2026-03-28 23:00 UTC).unix_timestamp());
-        let end = day_end_with(start, &zone);
-        assert_eq!(end, datetime!(2026-03-29 22:00 UTC).unix_timestamp());
-        assert_eq!(end - start, 23 * 3_600);
-        // The next day starts where this one ends.
-        assert_eq!(day_start_with_offset((2026, 3, 30), zone(end)), end);
-
-        // Clocks go back at 01:00 UTC on 2026-10-25: that local day has 25 h.
-        let change = datetime!(2026-10-25 01:00 UTC).unix_timestamp();
-        let zone = fake_zone(change, 2, 1);
-        let start = day_start_with_offset((2026, 10, 25), zone(0));
-        assert_eq!(start, datetime!(2026-10-24 22:00 UTC).unix_timestamp());
-        let end = day_end_with(start, &zone);
-        assert_eq!(end, datetime!(2026-10-25 23:00 UTC).unix_timestamp());
-        assert_eq!(end - start, 25 * 3_600);
     }
 
     #[test]

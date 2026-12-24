@@ -26,11 +26,11 @@ pub fn target_at_time(segments: &[(i64, i64)], t: i64) -> Option<(i64, i64)> {
 }
 
 /// How far before an event its recording starts playing, so the moment itself is not missed.
-pub const EVENT_PRE_ROLL_SECS: i64 = 5;
+const EVENT_PRE_ROLL_SECS: i64 = 5;
 
 /// Recordings this close together (or overlapping) count as one continuous recording, so an
 /// event near the start of one can take its lead-in from the one before.
-pub const ADJACENT_GAP_SECS: i64 = 2;
+const ADJACENT_GAP_SECS: i64 = 2;
 
 /// The playback range for an event at `t`: a few seconds before it, but never before the
 /// continuous recording that holds it starts. Segments that touch, overlap or are at most
