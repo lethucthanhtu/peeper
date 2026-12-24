@@ -34,6 +34,10 @@ pub enum OwnerEdit {
     CameraPosition([f32; 2]),
     /// Heading in the site frame, degrees.
     CameraYaw(f32),
+    /// Horizontal field of view, degrees.
+    CameraHfov(f32),
+    /// How far the camera sees the ground, metres.
+    CameraReach(f32),
 }
 
 impl OwnerEdit {
@@ -47,6 +51,8 @@ impl OwnerEdit {
         match self {
             Self::CameraHeight(m) => pose.height_m = exact(m),
             Self::CameraYaw(deg) => pose.yaw_deg = exact(deg),
+            Self::CameraHfov(deg) => pose.hfov_deg = exact(deg),
+            Self::CameraReach(m) => pose.reach_set_m = Some(m),
             Self::CameraPosition(xy) => {
                 pose.xy = Estimate {
                     value: xy,

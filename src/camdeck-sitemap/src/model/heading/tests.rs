@@ -40,6 +40,7 @@ fn pose(yaw: Estimate<f32>) -> CameraPose {
         tilt_deg: est(30.0, 0.25, Source::Default),
         hfov_deg: est(100.0, 0.25, Source::Default),
         distortion: [0.0, 0.0],
+        reach_set_m: None,
     }
 }
 
