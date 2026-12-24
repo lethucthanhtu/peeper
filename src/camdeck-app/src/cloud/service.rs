@@ -284,7 +284,6 @@ mod tests {
         }
     }
 
-    #[path = "../../service_diag_tests.rs"]
     mod diag_tests;
 
     struct Setup {
