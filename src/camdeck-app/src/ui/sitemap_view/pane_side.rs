@@ -56,8 +56,9 @@ pub(super) fn show(
         });
 }
 
-/// Above the facts of the open camera, so that it is in view while the question is open: why inside or outside matters, and after the owner's answer
-/// what it changed. Nothing for a camera in the tray.
+/// Above the facts of the open camera, so that it is in view while the question is open: why
+/// inside or outside matters, and after the owner's answer what it changed. Nothing for a camera
+/// in the tray.
 fn why_card(ui: &mut egui::Ui, cx: &markers::Ctx<'_>, mem: &ViewState) {
     let Some((view, pose)) = facts::open_camera(cx, mem) else {
         return;

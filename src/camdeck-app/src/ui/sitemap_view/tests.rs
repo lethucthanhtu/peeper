@@ -186,9 +186,14 @@ fn camera_name(state: &AppState, n: usize) -> String {
         .iter()
         .find(|(v, _)| v.camera == key(n))
         .expect("camera on the map");
-    let level = super::badge::position(site, &view.camera, pose)
-        .map_or(camdeck_geo::ConfidenceLabel::Low, |b| b.level);
-    super::markers::a11y_name(&label, level)
+    // A camera in the tray has no badge and no marker: the name it would have if it were drawn.
+    let position =
+        super::badge::position(site, &view.camera, pose).unwrap_or_else(|_| super::badge::Badge {
+            level: camdeck_geo::ConfidenceLabel::Low,
+            source: crate::i18n::map::badge::Word::Auto,
+            why: String::new(),
+        });
+    super::mark::a11y_name(&label, &position)
 }
 
 struct Rig {

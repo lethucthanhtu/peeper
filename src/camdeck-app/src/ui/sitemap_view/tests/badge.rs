@@ -82,6 +82,37 @@ fn the_owner_s_place_is_good_and_needs_no_confirm() {
         .get_by_role_and_label(Role::Button, "Move Yard on the map");
 }
 
+/// The full names of the drawn camera markers, as the buttons and as the hidden list say them.
+fn spoken(rig: &Rig, role: Role) -> Vec<String> {
+    let nodes = rig.harness.query_all_by_role(role);
+    let said = nodes.filter_map(|node| {
+        let node = node.accesskit_node();
+        match role {
+            Role::ListItem => node.data().description().map(str::to_owned),
+            _ => node.label(),
+        }
+    });
+    said.filter(|text| text.contains("Position: ")).collect()
+}
+
+#[test]
+fn a_drawn_marker_says_100_percent_for_the_owner_s_place_only() {
+    let mut state = state_with_map(2);
+    effects(
+        &mut state,
+        SitemapMsg::Edit(yard(), OwnerEdit::CameraPosition([4.0, 3.0])),
+    );
+    let rig = rig(state, empty_site());
+    // Nothing is picked, so the side pane has no "Position" row: these are the markers.
+    for role in [Role::Button, Role::ListItem] {
+        let said = spoken(&rig, role);
+        assert_eq!(said.len(), 2, "{role:?}: {said:?}");
+        let of = |name: &str| said.iter().find(|text| text.contains(name)).unwrap();
+        assert!(of("Yard").ends_with("Position: 100%"), "{role:?}: {said:?}");
+        assert!(of("Gate").ends_with("Position: Fair"), "{role:?}: {said:?}");
+    }
+}
+
 #[test]
 fn the_owner_s_place_stays_good_after_a_rebuild() {
     let mut state = state_with_map(2);

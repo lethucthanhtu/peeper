@@ -15,7 +15,6 @@ use camdeck_sitemap::{CameraKey, ViewKey};
 use super::canvas::{self, Frame};
 use super::iso::Place;
 use super::{ViewState, badge, mark, place_label, words};
-use crate::i18n::map::badge::{self as badge_say, Word};
 use crate::i18n::map::map2d_canvas as say;
 use crate::i18n::{self, Key as Text};
 use crate::sitemap::SitemapMsg;
@@ -317,7 +316,7 @@ fn cameras(
             tag.tip.clone()
         };
         let label = mark::label(&name, known, facing);
-        let spoken = a11y_name(&label, position.level);
+        let spoken = mark::a11y_name(&label, &position);
         set_a11y(ui, &resp, Role::Button, &spoken, Some(&hint));
         if mem.focus_camera.as_ref() == Some(view) || mem.correct.take_focus(&view.camera) {
             mem.focus_camera = None;
@@ -354,13 +353,6 @@ fn cameras(
         });
     }
     msgs
-}
-
-/// The screen-reader name of a camera marker: its `label` and how sure its position is, as its
-/// pills show them. "Camera Gate, facing north. Position: Fair".
-pub(super) fn a11y_name(label: &str, level: ConfidenceLabel) -> String {
-    let sure = words::word(level);
-    format!("{label}. {}: {sure}", badge_say::t(Word::Position))
 }
 
 /// Follows the pointer while a camera is dragged and sends the new place when it is let go.

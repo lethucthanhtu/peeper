@@ -12,11 +12,13 @@ use camdeck_sitemap::facing::Facing;
 use camdeck_sitemap::model::Placement;
 use camdeck_sitemap::pose::CameraPose;
 
+use super::badge::{self, Badge};
 use super::bearing::{self, Compass};
 use super::canvas::{self, Cone};
 use super::facing::compass_word;
 use super::markers::Ctx;
 use super::words;
+use crate::i18n::map::badge::{self as badge_say, Word};
 use crate::i18n::map::facing as say;
 use crate::ui::theme;
 
@@ -93,6 +95,14 @@ pub fn label(name: &str, known: bool, facing: Option<Facing>) -> String {
             out
         }
     }
+}
+
+/// The screen-reader name of a camera marker: its `label` and how sure its position is, in the
+/// words of the side pane. "Camera Gate, facing north. Position: Fair", or "Position: 100%" for a
+/// place the owner set.
+pub fn a11y_name(label: &str, position: &Badge) -> String {
+    let sure = badge::sureness(position.level, Some(position.source));
+    format!("{label}. {}: {sure}", badge_say::t(Word::Position))
 }
 
 /// "facing north-east, 40 degrees" for a heading of `yaw_deg` clockwise from map up.
