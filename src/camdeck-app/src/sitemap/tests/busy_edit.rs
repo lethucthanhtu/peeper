@@ -30,7 +30,10 @@ fn building() -> AppState {
 fn scanning() -> AppState {
     let (mut st, _) = open(2, &[(0, record(ScanState::Failed, 1, 1))]);
     assert!(st.sitemap.sweep.is_active(), "the scan runs");
-    st.sitemap.site = mapped().sitemap.site;
+    // The 3D check a preview build asks for once per map comes along, already asked.
+    let saved = mapped().sitemap;
+    st.sitemap.site = saved.site;
+    st.sitemap.build3d = saved.build3d;
     st
 }
 
