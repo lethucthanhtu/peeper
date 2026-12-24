@@ -15,27 +15,27 @@ Design specification, code-verified gap list, three interactive HTML mockups, re
 
 ### 1. Action Registry Coverage vs Current Gamepad Support
 
-`ActionId` (`src/camdeck-app/src/actions/mod.rs:18-40`, `ActionId::ALL` at `:92-114`) defines **21 actions** across 5 categories (`View`, `Layout`, `Camera`, `Ptz`, `App`). Meanwhile `gamepad::mapping::Action` (`src/camdeck-app/src/gamepad/mapping.rs:10-24`) is a separate, closed **12-action enum** where only 3 actions map cleanly to the registry:
+`ActionId` (`src/camdeck-app/src/actions/id.rs`, with `ActionId::ALL`) defined **21 actions** at the base commit, across 5 categories (`View`, `Layout`, `Camera`, `Ptz`, `App`). The table lists those 21. The registry has grown since: `ActionId::ALL` now has 30 (the quick controls, `PresetSchedule`, `DeviceSheet` and `ShowShortcuts` were added). Meanwhile `gamepad::mapping::Action` (`src/camdeck-app/src/gamepad/mapping.rs:10-24`) is a separate, closed **12-action enum** where only 3 actions map cleanly to the registry:
 
-| # | `ActionId` (`actions/mod.rs`) | Stable ID | Category | Trigger | Default Key | Current Gamepad Support |
+| # | `ActionId` (`actions/id.rs`) | Stable ID | Category | Trigger | Default Key | Current Gamepad Support |
 |---|---|---|---|---|---|---|
-| 1 | `Fullscreen` (`:19`) | `view.fullscreen` | View | Press | `F` | Supported (`Action::Fullscreen`, `South`; `dispatch.rs:58` delegates backward to `ui::pad::action`) |
-| 2 | `FocusNext` (`:20`) | `view.focus_next` | View | Press | `.` | Partial (`Action::Next` `RB`: cycles camera only in fullscreen; pages grid otherwise, `ui/pad.rs:257-269`) |
-| 3 | `FocusPrev` (`:21`) | `view.focus_prev` | View | Press | `,` | Partial (`Action::Prev` `LB`: same split behavior, `ui/pad.rs:257-269`) |
-| 4 | `Search` (`:22`) | `view.search` | View | Press | `Ctrl+K` | Missing |
-| 5 | `Notifications` (`:23`) | `view.notifications` | View | Press | `N` | Missing |
-| 6 | `Layout1` (`:24`) | `layout.1` | Layout | Press | `1` | Missing (only cyclic `Action::Layout` on `Select`, `ui/pad.rs:252-256`) |
-| 7 | `Layout4` (`:25`) | `layout.4` | Layout | Press | `2` | Missing |
-| 8 | `Layout9` (`:26`) | `layout.9` | Layout | Press | `3` | Missing |
-| 9 | `Layout16` (`:27`) | `layout.16` | Layout | Press | `4` | Missing |
-| 10 | `Snapshot` (`:28`) | `camera.snapshot` | Camera | Press | `S` | Supported (`Action::Snapshot`, `West`; `dispatch.rs:59` delegates to `ui::pad::action`) |
-| 11 | `Record` (`:29`) | `camera.record` | Camera | Press | `R` | Missing |
-| 12 | `Mute` (`:30`) | `camera.mute` | Camera | Press | `M` | Supported (`Action::Audio`, `North`: tap mutes, hold+D-pad recalls preset 1–4, `controller.rs:223-240`) |
-| 13 | `Talk` (`:31`) | `camera.talk` | Camera | Hold | `Space` | Missing (`ui/mod.rs:608-613` only checks tile/fullscreen mic and `keys.talk`) |
-| 14–17 | `PtzUp/Down/Left/Right` (`:32-35`) | `ptz.*` | PTZ | Hold | Arrows | Analog-only hard-coded left stick (`controller.rs:253`); not digitally bindable |
-| 18–19 | `PtzZoomIn/Out` (`:36-37`) | `ptz.zoom_*` | PTZ | Hold | `+`/`=`, `-` | Missing (LT/RT drive **digital** tile zoom only; `controller.rs:309` hard-codes optical `zoom = 0.0`) |
-| 20 | `Eco` (`:38`) | `app.eco` | App | Press | `Ctrl+E` | Missing |
-| 21 | `Settings` (`:39`) | `app.settings` | App | Press | `Ctrl+,` | Missing |
+| 1 | `Fullscreen` | `view.fullscreen` | View | Press | `F` | Supported (`Action::Fullscreen`, `South`; `dispatch::run` delegates backward to `ui::pad::action`) |
+| 2 | `FocusNext` | `view.focus_next` | View | Press | `.` | Partial (`Action::Next` `RB`: cycles camera only in fullscreen; pages grid otherwise, `ui/pad.rs:257-269`) |
+| 3 | `FocusPrev` | `view.focus_prev` | View | Press | `,` | Partial (`Action::Prev` `LB`: same split behavior, `ui/pad.rs:257-269`) |
+| 4 | `Search` | `view.search` | View | Press | `Ctrl+K` | Missing |
+| 5 | `Notifications` | `view.notifications` | View | Press | `N` | Missing |
+| 6 | `Layout1` | `layout.1` | Layout | Press | `1` | Missing (only cyclic `Action::Layout` on `Select`, `ui/pad.rs:252-256`) |
+| 7 | `Layout4` | `layout.4` | Layout | Press | `2` | Missing |
+| 8 | `Layout9` | `layout.9` | Layout | Press | `3` | Missing |
+| 9 | `Layout16` | `layout.16` | Layout | Press | `4` | Missing |
+| 10 | `Snapshot` | `camera.snapshot` | Camera | Press | `S` | Supported (`Action::Snapshot`, `West`; `dispatch::run` delegates to `ui::pad::action`) |
+| 11 | `Record` | `camera.record` | Camera | Press | `R` | Missing |
+| 12 | `Mute` | `camera.mute` | Camera | Press | `M` | Supported (`Action::Audio`, `North`: tap mutes, hold+D-pad recalls preset 1–4, `controller.rs:223-240`) |
+| 13 | `Talk` | `camera.talk` | Camera | Hold | `Space` | Missing (`ui/mod.rs:608-613` only checks tile/fullscreen mic and `keys.talk`) |
+| 14–17 | `PtzUp/Down/Left/Right` | `ptz.*` | PTZ | Hold | Arrows | Analog-only hard-coded left stick (`controller.rs:253`); not digitally bindable |
+| 18–19 | `PtzZoomIn/Out` | `ptz.zoom_*` | PTZ | Hold | `+`/`=`, `-` | Missing (LT/RT drive **digital** tile zoom only; `controller.rs:309` hard-codes optical `zoom = 0.0`) |
+| 20 | `Eco` | `app.eco` | App | Press | `Ctrl+E` | Missing |
+| 21 | `Settings` | `app.settings` | App | Press | `Ctrl+,` | Missing |
 
 **Important non-regression constraint (8 pad-only behaviors):** Replacing `gamepad::mapping::Action` with only `ActionId` would break ADR-0022 navigation: `Back` (`East`, only action allowed over modals at `ui/pad.rs:174-175, 213-223`), `More` (`Start`, `:247-251`), `CycleLayout` (`Select`, `:252-256`), `PrevPage`/`NextPage` (`:266-267`), 2D grid step `GridUp/Down/Left/Right` (`:270-282, 301-323`), `Preset(1..=4)` (`controller.rs:223-240`), and analog zoom/pan (`controller.rs:287-298`). The gamepad target type must therefore be a union: `PadTarget::App(ActionId)` + `PadTarget::Nav(PadNavAction)`.
 
@@ -43,10 +43,10 @@ Design specification, code-verified gap list, three interactive HTML mockups, re
 
 | Area | Location (`file:line`) | Gap |
 |---|---|---|
-| **Disconnected dispatch** | `gamepad/mapping.rs:10-24`, `actions/dispatch.rs:42-60` | Closed 12-action pad enum; `dispatch::run` delegates backward into `ui::pad::action` instead of gamepad dispatching through `actions::dispatch::run`. |
+| **Disconnected dispatch** | `gamepad/mapping.rs:10-24`, `actions/dispatch.rs` (`run`) | Closed 12-action pad enum; `dispatch::run` delegates backward into `ui::pad::action` instead of gamepad dispatching through `actions::dispatch::run`. |
 | **Triggers unmappable** | `gamepad/gilrs_source.rs:115-133, 135-141` | `LeftTrigger2` / `RightTrigger2` return `None` as digital buttons and are only read as analog zoom axes. No digital press/release threshold with hysteresis (`>= 0.50` / `<= 0.35`). |
 | **No `Trigger::Hold` support** | `gamepad/controller.rs:232`, `ui/mod.rs:608-613`, `gamepad/controller.rs:309` | Button releases are discarded (`(_, false) => {}`) except `Audio`. Held `Talk` and held digital `Ptz*` cannot work; optical PTZ zoom is hard-coded `0.0`. |
-| **Modal/lightbox bypass** | `ui/pad.rs:72` | `modal` omits `state.notifications.viewing_picture.is_some()` and `egui::Popup::is_any_open(ctx)` (unlike `actions/dispatch.rs:128-134`), so pad buttons fire behind the lightbox. |
+| **Modal/lightbox bypass** | `ui/pad.rs:72` | `modal` omits `state.notifications.viewing_picture.is_some()` and `egui::Popup::is_any_open(ctx)` (unlike `main_window_free` and `gate_open` in `actions/dispatch.rs`), so pad buttons fire behind the lightbox. |
 | **Capture leaks on tab switch / close** | `ui/settings.rs:236-240, 366-368`, `ui/mod.rs:467-480` | `mem.shortcuts.clear()` runs on tab switch and reopen, but `Controller::capture` is never cancelled — leaving capture armed invisibly after leaving the tab or closing Settings. |
 | **Capture ignores `enabled == false`** | `gamepad/controller.rs:203-209` | Capture runs before the `if !active` guard, mutating bindings even while gamepad input is disabled. |
 | **Capture mutates before UI conflict check** | `gamepad/controller.rs:203-208`, `ui/pad.rs:181` | `Controller::event` immediately calls `self.bindings.bind(...)` and emits `Command::Bound`, preventing inline conflict confirmation in the UI. |

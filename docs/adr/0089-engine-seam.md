@@ -26,6 +26,8 @@ and the window change must reach the state before the incoming messages (ADR-003
 2. **`engine.rs` names neither egui nor eframe.** Modules it calls still do, for example the action
    ids it uses for toast clicks, and `composition/`. The seam is therefore not yet free of egui all
    the way down.
+   *(Update 2026-12-25: the action ids and `composition/` no longer name egui or `ui`. See
+   [ADR-0090](0090-core-stays-ui-free.md) for what is left.)*
 3. **The steps have names, and the shell calls them itself.** They are `startup`,
    `window_changed`, `incoming`, `dispatch` and `trim_when_due`. The shell does work of its own
    between them: AI agent requests are served between the window change and the incoming messages,
@@ -54,6 +56,8 @@ wrapper, or do the copy itself after calling an engine step that dispatches.
 
 - A test drives startup and one queued message to its effect without a window. It proves no more
   than that: not the order of the steps inside `CamDeckApp::logic`, nor the other steps.
+  *(Update 2026-12-25: more tests cover the window change, the Eco trim and a dispatched action.
+  The order inside `CamDeckApp::logic` is still not tested.)*
 - `CamDeckApp` dereferences to `Engine`, so `app.state` and `app.rt` keep working in the AI agent
   handler, `main` and the tests. This is a bridge for the move, to be removed when those callers
   take an `Engine` **(proposed)**. It has a trap: a method that exists only on `Engine` is
@@ -66,10 +70,22 @@ wrapper, or do the copy itself after calling an engine step that dispatches.
   the runtime instead of just after it. A test checks that the UI and the Tokio runtime both drop
   while the guard is held.
 
-## Later slices (proposed)
+## Later slices
 
-- Split the plain action ids from the egui key mapping.
-- Move the helpers that do not need egui out of `ui/`, so that `composition/` no longer needs it.
+Done:
+
+- The plain action ids are split from the egui key mapping: ids and labels are in
+  `actions/id.rs`, the default keys in `actions/defaults.rs`.
+- The helpers that need no egui moved from `ui/` to `ports/`, so `composition/` no longer uses
+  `ui`.
+- The engine has unit tests in `src/camdeck-app/src/engine/tests.rs`. They are not an integration
+  test: they sit inside the crate and use `Engine::pump`, which is compiled for tests only.
+- A check keeps egui and `ui` out of the core files: [ADR-0090](0090-core-stays-ui-free.md).
+
+Still open:
+
 - Decide how the engine asks the shell to quit, activate or show something. The callbacks on the
   runtime stay until then; no command type is added here.
-- Run the engine in an integration test and add a check that keeps egui out of it.
+- An integration test of the engine, in `tests/` of the crate.
+- The gaps listed in ADR-0090: `i18n` and `eco` still name egui, and the detection feed stays in
+  the shell.

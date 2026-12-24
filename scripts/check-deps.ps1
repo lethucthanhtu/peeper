@@ -119,4 +119,141 @@ foreach ($target in 'aarch64-linux-android', 'aarch64-apple-ios') {
     if ($bad) { throw "camdeck-mobile ($target) pulls in: $($bad -join ', ')" }
 }
 
+# 9. The app's core must not use UI code (ADR-0090). ADR-0089 made the Engine run without a
+# window; that only holds while the code it calls needs no window either, and the next
+# `use crate::ui::...` in a core module would break it unseen. Covered: the non-test .rs files of
+# engine, state, sitemap, composition, record_sync, ports and actions/id.rs (actions/defaults.rs maps
+# ids to egui::Key by design). Reported: egui, eframe, crate::ui, super::ui, `use ui::` and grouped
+# imports that name ui. Ignored: comments, strings and chars (blanked first, so a `//` inside a
+# string cannot hide code), tests.rs, *_tests.rs, tests/ and items marked #[cfg(test)] (only the
+# item itself, not the code after it). A covered path that is missing, or a covered folder with no
+# files, fails, so a rename cannot switch the rule off. engine/ may hold only tests.rs today, so it
+# needs to exist but may be empty after the test files are skipped.
+$coreSrc = Join-Path $root 'src\camdeck-app\src'
+$coreCovered = @(
+    @{ Path = 'engine.rs'; Folder = $false },
+    @{ Path = 'engine'; Folder = $true; MayBeEmpty = $true },
+    @{ Path = 'state'; Folder = $true },
+    @{ Path = 'sitemap'; Folder = $true },
+    @{ Path = 'composition'; Folder = $true },
+    @{ Path = 'record_sync'; Folder = $true },
+    @{ Path = 'ports'; Folder = $true },
+    @{ Path = 'actions\id.rs'; Folder = $false }
+)
+$coreIsTest = [regex]::new('(^|\\)(tests|\w+_tests)(\.rs)?(\\|$)')
+
+# Comments (line, doc, nested block), raw strings, strings and char literals in one pass. A lifetime
+# like 'a is not a char literal because no closing quote follows one character.
+$coreToken = [regex]::new((@(
+    '//[^\r\n]*',
+    '/\*(?>[^/*]+|/(?!\*)|\*(?!/)|/\*(?<n>)|\*/(?<-n>))*(?(n)(?!))\*/',
+    '(?<!\w)[bc]?r(?<h>#*)"[\s\S]*?"\k<h>',
+    '"(?:[^"\\]+|\\[\s\S])*"',
+    '''(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|[^\r\n])|[\uD800-\uDBFF][\uDC00-\uDFFF]|[^\\''\r\n])'''
+) -join '|'), 'Compiled')
+$coreNotNewline = [regex]::new('[^\r\n]')
+$coreBlank = [Text.RegularExpressions.MatchEvaluator] { param($m) $coreNotNewline.Replace($m.Value, ' ') }
+
+# #[cfg(test)] and the attributes that follow it, then where its item ends: at a `;`, or after the
+# first {...} block (plus a `;`, `.x`, `?` or `else` that continues it), or, for a field, variant or
+# statement without an item keyword, at its `,`; an unmatched closer ends it too. Runs on text
+# whose comments and strings are already blanked, so the brackets balance.
+$coreCfgTest = [regex]::new('#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\](?:\s*#\s*\[(?:[^\[\]]|\[[^\[\]]*\])*\])*')
+$coreItemKw = [regex]::new('\G\s*(?:pub\b\s*(?:\([^()]*\)\s*)?)?(?:(?:fn|struct|enum|union|mod|use|impl|trait|const|static|type|unsafe|extern|async|macro_rules|let|if|match|for|while|loop)\b|\{)')
+$coreBracket = [regex]::new('[(){}\[\];,]')
+$coreTail = [regex]::new('\G\s*(?:(;)|([.?]|else\b)|([,)\]}]))')
+function Get-CfgTestItemEnd([string]$s, [int]$from) {
+    $isItem = $coreItemKw.Match($s, $from).Success
+    $depth = 0
+    $pos = $from
+    while ($true) {
+        $m = $coreBracket.Match($s, $pos)
+        if (-not $m.Success) { return $s.Length }
+        $c = $m.Value
+        $pos = $m.Index + 1
+        if ($c -eq '(' -or $c -eq '[' -or $c -eq '{') { $depth++; continue }
+        if ($c -eq ';') { if ($depth -eq 0) { return $pos }; continue }
+        if ($c -eq ',') { if ($depth -eq 0 -and -not $isItem) { return $pos }; continue }
+        if ($depth -eq 0) { return $m.Index }
+        $depth--
+        if ($c -eq '}' -and $depth -eq 0) {
+            $t = $coreTail.Match($s, $pos)
+            if ($isItem) {
+                if ($t.Groups[1].Success) { return $t.Index + $t.Length }
+                if (-not $t.Groups[2].Success) { return $pos }
+            } elseif (-not $t.Success) { return $pos }
+        }
+    }
+}
+function Remove-CfgTestItems([string]$s) {
+    $sb = New-Object Text.StringBuilder
+    $last = 0
+    $m = $coreCfgTest.Match($s)
+    while ($m.Success) {
+        $end = Get-CfgTestItemEnd $s ($m.Index + $m.Length)
+        [void]$sb.Append($s, $last, $m.Index - $last)
+        [void]$sb.Append($coreNotNewline.Replace($s.Substring($m.Index, $end - $m.Index), ' '))
+        $last = $end
+        $m = $coreCfgTest.Match($s, $end)
+    }
+    [void]$sb.Append($s, $last, $s.Length - $last)
+    return $sb.ToString()
+}
+
+# `use a::{b, c::{d}}` -> the full paths a::b, a::c::d, so a group that names ui is found.
+$coreGroup = [regex]::new('([\w:]*)\{([^{}]*)\}')
+$coreGroupExpand = [Text.RegularExpressions.MatchEvaluator] {
+    param($m)
+    $prefix = $m.Groups[1].Value
+    (($m.Groups[2].Value -split ',' | Where-Object { $_ } | ForEach-Object { "$prefix$_" }) -join ',')
+}
+function Get-UsePaths([string]$body) {
+    $t = [regex]::Replace($body, '\bas\s+\w+', '') -replace '\s+', ''
+    for ($i = 0; $t.Contains('{') -and $i -lt 32; $i++) { $t = $coreGroup.Replace($t, $coreGroupExpand) }
+    return @($t -split ',' | Where-Object { $_ })
+}
+
+# What the rule reports: egui/eframe and crate::ui/super::ui anywhere, `use ui::`, and any use path
+# that starts at crate/super (or bare) and goes through ui.
+$coreBanned = [regex]::new('\b(?:eframe|egui)\b|\b(?:crate|super)\s*::\s*ui\b|\buse\s+ui\s*::')
+$coreUseStmt = [regex]::new('\buse\b([^;]*);')
+$coreUiPath = [regex]::new('^(?:crate::|(?:super::)+)?ui(?:::|$)')
+$coreWord = [regex]::new('\b(?:eframe|egui|ui)\b')
+
+$coreFiles = @()
+foreach ($c in $coreCovered) {
+    $p = Join-Path $coreSrc $c.Path
+    if (-not (Test-Path -LiteralPath $p)) { throw "core rule: covered path is missing: src/camdeck-app/src/$($c.Path -replace '\\','/') (renamed? update rule 9 and ADR-0090)" }
+    $found = if ($c.Folder) { @(Get-ChildItem -LiteralPath $p -Recurse -File -Filter '*.rs') } else { @(Get-Item -LiteralPath $p) }
+    $found = @($found | Where-Object { $_.Extension -eq '.rs' -and -not $coreIsTest.IsMatch($_.FullName.Substring($coreSrc.Length + 1)) })
+    if ($found.Count -eq 0 -and -not $c.MayBeEmpty) { throw "core rule: covered folder has no .rs files: src/camdeck-app/src/$($c.Path -replace '\\','/')" }
+    $coreFiles += $found
+}
+$coreHits = New-Object Collections.Generic.List[string]
+foreach ($file in $coreFiles) {
+    $raw = [IO.File]::ReadAllText($file.FullName)
+    if (-not $coreWord.IsMatch($raw)) { continue }
+    $code = Remove-CfgTestItems ($coreToken.Replace($raw, $coreBlank))
+    $found = @{}
+    foreach ($m in $coreBanned.Matches($code)) { $found[$m.Index] = $m.Value }
+    foreach ($u in $coreUseStmt.Matches($code)) {
+        if (-not $u.Groups[1].Value.Contains('{')) { continue }
+        foreach ($path in (Get-UsePaths $u.Groups[1].Value)) {
+            if ($coreUiPath.IsMatch($path)) { $found[$u.Index] = "use ... $path" }
+        }
+    }
+    $seenLine = @{}
+    foreach ($idx in ($found.Keys | Sort-Object)) {
+        $n = 1
+        for ($i = $code.IndexOf("`n"); $i -ge 0 -and $i -lt $idx; $i = $code.IndexOf("`n", $i + 1)) { $n++ }
+        if ($seenLine.ContainsKey($n)) { continue }
+        $seenLine[$n] = $true
+        $s = $raw.LastIndexOf("`n", [Math]::Max($idx - 1, 0)) + 1
+        $e = $raw.IndexOf("`n", $idx)
+        if ($e -lt 0) { $e = $raw.Length }
+        $coreHits.Add("$($file.FullName.Substring($root.Length + 1) -replace '\\','/'):$($n): $($raw.Substring($s, $e - $s).Trim())")
+    }
+}
+if ($coreHits.Count -gt 0) { throw "the app's core uses UI code (ADR-0090):`n$($coreHits -join "`n")" }
+
 Write-Host 'check-deps: OK'
