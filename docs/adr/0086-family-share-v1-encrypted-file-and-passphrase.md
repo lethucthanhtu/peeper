@@ -1,7 +1,9 @@
 # ADR-0086: Family share v1 is an encrypted file and a passphrase
 
-- Status: Proposed 2026-12-24. The owner chose the scope on 2026-12-24 (decision 1 below). The
-  details marked **(proposed)** are the author's and wait for the owner and for review.
+- Status: Accepted 2026-12-24, except the details marked **(proposed)**. The owner chose the scope
+  (decision 1 below) and answered the open questions (see "Owner's answers"). The **(proposed)**
+  details are the author's; the owner was not asked about them, and the review of each slice
+  confirms or changes them. No code exists yet: the owner put the 2D map work first.
 - Date: 2026-12-24
 - Narrows the first delivery of: [ADR-0066](0066-family-share-and-credential-sync.md). ADR-0066
   stays Accepted as the long-term design of a server-backed family. This ADR changes none of its
@@ -43,8 +45,7 @@ Constraints:
 
 - The source is public. Nothing in this ADR or its code may carry real addresses, passwords or
   personal data; tests use fake values only (AGENTS.md).
-- Crypto comes only from the crates `camdeck-sync` already uses (ADR-0051). This ADR adds no
-  crate (see open question 3 for the one possible exception).
+- Crypto comes only from the crates `camdeck-sync` already uses (ADR-0051). This ADR adds no crate.
 - The sync crate stays pure: it does no I/O (ADR-0051).
 - `needs_secret` and the credential store already model "a camera without its password"
   (`CameraConfig::needs_secret`, `SecretStore`).
@@ -87,7 +88,7 @@ account is still needed for the cloud route, which the file does not carry).
   that has a stored secret and off for one that has none, **except the `ezviz-h8c`, where it is
   off by default** until a real-device check shows that its code can be changed (S4). While that
   is unverified, the tick for an H8c carries the line: "Peeper has not verified that this code can
-  be changed. Sharing it may be permanent." **(proposed; open question 1)**
+  be changed. Sharing it may be permanent." **(owner, answer 1)**
 - A camera shared without its secret imports as `needs_secret`, as a camera does today after a
   Studio import. The sharer then tells the recipient the password another way.
 - Reason for including it: a family camera with no password is a camera the family cannot open,
@@ -134,7 +135,7 @@ file**. That is the same home network, or a VPN or Tailscale that the family alr
   imported camera fails like any camera whose address changed. A new file fixes it.
 - On export, Peeper shows each host. A host outside the **no-warning list** gets a warning: "This
   camera is reachable from the internet. Whoever opens the file can try it." It warns; it does not
-  block. **(proposed; open question 5)** The same list drives the import preview.
+  block. **(owner, answer 5)** The same list drives the import preview.
 - **No-warning list (proposed).** IPv4: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` (RFC 1918),
   `100.64.0.0/10` (carrier-grade NAT space, which Tailscale uses), `169.254.0.0/16` (link-local) and
   `127.0.0.0/8` (loopback). IPv6: `fc00::/7` (unique local), `fe80::/10` (link-local) and `::1`.
@@ -175,34 +176,27 @@ offset  size  field
   It reuses `KdfParams`, `CryptoError`, `random_bytes` and the Crockford encoder. The AEAD helper
   `aead_encrypt` is `pub(crate)` in `keyring.rs` and is reused as it is.
 - **Extension:** `.peepershare`. Peeper registers no file association in v1; the file is opened
-  from Settings. **(proposed; open question 6)**
+  from Settings. **(owner, answer 6)**
 
 ### Passphrase
 
-- **Peeper generates it by default:** 80 random bits as 16 Crockford base32 characters in four
-  groups (`XXXX-XXXX-XXXX-XXXX`), the alphabet and grouping of the recovery code (ADR-0066's join
+- **Only Peeper makes it** (owner, answer 2). The code is 80 random bits as 16 Crockford base32
+  characters in four groups (`XXXX-XXXX-XXXX-XXXX`), the alphabet and grouping of the recovery code (ADR-0066's join
   code is a design only and does not exist yet). The reader accepts it in any case, with or without
-  dashes and spaces, and with the Crockford confusable letters mapped. **(proposed)**
-- **Recommended for v1: generated only** (open question 2). A typed passphrase has no entropy
-  floor that Peeper can enforce: a length rule passes sixteen copies of one letter. If the owner
-  picks the typed option, it needs at least 16 characters and at most 256 bytes, and Peeper
-  refuses repeated characters (fewer than 6 distinct characters, or a run of 4 or more of one
-  character) and simple sequences (`abcd`, `1234`, keyboard rows such as `qwer`). That is a
-  filter against the worst cases, not a guarantee, and the UI must not call the result strong.
-- **Argon2id input (proposed).** Exactly one rule, so the exporter and the importer cannot
-  disagree. After the optional NFC step (open question 3, only if typed passphrases are allowed)
-  and trimming of leading and trailing whitespace, the importer tries to parse the text as a
-  generated code. If it parses, the input is the **10 decoded bytes** of the code. If it does not,
-  the input is the trimmed text as UTF-8 bytes. At export, a typed passphrase that *parses as a
-  generated code* is refused, because the importer would read it as 10 bytes instead of its text
-  and the file would not open. A generated code always exports as its 10 bytes.
+  dashes and spaces, and with the Crockford confusable letters mapped. (The format is **proposed**.)
+- **No typed passphrase in v1.** Peeper cannot enforce an entropy floor on one: a length rule passes
+  sixteen copies of one letter.
+- **Argon2id input (proposed).** The input is the **10 decoded bytes** of the code, on export and on
+  import. The importer ignores dashes and whitespace, as `RecoveryCode::parse` does. That parser is
+  fixed to the longer recovery code, so S1 adds a share-code type of its own. If the text does not
+  parse, the importer says that this is not a Peeper passphrase and does not run Argon2id.
 - **Why not weaker:** a stolen file is an offline guessing target, so the passphrase carries the
   security. 80 random bits do not fall to guessing at 64 MiB per try.
 - **Passing it on separately.** The export screen shows the passphrase once, with Copy, and says:
   "Send the file and the passphrase by different routes, for example the file in a chat and the
   passphrase read out loud." Peeper never writes the passphrase to disk, to a log, to the config or
-  into the file name. Closing the screen loses it; export again makes a new salt and, by default, a
-  new passphrase.
+  into the file name. Closing the screen loses it; export again makes a new salt and a new
+  passphrase.
 - In memory the passphrase, the Argon2id output and the AEAD key sit in `Zeroizing` buffers.
   `aead_decrypt` returns a plain `Vec` (`keyring.rs`), so S1 moves the plaintext into a
   `Zeroizing` buffer straight away; wiping is best effort, since the allocator and the JSON parser
@@ -242,9 +236,8 @@ The order matters, so the cheap and unauthenticated checks come before the expen
    `preset`; a schema above this build's refuses the whole file. A row that fails is listed as
    **Not imported**, with its reason, and does not stop the others.
 6. **Preview, then Confirm.** Nothing is written before the user confirms. The preview lists every
-   camera with name, host and ports, and whether a password is included. A host that is not a
-   private, link-local or `.local` address gets the same warning as at export. The user may untick
-   rows. Names and groups are shown as untrusted text.
+   camera with name, host and ports, and whether a password is included. A host
+   outside the no-warning list gets the same warning as at export. The user may untick rows. Names and groups are shown as untrusted text.
 7. **Write.** Secrets to the credential store first, then `config.toml` through the existing atomic
    save. If the config save fails, the secrets just written are removed. If the credential store is
    unavailable, the camera imports as `needs_secret` and the result says so, as for a typed
@@ -291,23 +284,24 @@ What the owner does instead:
 3. **Use a second camera user** for the family where the camera supports users, so revoking one
    person's route does not lock out the owner. Peeper only suggests this. It does not exist on
    the `ezviz-h8c` (see above).
-4. **A reminder card (proposed).** Peeper keeps a small local record of each export: the camera
-   ids that had a password in the file and the date, with no secrets. After an export, and when a
-   password is later changed, it shows: "The password of *Gate* was shared on 2026-12-24. Change it
-   on the camera if someone should lose access." Peeper only reminds; it never changes camera
-   passwords (ADR-0066 section 6).
+4. **A reminder card.** Peeper keeps a small record of each export, on this PC only: the camera ids
+   that had a password in the file and the date, with no secrets. The user can delete the record in
+   Settings (owner, answer 7). After an export, and when a password is later changed, the card
+   shows: "The password of *Gate* was shared on 2026-12-24. Change it on the camera if someone
+   should lose access." Peeper only reminds; it never changes camera passwords (ADR-0066 section
+   6). The text of the card and when it shows are **proposed**.
 
 ### Threat model (proposed)
 
 | Threat | What the design does | What remains |
 | --- | --- | --- |
-| File intercepted, passphrase not | AEAD under an Argon2id key; 80 random bits by default. | A typed passphrase, if allowed, can be guessed offline and has no entropy floor. Hence the recommendation: generated only. |
+| File intercepted, passphrase not | AEAD under an Argon2id key; 80 random bits, always made by Peeper. | Offline guessing against 80 random bits, which is not practical at 64 MiB per try. |
 | File and passphrase intercepted together (same channel) | The UI tells the sharer to use two routes. | If both leak, the cameras' logins leak. Only a password change helps. |
 | Hostile file sent to the user (phishing, crafted) | Authenticated, but treated as untrusted: caps, host and path checks, a preview with Confirm, no overwrite, fresh ids, no auto-open. | The user may still confirm a camera that points at a host they do not know. The preview shows the host, and a public host gets a warning. |
 | Hostile file as a resource attack | Size cap before reading; KDF bounds before any allocation; no compression; typed payload with caps. | One run within the ceiling costs up to 256 MiB and some seconds, started by the user. |
 | Tampering, downgrade of KDF cost, version change | The header is the AAD; a cheaper `m_kib` derives another key and fails the tag. | None found. |
 | Imported camera redirects the user's secrets | Import uses only the file's own secret for that camera. It sends none of the user's credentials. | The camera host receives the file's own password, which the sender chose. |
-| Passphrase seen on screen or in the clipboard | Shown once; never stored; wiped from memory on a best-effort basis. Copy exists on purpose. | A clipboard manager may keep it. Open question 2 notes auto-clear as a later step. |
+| Passphrase seen on screen or in the clipboard | Shown once; never stored; wiped from memory on a best-effort basis. Copy exists on purpose. | A clipboard manager may keep it. v1 does not clear the clipboard; clearing it 60 seconds after Copy is a later improvement. |
 | Recipient's PC compromised | None specific. Same as any saved camera password (DPAPI, ADR-0007). | Same-user threats are out of scope (SECURITY.md). |
 | Recipient's sync forwards the password to the recipient's server | The import screen warns when sync is on. | Easy accounts expose it to the sync operator (ADR-0081). |
 | Recipient shares onward: exports the imported cameras again, or copies the file | None technical. An imported camera is an ordinary camera and can be exported like any other; the file is a bearer. Peeper shows the reminder card to whoever exports again, which helps that person remember to change the password, not the original sharer. | The original sharer cannot see or stop it. The only control is who gets the file and passphrase, and a password change. |
@@ -333,12 +327,9 @@ generator and parser.
 - `m_kib` of `CEILING + 1` returns `BadFormat` in under a second with no large allocation. A
   below-floor `t` returns `WeakKdf`.
 - Argon2id input: a generated code and the same code typed in lower case, with spaces or without
-  dashes derive the same key; a typed phrase that parses as a code is refused at export; a typed
-  phrase that does not parse is used as its trimmed UTF-8 bytes.
+  dashes derive the same key. Text that does not parse as a code is refused before Argon2id runs.
 - The generator gives 16 characters in four groups; the parser accepts lower case, no dashes, and
-  the confusable letters; a 15-character or 17-character input fails. If typed passphrases are
-  allowed: sixteen copies of one letter, `abcdabcdabcdabcd`, `1234567812345678` and
-  `qwertyuiopasdfgh` are refused.
+  the confusable letters; a 15-character or 17-character input fails.
 - `Debug` of the passphrase and key types prints no secret.
 
 **S2. Payload and import plan (`camdeck-app`, no UI).** Build from `Config` plus the secret store;
@@ -379,14 +370,18 @@ once, a save dialog, the reminder record. English and Vietnamese strings through
 catalogue (ADR-0014).
 - The page works signed out and with no network.
 - The passphrase is not on disk after the screen closes (a test scans the data folder and the log).
-- A public host shows the warning; a private one does not.
+- A public host shows the warning and still exports; a private one shows none.
+- Settings can delete the export record. After that no reminder card shows. A test checks that the
+  record holds no secret.
 - An imported camera is listed for export like any other, with the reminder card.
 
 **S4. Import screen and the real-device check.** Settings **Import a share file**: file picker,
 passphrase field, working state, preview with untick and Replace, Confirm, result.
 - The wrong-passphrase and damaged-file cases show the one message; a newer file shows the update
   message.
-- The preview shows the warning for a public host and none for a private one.
+- A 15-character passphrase shows the "not a Peeper passphrase" message.
+- The preview shows the warning for a public host and none for a private one. The public row can
+  still be imported.
 - Real-path check on two PCs, reported as "checked on real devices" with the devices and the
   version (docs/CRITICAL.md rule 3): PC 1 exports two LAN cameras with passwords; PC 2 on the same
   network imports; both cameras open live view; PC 1 then changes a camera password and exports
@@ -414,52 +409,35 @@ export or import).
 - The cost is manual: the sharer sends a file, and sends it again after a change. There is no live
   update, no recipient list and no revocation.
 - The file is a second place where camera secrets exist in encrypted form, outside the credential
-  store. Its safety is the passphrase. A generated passphrase makes that strong; a typed one
-  would not be, which is why generated only is recommended.
+  store. Its safety is the passphrase, which is why only Peeper makes it.
 - The format is versioned, so a later file can carry presets, areas and the map with a new
   `schema` and a new `version` while old builds say "newer Peeper".
 - Mobile cannot import. A family member on a phone waits for a later decision.
 - ADR-0066 remains the target. A later move to the server-backed family can reuse the address
   validation and the duplicate rule written here.
 
-## Open questions
+## Owner's answers
 
-Each has a recommended answer; the owner answers "1A 2A".
+The owner answered on 2026-12-24.
 
-1. **Include camera passwords by default?**
-   - A (recommended): included by default per camera when a secret is stored, with the warning
-     line, but **off by default for `ezviz-h8c`** until it is verified that its code can be
-     changed (S4, owner-attended). The H8c line also says the code decrypts that camera's
-     recordings.
-   - B: off by default for every camera, the sharer ticks. Safer, but the common case needs an extra step and a
-     password sent by another message.
-2. **Passphrase: generated only, or typed too?**
-   - A (recommended): generated only. Strongest and simplest; no entropy rules to get wrong. The
-     sharer cannot pick a memorable one.
-   - B: typed allowed from 16 characters, with the filter against repeats and sequences. It has
-     no entropy floor, so a determined guesser of a weak phrase can still win offline.
-   - Later, either way: clear the clipboard 60 seconds after Copy.
-3. **Unicode normalisation of a typed passphrase.** Only matters if 2B (a Vietnamese phrase typed
-   on two keyboards can differ byte by byte).
-   - A (recommended if 2B): normalise to NFC with `unicode-normalization`, already in `Cargo.lock`
-     as a transitive crate. Making it a direct dependency of `camdeck-sync` is a dependency change
-     and an owner gate.
-   - B (and the answer under 2A): no normalisation; nothing to decide.
-4. **Share more than cameras in v1** (preset names and schedules, areas, the map)?
-   - A (recommended): no. v1 is cameras, groups and secrets. A later `schema` adds the rest.
-   - B: add preset names and schedules now. More value, a bigger payload to validate and test.
-5. **A host outside the no-warning list (private, Tailscale, link-local, local names) on export and import.**
-   - A (recommended): warn and allow.
-   - B: refuse to export it.
-6. **File extension and association.**
-   - A (recommended): `.peepershare`, opened from Settings, no association in v1.
-   - B: register the extension so a double-click opens Import. Needs installer work.
-7. **The local export record behind the reminder card.**
-   - A (recommended): keep it, local only, no secrets, deletable from Settings.
-   - B: no record; show the reminder only at export time.
+1. **Camera passwords** are included by default for each camera that has a stored secret, with the
+   warning line. They are off by default for `ezviz-h8c` until a check on a real device shows that
+   its code can be changed (S4, owner-attended). The H8c line also says that the code decrypts that
+   camera's recordings.
+2. **The passphrase** is always made by Peeper. The sharer cannot choose one.
+3. **Unicode normalisation** was not asked. It falls away, because Peeper makes every passphrase.
+4. **The content of v1** is cameras, groups and their secrets. PTZ preset names, schedules, areas
+   and the map wait for a later `schema`.
+5. **A host outside the no-warning list** gets a warning and is allowed, on export and on import.
+6. **The file** is `.peepershare` and is opened from Settings. There is no file association in v1.
+7. **The local export record** stays: on this PC only, with no secrets, and the user can delete it
+   in Settings.
 
 ## Alternatives rejected
 
+- **A passphrase the sharer types.** It has no entropy floor, so a person who holds the file can
+  guess a weak phrase offline.
+- **A double-click on the file opens Import.** It needs installer work; not in v1.
 - **The server-backed family of ADR-0066 as v1.** Right as a destination, but it needs the
   Ed25519 crate, a security review, new tables and the legal to-do. Not a first step.
 - **A QR code or a link carrying the cameras.** The owner left it out of v1. A QR also cannot hold
