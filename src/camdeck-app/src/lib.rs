@@ -20,6 +20,7 @@ pub mod decode_status;
 pub mod detect;
 pub mod detection_area;
 pub mod eco;
+pub mod engine;
 pub mod gamepad;
 #[allow(unsafe_code)]
 pub mod gl_sharp;
