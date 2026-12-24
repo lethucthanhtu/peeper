@@ -19,7 +19,8 @@ Rules and acceptance sentences: [CRITICAL.md](CRITICAL.md).
 ## Current release
 
 - Latest release: tag `v0.5.50`.
-- `main` is at version 0.5.60. It is not released and not tagged.
+- `main` is at version 0.5.60. It is not released and not tagged. `origin/main` was pushed to `8e3739f1` on 2026-12-24 (owner OK for that push only).
+- The next release drops the 3D map (owner, 2026-12-24). The line is in [CHANGELOG.md](../CHANGELOG.md) under Unreleased.
 
 ## Owner priorities (2026-12-14)
 
@@ -88,19 +89,21 @@ Known limits of the 2D map:
 
 ## Done in W24 (not released)
 
-ADR-0078 S1: every frame of the slice was compared with the mockup in Vietnamese and English. Each one passes, except for the differences listed in [map2d-output-check](design/map2d-output-check.md). The owner has not yet accepted these three:
+ADR-0078 S1: every frame of the slice was compared with the mockup in Vietnamese and English. Each one passes, except for the differences listed in [map2d-output-check](design/map2d-output-check.md). The owner accepted these three on 2026-12-24:
 
-- A view cone is cut at the edge of the map, as the mockup draws it. M2D-03 asks for cones that are not cut.
-- **Field of view** and **Reach** have no **Confirm** or **Change** (M2D-04). The app has no place to save the owner's answer, and no slice covers it.
-- The empty map has no "Start scan" or "Place by hand" button. The map starts to build by itself.
+- A view cone is cut at the edge of the map, as the mockup draws it. M2D-03 now says so.
+- **Field of view** and **Reach** have no **Confirm** or **Change** (M2D-04). The app has no place to save the owner's answer. A later slice of its own adds both.
+- The empty map has no "Start scan" or "Place by hand" button. The map starts to build by itself. No button is added.
 
 The check used pictures of a demo map, not the running app or a real camera.
 
-ADR-0078 S4 is built, but not done. The map does not yet show how far a PTZ camera can turn, and a scan hides the saved map until it ends.
+ADR-0078 S4 is built. It is not yet checked on a real camera.
 
 - While the Map is open, each PTZ camera that is due scans by itself, one at a time. **Stop** ends the scan, and the camera goes back to its first saved position.
 - After a scan, a live picture is compared with the panorama to confirm that the camera is back. When they cannot be compared, the PTZ scan window says "could not be checked"; the Map screen does not say it.
 - The Map keeps showing where a PTZ camera looks when the camera does not report its position. For this it opens the camera's stream for a moment about once a minute, and never in Eco mode.
+- A camera with a measured turning range shows it as an amber wedge under its cone, with a "Turning range" row in its card.
+- A scan keeps the saved map on screen, view only, beside the progress card.
 
 Limits of S4:
 
@@ -113,12 +116,13 @@ Limits of S4:
 The account login is provisionally accepted. Next, in this order:
 
 1. Off-LAN EZVIZ audio: read the 0.5.59 logs from a machine off the LAN and fix the cause.
-2. Sign-in by email code and family share (ADR-0086, not yet written): the owner answered the design questions; a few remain open.
+2. Family share and sign-in by email code. Family share v1 is an encrypted file with a passphrase, on the LAN, for desktop: [ADR-0086](adr/0086-family-share-v1-encrypted-file-and-passphrase.md) is written and proposed, and its open questions wait for the owner. Sign-in by email code gets ADR-0087, not yet written.
 3. EZVIZ talk off the LAN: the owner chose a live probe. It waits for a time when the owner is at the PC.
-4. ADR-0078 S4: the turning range of PTZ cameras on the map, and the saved map kept on screen during a scan. Then S6, walls: two trials on synthetic pictures are done. Walls are found well there, but a small error in the camera angle gives false walls. The owner decides whether to measure that error on real scans or to stop here.
+4. ADR-0078 S4: a check on a real camera, with the owner asked first. S6, walls: automatic walls are stopped, because a small error in the camera angle gives false walls. If walls come, the user draws them by hand; that is not built and not planned now. The two trial branches (`lethucthanhtu/s6l1-reader`, `lethucthanhtu/s6r2-walls`) are kept, and no new wall work starts.
 5. ADR-0078 S2: the predicted path on the map, with its accuracy gate.
 6. Login follow-ups: a full two-device test, and the small review items that are still open.
-7. A release with the owner's OK.
+7. **Confirm** and **Change** for Field of view and Reach on the map (M2D-04), in a slice of its own.
+8. A release with the owner's OK.
 
 ## Open gates
 

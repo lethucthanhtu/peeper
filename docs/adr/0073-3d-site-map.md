@@ -1,6 +1,6 @@
 # ADR-0073: 3D site map
 
-- Status: Proposed
+- Status: Proposed; not continued since 2026-12-24, see the last amendment of [ADR-0078](0078-2d-map-automatic-calibration.md)
 - Date: 2026-12-10
 - Builds on: ADR-0005 (decode and render), ADR-0046 (panorama helper), ADR-0064 (spatial map), ADR-0068 (owner-set camera headings), ADR-0069 (all cameras on the map), ADR-0070 (one map screen), ADR-0071 (wall and corner placement)
 - Research: [3D scan](../research/3d-scan.md), [map depth models](../research/map-depth-model.md)
