@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use camdeck_config::areas::{AreaLayoutInput, MapPoint, ResolvedMapLayout, compute_map_layout};
+use camdeck_config::model::MapConfig;
 
 use super::effect::Effect;
 use super::msg::Msg;
@@ -66,6 +67,17 @@ pub(super) fn close(state: &mut AppState) -> Vec<Effect> {
     crate::sitemap::update(state, SitemapMsg::MapHidden)
 }
 
+/// Saves the switches of the map. The one for the automatic scan also takes effect at once.
+fn set_config(state: &mut AppState, next: MapConfig) -> Vec<Effect> {
+    if state.settings.map == next {
+        return Vec::new();
+    }
+    state.settings.map = next;
+    let mut fx = vec![Effect::SaveConfig];
+    fx.extend(crate::sitemap::update(state, SitemapMsg::AutoScanSwitched));
+    fx
+}
+
 /// What each pass tells the state about the window. A hidden window shows neither the Map nor its
 /// Stop, so the visit ends (ADR-0078 section 4). The screen stays open and tells
 /// [`SitemapMsg::MapShown`] when it is drawn again, which is a new visit.
@@ -90,6 +102,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             close_playback(state)
         }
         Msg::CloseMap => close(state),
+        Msg::SetMapConfig(next) => set_config(state, next),
         Msg::ToggleMap => {
             if state.map_open {
                 close(state)

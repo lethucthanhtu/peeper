@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use camdeck_config::areas::{Area, MapPoint};
 use camdeck_config::model::{
     AccentPref, BridgeConfig, CameraPresetSchedule, DetectionConfig, GamepadConfig, LanguagePref,
-    ListMode, McpConfirmation, NotificationConfig, PresetArea, PresetViewMode, SharperZoom,
-    ShortcutsConfig, ThemePref, UpdatesConfig,
+    ListMode, MapConfig, McpConfirmation, NotificationConfig, PresetArea, PresetViewMode,
+    SharperZoom, ShortcutsConfig, ThemePref, UpdatesConfig,
 };
 use camdeck_core::caps::{DecodeMode, LiveQuality};
 
@@ -79,6 +79,8 @@ pub struct SettingsView {
     pub run_on_startup: bool,
     /// Local motion and object detection (ADR-0025).
     pub detection: DetectionConfig,
+    /// The switches of the 2D map.
+    pub map: MapConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
     pub preset_names: BTreeMap<String, BTreeMap<String, String>>,
@@ -204,6 +206,13 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             // Eco off lifts the gate: a fetch it held back goes out now, once.
             if !on && state.day_events.take_deferred() {
                 fx.extend(day_events_request(state));
+            }
+            // So does the automatic scan of an open Map.
+            if !on {
+                fx.extend(crate::sitemap::update(
+                    state,
+                    crate::sitemap::SitemapMsg::AutoScanSwitched,
+                ));
             }
             fx
         }

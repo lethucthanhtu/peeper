@@ -1739,6 +1739,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsStoryTrackingHint => {
             "Follows people across cameras. Tracks stay in memory only and are wiped after 10 minutes. The map keeps only counts of how people walk between cameras, on this PC, until you turn this off."
         }
+        Key::SettingsMapAutoScan => "Auto-turn to scan",
+        Key::SettingsMapAutoScanHint => {
+            "While the 2D map is open, PTZ cameras turn by themselves to scan, then return to their first saved position. When off, the Map does not start a scan by itself; scan data already collected is kept. Turning this off during such a scan stops it and sends the camera to its first saved position."
+        }
         Key::MapZonesUnplaced => "Not on the map yet: {names}",
         Key::MapCameraArea => "Area",
         Key::SmEmptyHint => "Works best after a few people have walked between cameras.",

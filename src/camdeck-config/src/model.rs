@@ -14,6 +14,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::areas::{Area, MapPoint, sanitize_areas};
 use crate::migrate::CURRENT;
 
+mod map;
+pub use map::MapConfig;
 mod sync;
 pub use sync::{CameraAccount, ModeChoice, RecoveryMode, SyncConfig};
 
@@ -47,6 +49,9 @@ pub struct Config {
     #[serde(skip_serializing_if = "SyncConfig::is_default")]
     pub sync: SyncConfig,
     pub detection: DetectionConfig,
+    /// The switches of the 2D map (ADR-0088). Absent means the default.
+    #[serde(skip_serializing_if = "MapConfig::is_default")]
+    pub map: MapConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// The cloud account of each bridge camera: `device_id -> account`. Kept with the bridge
     /// accounts, from the file, never from the app state (ADR-0084).
@@ -112,6 +117,7 @@ impl Default for Config {
             mcp: McpConfig::default(),
             sync: SyncConfig::default(),
             detection: DetectionConfig::default(),
+            map: MapConfig::default(),
             bridges: BTreeMap::new(),
             camera_accounts: BTreeMap::new(),
             preset_names: BTreeMap::new(),

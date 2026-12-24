@@ -53,6 +53,7 @@ impl AppState {
         c.sync.sync_passwords = self.settings.sync_passwords;
         c.sync.first_mode = self.settings.sync_choice.clone();
         c.detection = self.settings.detection.clone();
+        c.map = self.settings.map.clone();
         c.preset_names = self.settings.preset_names.clone();
         c.preset_areas = self.settings.preset_areas.clone();
         c.preset_area_sync = self.settings.preset_area_sync.clone();

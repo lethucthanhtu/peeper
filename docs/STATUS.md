@@ -50,7 +50,7 @@ Rules and acceptance sentences: [CRITICAL.md](CRITICAL.md).
 
 ADR-0078:
 
-1. PTZ scan: every PTZ camera scans by itself while the map is built (changed 2026-12-23; before: one tap per camera per scan).
+1. PTZ scan: every PTZ camera scans by itself while the map is built (changed 2026-12-23; before: one tap per camera per scan). The owner can switch this off (ADR-0088).
 2. Notification pictures: use pictures already cached on the PC, once; nothing is fetched or indexed. `PRIVACY.md` changes in the slice that ships it.
 3. Prediction is on by default (tracking and appearance).
 4. Numbers: a rounded percent and a time range after 20 transits per pair; "Learning" before that.
@@ -99,7 +99,7 @@ The check used pictures of a demo map, not the running app or a real camera.
 
 ADR-0078 S4 is built. It is not yet checked on a real camera.
 
-- While the Map is open, each PTZ camera that is due scans by itself, one at a time. **Stop** ends the scan, and the camera goes back to its first saved position.
+- While the Map is open, each PTZ camera that is due scans by itself, one at a time. **Auto-turn to scan** in Settings > Local detection (`map.auto_scan`, on by default) switches this off. Eco mode holds the scans back; when it ends with the Map open, a waiting scan can start. **Stop** ends the scan, and the camera goes back to its first saved position.
 - After a scan, a live picture is compared with the panorama to confirm that the camera is back. When they cannot be compared, the PTZ scan window says "could not be checked"; the Map screen does not say it.
 - The Map keeps showing where a PTZ camera looks when the camera does not report its position. For this it opens the camera's stream for a moment about once a minute, and never in Eco mode.
 - A camera with a measured turning range shows it as an amber wedge under its cone, with a "Turning range" row in its card.
@@ -107,7 +107,7 @@ ADR-0078 S4 is built. It is not yet checked on a real camera.
 
 Limits of S4:
 
-- It was tested with automated tests and synthetic pictures only, not with a real camera. An installed build turns real cameras when the Map opens.
+- It was tested with automated tests and synthetic pictures only, not with a real camera. An installed build turns real cameras when the Map opens, unless **Auto-turn to scan** is off.
 - A camera with no saved position that Peeper can read never scans by itself. This can include EZVIZ cameras that are reached only through the cloud.
 - If the app closes after a scan is stopped and before the camera is back, the camera is not sent back later.
 

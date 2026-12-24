@@ -134,6 +134,9 @@ pub enum SitemapMsg {
     /// The Map screen was left: the running scan finishes and the camera goes home, no further
     /// camera starts, and the build follows.
     MapHidden,
+    /// The owner flipped "Auto-turn to scan" or switched Eco off; the settings already hold the new
+    /// value (ADR-0088).
+    AutoScanSwitched,
     /// The scan records were read (empty when there is no file yet).
     ScansLoaded(ScanRecords),
     /// The scan records exist but could not be read. The file is kept as it is and no camera

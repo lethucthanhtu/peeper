@@ -243,6 +243,7 @@ impl AppState {
                 sync_choice: config.sync.first_mode.clone(),
                 run_on_startup: false,
                 detection: config.detection.clone(),
+                map: config.map.clone(),
                 bridges: config.bridges.clone(),
                 preset_names: config.preset_names.clone(),
                 preset_areas: config.preset_areas.clone(),

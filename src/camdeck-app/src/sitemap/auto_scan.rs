@@ -65,8 +65,9 @@ pub(crate) enum Visit {
 /// The cameras to scan now, each with its plan, in list order. Empty until the records were
 /// read, and for the rest of the session once they could not be read or written.
 ///
-/// Eco, a recording, a busy scan feature and the move budget are not looked at here: the scan
-/// feature refuses those itself, and a refusal leaves no record.
+/// Eco, a recording, a busy scan feature and the move budget are not looked at here: [`start_due`]
+/// waits for the end of Eco, the scan feature refuses the rest itself, and a refusal leaves no
+/// record.
 pub fn due_plans(state: &AppState, now_unix: u64) -> Vec<(DeviceId, ScanPlan)> {
     let Some(records) = state.sitemap.scans.trusted() else {
         return Vec::new();
@@ -136,6 +137,16 @@ pub(super) fn shown(state: &mut AppState, caps: Vec<(DeviceId, PtzCaps)>, now: N
     fx
 }
 
+/// The owner flipped "Auto-turn to scan" (ADR-0088), or Eco mode ended. Off ends the Map's own pass
+/// the way Stop does; on begins one when the Map is open and had none yet.
+pub(super) fn switched(state: &mut AppState, now: Now) -> Vec<Effect> {
+    if state.settings.map.auto_scan {
+        proceed(state, now)
+    } else {
+        sweep::cancel_by_map(state, now)
+    }
+}
+
 /// The Map screen was left.
 pub(super) fn hidden(state: &mut AppState) -> Vec<Effect> {
     state.sitemap.visit = Visit::Away;
@@ -166,7 +177,12 @@ pub(super) fn proceed(state: &mut AppState, now: Now) -> Vec<Effect> {
 }
 
 /// Starts the one pass of this opening of the Map when a camera is due and nothing else runs.
+/// Never while the owner has the automatic scan off; going home after a crash is not held back.
+/// Eco mode only holds the pass back: the visit stays open for it until Eco ends.
 fn start_due(state: &mut AppState, now: Now) -> Vec<Effect> {
+    if !state.settings.map.auto_scan || state.settings.eco {
+        return Vec::new();
+    }
     if state.sitemap.visit != Visit::Open || !sweep::may_begin(state) {
         return Vec::new();
     }

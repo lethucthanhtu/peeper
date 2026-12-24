@@ -1478,10 +1478,11 @@ The pictures this step takes are temporary (see [Privacy](#map-privacy-and-learn
 
 #### Cameras that turn by themselves
 
-While the Map is open, a camera that can turn (PTZ) may turn by itself to look around, one camera
-at a time. The Map does not ask first. It names the camera that is turning. Peeper only does this
-with a camera that is live, has a saved position (two if it can only turn to saved positions), is
-not being recorded by Peeper and has no finished scan yet, and never in Eco mode.
+While the Map is open and **Auto-turn to scan** is on (the default), a camera that can turn (PTZ)
+may turn by itself to look around, one camera at a time. The Map does not ask first. It names the
+camera that is turning. Peeper only does this with a camera that is live, has a saved position (two
+if it can only turn to saved positions), is not being recorded by Peeper and has no finished scan
+yet, and never in Eco mode.
 
 - **Where it goes back to:** When the scan ends, Peeper sends the camera to its first saved
   position. That may not be where it pointed before.
@@ -1499,7 +1500,19 @@ not being recorded by Peeper and has no finished scan yet, and never in Eco mode
 - **If a scan fails or is cut short:** This includes a scan ended by Eco mode, by a recording or by
   moving a different camera. Peeper may try that camera again 20 hours or more later, while the Map
   is open. It tries each camera at most three times in all.
-- **To keep the cameras still:** Keep Eco mode on while the Map is open.
+- **To turn this off:** Turn off **Auto-turn to scan** in **Settings > Local detection**. It is
+  on by default.
+  - If the Map is scanning with a camera at that moment, the scan stops as with **Stop scan**: the
+    camera ends the step it is in and goes back to its first saved position. A camera that has not
+    moved yet stays where it is. A scan you started yourself goes on.
+  - Scans and maps Peeper already has are kept.
+  - If Peeper closed or crashed during a scan and a camera was left turned away, Peeper still sends
+    it back once when you open the Map. It does not do this while Eco mode is on. With this setting
+    off, the end of Eco mode does not send the camera back either: open the Map again.
+  - The setting only covers scans the Map starts by itself. A camera can still turn for another
+    reason, such as a preset schedule or its own auto-tracking.
+  - When you turn the setting on again, a camera whose scan was stopped this way is not scanned by
+    itself again. Cameras whose turn had not come yet can be scanned the next time you open the Map.
 
 #### Reading the map
 

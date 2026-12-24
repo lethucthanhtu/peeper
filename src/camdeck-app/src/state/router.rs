@@ -225,6 +225,7 @@ fn route(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         m @ (Msg::OpenMap
         | Msg::CloseMap
         | Msg::ToggleMap
+        | Msg::SetMapConfig(..)
         | Msg::Sitemap(..)
         | Msg::OpenCameraFromMap(..)) => map::reduce(state, m),
         m @ Msg::Scan(..) => scan::reduce(state, m),

@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: while the Map is open, a PTZ camera that is online, has a saved position and has no scan yet now turns once to look around, one camera at a time. The Map names the camera that turns, **Stop** ends the scan and the camera returns to its first saved position. After **Stop**, no camera turns by itself until you leave the Map and open it again. For a camera reached through its maker's cloud, the Map says that the maker's app may send motion alerts.
 - Map: the card of a camera that is not on the map yet now has **Take more photos** and **Place by hand**, which puts the camera where you click or where you move it with the arrow keys and Enter.
 - Map: a PTZ camera with a measured turning range shows an amber wedge of it under its cone, with a "Turning range" row in its card, and a scan or re-scan now keeps the saved map on screen (view only) beside the progress card.
+- Map: **Auto-turn to scan** in Settings > Local detection (on by default) decides whether the Map may start a scan with a PTZ camera by itself. Turning it off stops a scan the Map started and sends the camera back to its first saved position; scans you start yourself go on, and data already collected is kept.
 
 ### Changed
 - The toolbar, the rail and the camera list now share one colour, with one thin line along the edge of the video area.
