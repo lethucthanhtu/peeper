@@ -34,7 +34,7 @@ the `CAMDECK_HOME` environment variable if you set it. With the installer, `peep
 | Recordings and clips | The snapshot folder, or a folder you choose | Video you record or export. |
 | Alarm pictures | `toast-cache\` | Small copies of alarm pictures for notifications. Old ones are deleted when Peeper starts. |
 | Update files | `updates\` | Downloaded installers and the install log. |
-| 2D map | `sitemap\site.json`, `sitemap\stills\` | Where your cameras stand on the map, what they cover, the names you gave blind spots, and when the map was built. The map is built the first time you open **Map** with a live camera, and again when you click **Re-scan** or ask for a retry. To build it, Peeper takes a few pictures from each camera, runs person detection on them on this PC (nothing about people is saved), and deletes them when the build ends, fails or is cancelled. |
+| 2D map | `sitemap\site.json`, `sitemap\stills\` | Where your cameras stand on the map, what they cover, and the blind spots with the names you gave them. For each camera: its id, height, direction, tilt, field of view and lens distortion. For a PTZ camera, also how far it can turn, when known. The scale of the map, and when it was built. The corrections you made on the map: where a camera stands, which way it points, and whether it is inside or outside. The map is built the first time you open **Map** with a live camera, and again when you click **Re-scan** or ask for a retry. To build it, Peeper takes a few pictures from each camera, runs person detection on them on this PC (nothing about people is saved), and deletes them when the build ends, fails or is cancelled. |
 | Camera scans | `scans\` | Pictures that Peeper takes while a PTZ camera turns, the panorama made from them, and details of the scan. You can start a scan yourself, and the Map can start one while it is open. Peeper covers the people and vehicles it finds before it saves a picture, but it can miss some. When a scan that the Map started finishes, Peeper deletes the older scans that the Map started for that camera. Until then, pictures of stopped or failed scans stay. Scans you start yourself always stay. |
 | Learned paths | `sitemap\learned.json` | Only while story tracking is on (it is off by default). Counts that the 2D map learns about how people, vehicles and animals move between your cameras. See "Learned paths" below. |
 | Small markers | `notify-seen`, `detect-gpu-loading.marker` | A time stamp and a start-up flag. |
@@ -65,10 +65,14 @@ stories and learns no paths. While it is on:
   off or closing Peeper drops them all.
 - **Clothing colours:** not used by default. If `story_appearance` is turned on in `config.toml`,
   Peeper also compares the colours of people to tell them apart, on live video and in the pictures
-  it takes to build the 2D map. These colours stay in memory only.
-- **What predictions use:** the counts described below, the zone where someone left a view, and the
-  time since then. From these Peeper works out which camera they may reach next and when. A
-  prediction is a guess from past counts. It is not saved.
+  it takes to build the 2D map. The colours come from the whole box around a person, so skin, hair
+  and some of the background are in them. They stay in memory only.
+- **What predictions use:** the zone where someone left a view, the time since then, and two of the
+  counts described below: how often a track ended in that zone, and the travel times from it to
+  other zones. The counts of where a track probably went are not used. From these Peeper works out
+  which camera they may reach next and when. While Peeper cannot follow people on the camera they
+  left, because it was moved or is analysed too slowly, it makes no prediction. A prediction is a
+  guess from past counts. It is not saved.
 
 Peeper writes the counts to `learned.json` in the `sitemap` folder of the data folder, so that it
 still knows the usual paths after a restart.
