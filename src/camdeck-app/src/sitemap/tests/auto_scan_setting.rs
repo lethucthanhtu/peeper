@@ -16,7 +16,13 @@ use crate::state::update;
 
 /// The owner flips the switch in Settings.
 pub(super) fn switch(st: &mut AppState, auto_scan: bool) -> Vec<Effect> {
-    update(st, Msg::SetMapConfig(MapConfig { auto_scan }))
+    update(
+        st,
+        Msg::SetMapConfig(MapConfig {
+            auto_scan,
+            ..MapConfig::default()
+        }),
+    )
 }
 
 /// `n` due cameras whose records are read, with the switch off and the Map closed.
