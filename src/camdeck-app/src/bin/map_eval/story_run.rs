@@ -371,3 +371,51 @@ pub fn one_transit(toward: Option<usize>, at: f32) -> Run {
         ..Run::default()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use camdeck_geo::synth::SynthClass;
+
+    use super::*;
+
+    const FPS: f32 = 4.0;
+    /// Seconds between two walkers.
+    const EVERY_S: f32 = 40.0;
+    /// When a walker shows up in camera 1, seconds after it showed up in camera 0.
+    const ARRIVES_S: f32 = 14.0;
+
+    /// `walker` crossing the picture of `cam` in 4 s, `t` seconds after it came in.
+    fn crossing(cam: usize, walker: u32, t: f32) -> Option<SynthDetection> {
+        let (w, h) = (0.1 * IMAGE_PX[0], 0.3 * IMAGE_PX[1]);
+        (0.0..=4.0).contains(&t).then(|| SynthDetection {
+            cam,
+            t_s: t,
+            rect: [(0.05 + 0.2 * t) * IMAGE_PX[0], 0.4 * IMAGE_PX[1], w, h],
+            class: SynthClass::Person,
+            track_truth: walker,
+            colour: [90, 90, 90],
+        })
+    }
+
+    #[test]
+    fn a_live_run_records_the_camera_a_story_points_at() {
+        let walkers = 30;
+        let mut d = Driver::new(2, false);
+        for f in 0..(walkers as f32 * EVERY_S * FPS) as usize {
+            let t_s = f as f32 / FPS;
+            let walker = (t_s / EVERY_S) as u32;
+            let t = t_s - walker as f32 * EVERY_S;
+            let seen: Vec<SynthDetection> = [(0, t), (1, t - ARRIVES_S)]
+                .into_iter()
+                .filter_map(|(cam, t)| crossing(cam, walker, t))
+                .collect();
+            d.step(t_s, &seen);
+        }
+        let from_first: Vec<&StoryRec> = d.run.stories.iter().filter(|s| s.cam == 0).collect();
+        let (first, last) = (from_first[0], from_first[from_first.len() - 1]);
+        assert_eq!(first.toward.first().map(|(_, c)| *c), Some(None));
+        let arrival = (walkers - 1) as f32 * EVERY_S + ARRIVES_S;
+        let forecast = last.forecast_before(arrival);
+        assert_eq!(forecast.and_then(|(_, toward)| toward), Some(1));
+    }
+}

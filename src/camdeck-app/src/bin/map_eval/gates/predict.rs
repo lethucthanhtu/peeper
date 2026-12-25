@@ -43,6 +43,10 @@ struct Unscored {
 }
 
 impl Unscored {
+    fn total(&self) -> usize {
+        self.no_story + self.before_story + self.after_story + self.unanswered
+    }
+
     /// Counts the hand-offs of `oracle` with no story open at the arrival.
     fn count(&mut self, run: &Run, oracle: &[Handoff]) {
         let opened: BTreeMap<usize, f32> =
@@ -191,6 +195,16 @@ fn truth_at(scenario: &Scenario, frame: usize, cam: usize, walker: u32) -> Optio
         .image_to_ground(story_run::foot(seen))
 }
 
+/// The last column of a row: the share of all cases it judged, where `left_out` never reached
+/// `sample`, and whether a miss fails the run.
+fn coverage(sample: &Sample, left_out: usize, enforced: bool) -> String {
+    let judged = sample.values.len();
+    let all = judged + sample.abstained() + left_out;
+    let share = 100.0 * judged as f64 / all.max(1) as f64;
+    let label = if enforced { "enforced" } else { "NOT enforced" };
+    format!("judged {judged} of {all} ({share:.1}%), {label}")
+}
+
 /// The next-camera, window and 2 s ahead rows.
 pub fn gates(p: &Pooled) -> Vec<(Gate, Measure)> {
     let u = &p.unscored;
@@ -209,12 +223,13 @@ pub fn gates(p: &Pooled) -> Vec<(Gate, Measure)> {
         p.no_truth
     );
     // `enforced` marks the rows that pass (the ratchet): the time window is too wide for its cap.
-    let row = |name, stat, goal, abstain_cap, sample: &Sample, enforced| {
+    let row = |name, stat, goal, abstain_cap, sample: &Sample, left_out, enforced| {
         (
             Gate {
                 abstain_cap,
                 min_n: MIN_CASES,
                 enforced,
+                baseline: coverage(sample, left_out, enforced),
                 ..Gate::new(Class::G, name, stat, goal, "S2")
             },
             Measure::Sample(sample.clone()),
@@ -227,6 +242,7 @@ pub fn gates(p: &Pooled) -> Vec<(Gate, Measure)> {
             Goal::AtLeast(0.70),
             None,
             &p.next,
+            u.total(),
             true,
         ),
         row(
@@ -235,6 +251,7 @@ pub fn gates(p: &Pooled) -> Vec<(Gate, Measure)> {
             Goal::AtLeast(0.70),
             None,
             &p.window,
+            u.total(),
             true,
         ),
         row(
@@ -243,6 +260,7 @@ pub fn gates(p: &Pooled) -> Vec<(Gate, Measure)> {
             Goal::AtMost(0.90),
             None,
             &p.window,
+            u.total(),
             false,
         ),
         row(
@@ -251,6 +269,7 @@ pub fn gates(p: &Pooled) -> Vec<(Gate, Measure)> {
             Goal::AtMost(1.5),
             Some(0.30),
             &p.ahead,
+            p.no_truth,
             true,
         ),
     ]
@@ -349,6 +368,10 @@ mod tests {
             (learning.next.values.len(), learning.next.abstained()),
             (0, 300)
         );
+        assert_eq!(
+            (learning.window.values.len(), learning.window.abstained()),
+            (0, 300)
+        );
         // The story of `one_transit` starts to point at the camera at 0 s: not before 0 s.
         let too_late = transits(Some(1), 0.0);
         assert_eq!(
@@ -426,6 +449,66 @@ mod tests {
                 s.toward.push((8.0, None));
             });
             assert_eq!(gave_up, (vec![0.0], vec![0.0], 0), "{state:?}");
+            // The camera it pointed at before it gave up does not count either.
+            let still_pointing = scores(10.0, |s| s.states.push((8.0, state)));
+            assert_eq!(still_pointing, (vec![0.0], vec![0.0], 0), "{state:?}");
         }
+    }
+
+    /// The time window is too wide for its cap (docs/map-eval.md), so only that row may miss.
+    #[test]
+    fn every_row_but_the_window_cap_is_enforced() {
+        let rows: Vec<(String, bool)> = gates(&Pooled::default())
+            .into_iter()
+            .map(|(g, _)| (g.name.to_string(), g.enforced))
+            .collect();
+        let expected = [
+            ("next camera top-1", true),
+            ("next camera window coverage, low side", true),
+            ("next camera window coverage, high side", false),
+            ("2 s ahead ground error, m (median)", true),
+        ];
+        assert_eq!(rows, expected.map(|(name, on)| (name.to_string(), on)));
+    }
+
+    #[test]
+    fn the_ground_error_gate_fails_when_too_many_points_have_no_path() {
+        let ahead = |abstained| Pooled {
+            ahead: Sample::of(vec![0.3; 300], abstained),
+            ..Pooled::default()
+        };
+        assert_eq!(verdict(&ahead(50), "2 s ahead"), Verdict::Pass);
+        assert_eq!(verdict(&ahead(200), "2 s ahead"), Verdict::Fail);
+    }
+
+    #[test]
+    fn every_row_shows_how_much_was_judged_and_whether_it_is_enforced() {
+        let pooled = Pooled {
+            next: Sample::of(vec![1.0; 30], 50),
+            window: Sample::of(vec![1.0; 30], 50),
+            ahead: Sample::of(vec![0.3; 300], 100),
+            unscored: Unscored {
+                no_story: 1,
+                before_story: 14,
+                after_story: 2,
+                unanswered: 3,
+            },
+            no_truth: 200,
+        };
+        let shown: Vec<String> = gates(&pooled)
+            .into_iter()
+            .map(|(g, _)| g.baseline)
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "judged 30 of 100 (30.0%), enforced",
+                "judged 30 of 100 (30.0%), enforced",
+                "judged 30 of 100 (30.0%), NOT enforced",
+                "judged 300 of 600 (50.0%), enforced",
+            ]
+        );
+        let (gate, _) = gates(&Pooled::default()).swap_remove(0);
+        assert_eq!(gate.baseline, "judged 0 of 0 (0.0%), enforced");
     }
 }
