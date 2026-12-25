@@ -15,7 +15,7 @@ mod expire;
 mod filter;
 mod learned;
 mod sinks;
-use filter::Route;
+use filter::{Route, SHOWN};
 
 /// Most open stories kept; beyond it the oldest is dropped.
 pub const MAX_OPEN: usize = 16;
@@ -426,7 +426,7 @@ impl StoryEngine {
             .collect();
         let blind = self.blind.get(&o.exit).map_or(&[][..], Vec::as_slice);
         let candidates = filter::rank_all(&filter::posterior(&routes, blind));
-        let top = candidates.iter().copied().take(3).collect();
+        let top = candidates.iter().copied().take(SHOWN).collect();
         let state = if elapsed > main.3 {
             StoryState::Overdue
         } else {

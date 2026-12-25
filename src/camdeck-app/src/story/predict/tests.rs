@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 use std::time::Instant;
 
+use camdeck_geo::Estimate;
+use camdeck_geo::estimate::Source;
+use camdeck_sitemap::pose::CameraPose;
 use camdeck_sitemap::{Class, Node, Story, StoryId, StoryState, View, ZoneId};
 
 use super::super::*;
@@ -8,6 +11,11 @@ use super::*;
 
 #[test]
 fn sink_chips_do_not_borrow_a_camera_pairs_estimate() {
+    let candidates = vec![camdeck_sitemap::story::RankedNode {
+        node: Node::LeftSite,
+        share: 0.6,
+        band: Likelihood::Likely,
+    }];
     let story = Story {
         id: StoryId::new(4),
         class: Class::Person,
@@ -16,12 +24,8 @@ fn sink_chips_do_not_borrow_a_camera_pairs_estimate() {
         toward: Some(CameraKey("yard".into())),
         state: StoryState::Expected { window_s: (8, 15) },
         elapsed_s: 5.0,
-        top: vec![camdeck_sitemap::story::RankedNode {
-            node: Node::LeftSite,
-            share: 0.6,
-            band: Likelihood::Likely,
-        }],
-        candidates: Vec::new(),
+        top: candidates.clone(),
+        candidates,
     };
     assert_eq!(
         chips::assessment(
@@ -38,12 +42,37 @@ fn sink_chips_do_not_borrow_a_camera_pairs_estimate() {
 #[test]
 fn exit_stage_failure_precedes_a_later_destination_failure() {
     assert_eq!(
-        select_failure(
-            ZoneFailure::PoseUntrusted,
-            ZoneFailure::ExitUnplaced
-        ),
+        select_failure(ZoneFailure::PoseUntrusted, ZoneFailure::ExitUnplaced),
         (Endpoint::Exit, ZoneFailure::ExitUnplaced)
     );
+}
+
+#[test]
+fn untrusted_projection_pose_is_rejected_before_image_lookup() {
+    let estimate = |value| Estimate {
+        value,
+        cov: 0.0,
+        source: Source::OwnerSet,
+    };
+    let pose = CameraPose {
+        xy: Estimate {
+            value: [0.0, 0.0],
+            cov: [[0.0; 2]; 2],
+            source: Source::OwnerSet,
+        },
+        height_m: estimate(3.0),
+        yaw_deg: estimate(0.0),
+        tilt_deg: Estimate {
+            value: 45.0,
+            cov: 16.0f32.powi(2),
+            source: Source::OwnerSet,
+        },
+        hfov_deg: estimate(90.0),
+        distortion: [0.0, 0.0],
+        reach_set_m: None,
+    };
+
+    assert!(!geometry::trusted_projection_pose(&pose));
 }
 
 #[test]
@@ -63,7 +92,25 @@ fn each_chip_window_sets_its_own_chord_width() {
 }
 
 #[test]
-fn chips_keep_story_order_and_never_exceed_three() {
+fn chips_keep_share_order_and_never_exceed_three() {
+    let candidates: Vec<_> = [
+        Node::LeftSite,
+        Node::Indoors,
+        Node::StandingStill,
+        Node::BlindSpot(7),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, node)| camdeck_sitemap::story::RankedNode {
+        node,
+        share: if i == 0 { 0.6 } else { 0.2 },
+        band: if i == 0 {
+            Likelihood::Likely
+        } else {
+            Likelihood::Possible
+        },
+    })
+    .collect();
     let story = Story {
         id: StoryId::new(4),
         class: Class::Person,
@@ -72,25 +119,8 @@ fn chips_keep_story_order_and_never_exceed_three() {
         toward: None,
         state: StoryState::Expected { window_s: (8, 15) },
         elapsed_s: 5.0,
-        top: [
-            Node::LeftSite,
-            Node::Indoors,
-            Node::StandingStill,
-            Node::BlindSpot(7),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(i, node)| camdeck_sitemap::story::RankedNode {
-            node,
-            share: if i == 0 { 0.6 } else { 0.2 },
-            band: if i == 0 {
-                Likelihood::Likely
-            } else {
-                Likelihood::Possible
-            },
-        })
-        .collect(),
-        candidates: Vec::new(),
+        top: candidates.clone(),
+        candidates,
     };
     let chips = chips::story_prediction(
         &story,

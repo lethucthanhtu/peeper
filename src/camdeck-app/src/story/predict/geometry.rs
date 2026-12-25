@@ -1,5 +1,6 @@
 use super::super::hub::PredictionCamera;
 use super::*;
+use camdeck_geo::estimate::ConfidenceLabel;
 use camdeck_sitemap::ZoneId;
 pub(super) fn zone_geometry<F: Fn(&CameraKey, &CameraPose) -> bool>(
     exit: Option<ZoneId>,
@@ -36,18 +37,17 @@ pub(super) fn zone_geometry<F: Fn(&CameraKey, &CameraPose) -> bool>(
             return failure_geometry(Endpoint::Exit, failure, destination, context);
         }
     };
-    let mut chord = Chord {
+    Geometry::Chord(Chord {
         from: exit_point,
         to: entry_point,
         learning,
         widths_m: (!learning)
-            .then(|| window_s.map(|window| chord_widths(exit_point, entry_point, window, context.elapsed_s)))
+            .then(|| {
+                window_s
+                    .map(|window| chord_widths(exit_point, entry_point, window, context.elapsed_s))
+            })
             .flatten(),
-    };
-    if learning {
-        chord.learning = true;
-    }
-    Geometry::Chord(chord)
+    })
 }
 
 pub(super) fn chord_widths(
@@ -78,11 +78,11 @@ fn zone_point<F: Fn(&CameraKey, &CameraPose) -> bool>(
     if !(context.placed)(&view.camera, pose) {
         return Err(unplaced);
     }
-    if !camdeck_sitemap::predict::trusted_angle(pose.yaw_deg) || !trusted_site_point(pose) {
+    if !trusted_projection_pose(pose) {
         return Err(ZoneFailure::PoseUntrusted);
     }
-    let image_px = image_px(&view.camera, view.view, context.cameras)
-        .ok_or(ZoneFailure::NoPicture)?;
+    let image_px =
+        image_px(&view.camera, view.view, context.cameras).ok_or(ZoneFailure::NoPicture)?;
     let centre = zones
         .zones(view)
         .iter()
@@ -149,6 +149,15 @@ fn image_px(camera: &CameraKey, view: View, cameras: &[PredictionCamera<'_>]) ->
 
 pub(super) fn trusted_site_point(pose: &CameraPose) -> bool {
     pose.xy.value.iter().all(|value| value.is_finite())
+}
+
+pub(super) fn trusted_projection_pose(pose: &CameraPose) -> bool {
+    camdeck_sitemap::predict::trusted_angle(pose.yaw_deg)
+        && trusted_site_point(pose)
+        && pose.height_m.label() != ConfidenceLabel::Low
+        && camdeck_sitemap::predict::trusted_angle(pose.tilt_deg)
+        && camdeck_sitemap::predict::trusted_angle(pose.hfov_deg)
+        && (0.0..180.0).contains(&pose.hfov_deg.value)
 }
 
 pub(super) fn site_point(point: [f32; 2], pose: &CameraPose) -> Option<[f32; 2]> {

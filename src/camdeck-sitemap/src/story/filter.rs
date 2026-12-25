@@ -22,8 +22,7 @@ pub const LIKELY_AT: f32 = 0.5;
 /// A node below this mass is not shown.
 pub const POSSIBLE_AT: f32 = 0.15;
 /// Nodes shown at most.
-#[cfg(test)]
-const SHOWN: usize = 3;
+pub(super) const SHOWN: usize = 3;
 
 /// Posterior over nodes, summing to 1.
 ///
@@ -55,8 +54,6 @@ pub(super) fn posterior(routes: &[Route], blind: &[u32]) -> Vec<(Node, f32)> {
         .collect()
 }
 
-/// Order nodes by mass (ties by node order) and label them: at least 0.5 is likely, at least
-/// 0.15 possible, at most three are kept.
 /// Turn a posterior share into its visible ordinal band.
 pub fn band(share: f32) -> Option<Likelihood> {
     (share >= POSSIBLE_AT).then_some(if share >= LIKELY_AT {
@@ -66,6 +63,7 @@ pub fn band(share: f32) -> Option<Likelihood> {
     })
 }
 
+/// Order every visible node by mass (ties by node order) and label each likelihood band.
 pub(super) fn rank_all(post: &[(Node, f32)]) -> Vec<RankedNode> {
     let mut v = post.to_vec();
     v.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -81,6 +79,7 @@ pub(super) fn rank_all(post: &[(Node, f32)]) -> Vec<RankedNode> {
 }
 
 #[cfg(test)]
+/// Keep the three nodes the compact story view can show.
 pub(super) fn rank(post: &[(Node, f32)]) -> Vec<RankedNode> {
     rank_all(post).into_iter().take(SHOWN).collect()
 }

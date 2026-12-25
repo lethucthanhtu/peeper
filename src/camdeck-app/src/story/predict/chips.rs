@@ -14,6 +14,16 @@ struct ZoneGroup {
     strongest_zone: ZoneId,
     window: Option<(u32, u32)>,
 }
+
+struct ResolvedCandidate {
+    order: usize,
+    node: Node,
+    share: f32,
+    band: Likelihood,
+    target: Target,
+    window_s: Option<(u32, u32)>,
+}
+
 pub(super) fn story_prediction(
     story: &Story,
     hub: &Hub,
@@ -33,21 +43,58 @@ pub(super) fn story_prediction(
             chips: Vec::new(),
         };
     }
+    let context = GeometryContext {
+        cameras,
+        poses,
+        placed,
+        elapsed_s: story.elapsed_s,
+        from: &story.from,
+    };
+    let resolved = resolve_candidates(story, exit, hub);
+    let mut chips: Vec<_> = resolved
+        .into_iter()
+        .take(MAX_CHIPS)
+        .map(|candidate| resolved_chip(candidate, story, exit, hub, &context))
+        .collect();
+    if chips.len() < MAX_CHIPS
+        && matches!(
+            story.state,
+            StoryState::Learning { .. } | StoryState::Expected { .. }
+        )
+    {
+        let existing = chips
+            .iter()
+            .filter_map(|chip| match &chip.target {
+                Target::Camera { camera, view } => Some((camera.clone(), *view)),
+                _ => None,
+            })
+            .collect();
+        chips.extend(learning_chips(
+            chips.len(),
+            exit,
+            &existing,
+            story,
+            hub,
+            &context,
+        ));
+    }
+    StoryPrediction {
+        from: story.from.clone(),
+        id: story.id,
+        state: story.state,
+        chips,
+    }
+}
+
+fn resolve_candidates(story: &Story, exit: Option<ZoneId>, hub: &Hub) -> Vec<ResolvedCandidate> {
     let mut zones: Vec<ZoneGroup> = Vec::new();
     let mut resolved = Vec::new();
-    let ranked = if story.candidates.is_empty() {
-        &story.top
-    } else {
-        &story.candidates
-    };
-    for (order, top) in ranked.iter().enumerate() {
+    for (order, top) in story.candidates.iter().enumerate() {
         let Some(target) = target(top.node, &story.from, hub) else {
             continue;
         };
         if let (Node::Zone(zone), Target::Camera { camera, view }) = (top.node, &target) {
-            let Some(pair_state) =
-                exit.map(|exit| hub.engine().transit().state(exit, zone))
-            else {
+            let Some(pair_state) = exit.map(|exit| hub.engine().transit().state(exit, zone)) else {
                 continue;
             };
             add_ready_candidate(
@@ -60,131 +107,122 @@ pub(super) fn story_prediction(
                 pair_state,
             );
         } else {
-            resolved.push((order, top.node, top.share, top.band, target, None));
+            resolved.push(ResolvedCandidate {
+                order,
+                node: top.node,
+                share: top.share,
+                band: top.band,
+                target,
+                window_s: None,
+            });
         }
     }
     for group in zones {
         let Some(band) = band_for_share(group.share) else {
             continue;
         };
-        resolved.push((
-            group.order,
-            Node::Zone(group.strongest_zone),
-            group.share,
+        resolved.push(ResolvedCandidate {
+            order: group.order,
+            node: Node::Zone(group.strongest_zone),
+            share: group.share,
             band,
-            Target::Camera {
+            target: Target::Camera {
                 camera: group.camera,
                 view: group.view,
             },
-            group.window,
-        ));
-    }
-    resolved.sort_by_key(|candidate| candidate.0);
-    let mut chips = Vec::new();
-    for (_, node, share, band, target, merged_window) in resolved.into_iter().take(MAX_CHIPS) {
-        let geometry = match node {
-            Node::Zone(entry)
-                if matches!(
-                    story.state,
-                    StoryState::Expected { .. } | StoryState::Learning { .. }
-                ) =>
-            {
-                zone_geometry(
-                    exit,
-                    entry,
-                    hub,
-                    &GeometryContext {
-                        cameras,
-                        poses,
-                        placed,
-                        elapsed_s: story.elapsed_s,
-                        from: &story.from,
-                    },
-                    merged_window,
-                    false,
-                )
-            }
-            _ => Geometry::None,
-        };
-        chips.push(Chip {
-            target,
-            band: Some(band),
-            assessment: if story.state == StoryState::Overdue {
-                Assessment::NoWindow
-            } else {
-                merged_window
-                    .filter(|_| matches!(story.state, StoryState::Expected { .. }))
-                    .map_or_else(
-                        || assessment(story, node, exit, hub, share),
-                        |window_s| Assessment::Ready {
-                            percent: (share * 100.0).round() as u32,
-                            window_s,
-                        },
-                    )
-            },
-            geometry,
+            window_s: group.window,
         });
     }
-    if chips.len() < MAX_CHIPS
-        && matches!(
-            story.state,
-            StoryState::Learning { .. } | StoryState::Expected { .. }
-        )
-    {
-        let mut existing = chips
-            .iter()
-            .filter_map(|chip| match &chip.target {
-                Target::Camera { camera, view } => Some((camera.clone(), *view)),
-                _ => None,
-            })
-            .collect();
-        let learning = exit
-            .into_iter()
-            .flat_map(|exit| hub.engine().transit().routes_from(exit).into_iter())
-            .filter_map(|(zone, state)| match state {
-                PairState::Learning { k, n } => Some((zone, k, n)),
-                _ => None,
-            })
-            .collect();
-        for (entry, k, n) in select_learning_routes(chips.len(), learning, &existing, hub) {
-            let Some(target) = target(Node::Zone(entry), &story.from, hub) else {
-                continue;
-            };
-            let geometry = zone_geometry(
-                exit,
-                entry,
-                hub,
-                &GeometryContext {
-                    cameras,
-                    poses,
-                    placed,
-                    elapsed_s: story.elapsed_s,
-                    from: &story.from,
+    rank_resolved(&mut resolved);
+    resolved
+}
+
+fn rank_resolved(resolved: &mut [ResolvedCandidate]) {
+    resolved.sort_by(|left, right| {
+        right
+            .share
+            .total_cmp(&left.share)
+            .then(left.order.cmp(&right.order))
+    });
+}
+
+fn resolved_chip(
+    candidate: ResolvedCandidate,
+    story: &Story,
+    exit: Option<ZoneId>,
+    hub: &Hub,
+    context: &GeometryContext<'_, impl Fn(&CameraKey, &CameraPose) -> bool>,
+) -> Chip {
+    let ResolvedCandidate {
+        node,
+        share,
+        band,
+        target,
+        window_s,
+        ..
+    } = candidate;
+    let chord_window = window_s.filter(|_| matches!(story.state, StoryState::Expected { .. }));
+    let geometry = match node {
+        Node::Zone(entry)
+            if matches!(
+                story.state,
+                StoryState::Expected { .. } | StoryState::Learning { .. }
+            ) =>
+        {
+            zone_geometry(exit, entry, hub, context, chord_window, false)
+        }
+        _ => Geometry::None,
+    };
+    let assessment = if story.state == StoryState::Overdue {
+        Assessment::NoWindow
+    } else {
+        window_s
+            .filter(|_| matches!(story.state, StoryState::Expected { .. }))
+            .map_or_else(
+                || assessment(story, node, exit, hub, share),
+                |window_s| Assessment::Ready {
+                    percent: (share * 100.0).round() as u32,
+                    window_s,
                 },
-                None,
-                true,
-            );
-            let occupied_target = match &target {
-                Target::Camera { camera, view } => Some((camera.clone(), *view)),
-                _ => None,
-            };
-            chips.push(Chip {
+            )
+    };
+    Chip {
+        target,
+        band: Some(band),
+        assessment,
+        geometry,
+    }
+}
+
+fn learning_chips(
+    chip_count: usize,
+    exit: Option<ZoneId>,
+    occupied: &HashSet<(CameraKey, View)>,
+    story: &Story,
+    hub: &Hub,
+    context: &GeometryContext<'_, impl Fn(&CameraKey, &CameraPose) -> bool>,
+) -> Vec<Chip> {
+    let learning = exit
+        .into_iter()
+        .flat_map(|exit| hub.engine().transit().routes_from(exit).into_iter())
+        .filter_map(|(zone, state)| match state {
+            PairState::Learning { k, n } => Some((zone, k, n)),
+            _ => None,
+        })
+        .collect();
+    select_learning_routes(chip_count, learning, occupied, hub)
+        .into_iter()
+        .filter_map(|(entry, k, n)| {
+            let target = target(Node::Zone(entry), &story.from, hub)?;
+            let geometry = zone_geometry(exit, entry, hub, context, None, true);
+            Some(Chip {
                 target,
                 band: None,
                 assessment: Assessment::Learning { k, n },
                 geometry,
-            });
-            if let Some(target) = occupied_target {
-                existing.insert(target);
-            }
-        }
-    }
-    StoryPrediction {
-        from: story.from.clone(),
-        id: story.id,
-        state: story.state,
-        chips,
-    }
+            })
+        })
+        .collect()
 }
 
 fn add_ready_candidate(
@@ -282,9 +320,6 @@ pub(super) fn assessment(
             percent: (share * 100.0).round() as u32,
             window_s: rounded_window(window_s),
         },
-        (StoryState::Learning { .. }, PairState::Learning { k, n }) => {
-            Assessment::Learning { k, n }
-        }
         _ => Assessment::NoWindow,
     }
 }
@@ -323,5 +358,55 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].share, 0.4);
         assert_eq!(groups[0].strongest_zone, ZoneId(2));
+    }
+
+    #[test]
+    fn grouped_camera_share_survives_the_chip_cap() {
+        let camera = CameraKey("yard".into());
+        let target = Target::Camera {
+            camera: camera.clone(),
+            view: View::Home,
+        };
+        let mut candidates = vec![
+            ResolvedCandidate {
+                order: 0,
+                node: Node::LeftSite,
+                share: 0.40,
+                band: Likelihood::Possible,
+                target: Target::LeftSite,
+                window_s: None,
+            },
+            ResolvedCandidate {
+                order: 1,
+                node: Node::Indoors,
+                share: 0.35,
+                band: Likelihood::Possible,
+                target: Target::Indoors,
+                window_s: None,
+            },
+            ResolvedCandidate {
+                order: 2,
+                node: Node::StandingStill,
+                share: 0.30,
+                band: Likelihood::Possible,
+                target: Target::StandingStill,
+                window_s: None,
+            },
+            ResolvedCandidate {
+                order: 3,
+                node: Node::Zone(ZoneId(7)),
+                share: 0.60,
+                band: Likelihood::Likely,
+                target,
+                window_s: Some((8, 15)),
+            },
+        ];
+
+        rank_resolved(&mut candidates);
+
+        assert!(candidates.iter().take(MAX_CHIPS).any(|candidate| matches!(
+            &candidate.target,
+            Target::Camera { camera: candidate_camera, .. } if candidate_camera == &camera
+        )));
     }
 }

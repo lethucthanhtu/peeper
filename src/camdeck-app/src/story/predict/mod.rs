@@ -1,12 +1,17 @@
 //! Ephemeral geometry and transit chips for the 2D prediction layer (ADR-0078 S2).
 
+use std::time::Instant;
+
+use super::Hub;
+use super::hub::PredictionCamera;
+use crate::state::AppState;
 use camdeck_sitemap::pose::{CameraPose, PoseState};
 use camdeck_sitemap::story::{StoryId, StoryState};
 use camdeck_sitemap::{CameraKey, Likelihood, Story, View, ViewKey};
+
 mod chips;
 mod geometry;
 mod paths;
-use std::time::Instant;
 
 const MAX_CHIPS: usize = 3;
 const CHORD_START_HALF_WIDTH_M: f32 = 0.5;
@@ -20,10 +25,6 @@ struct GeometryContext<'a, F> {
     elapsed_s: f32,
     from: &'a CameraKey,
 }
-
-use super::Hub;
-use super::hub::PredictionCamera;
-use crate::state::AppState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ZoneFailure {
@@ -88,7 +89,7 @@ pub struct TrackPath {
     pub points: [[f32; 2]; 4],
 }
 
-/// A story and its ordered, capped chips.
+/// A story and its descending-share, capped chips (source order breaks ties).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoryPrediction {
     /// Camera the person left, for blind-spot wording.
