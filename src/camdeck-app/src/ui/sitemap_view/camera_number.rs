@@ -11,7 +11,7 @@ use super::markers::Ctx;
 use super::words::num;
 use crate::i18n::map::camera_facts as words;
 use crate::sitemap::SitemapMsg;
-use crate::ui::map::{editor, forget_text_owner, take};
+use crate::ui::map::{editor, forget_any_text_owner, forget_text_owner, take};
 use crate::ui::theme;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -87,10 +87,13 @@ pub(super) enum Tap {
     Other,
 }
 
-/// Opens the editor of a fact in place of any other. The one already open keeps its draft.
+/// Opens the editor of a fact in place of any other.
 pub(super) fn begin(ctx: &egui::Context, mem: &mut ViewState, edit: Edit, change_button: egui::Id) {
     let same = |open: &NumberEdit| open.view == edit.view && open.fact == edit.fact;
     if !mem.number_edit.as_ref().is_some_and(same) {
+        if let Some(open) = mem.number_edit.take() {
+            close(ctx, None, open.input);
+        }
         let new = NumberEdit::new(edit.view, edit.fact, edit.value, change_button);
         mem.number_edit = Some(new);
         editor(ctx, true);
@@ -186,10 +189,21 @@ pub(super) fn show(
     None
 }
 
-/// Ends the editor, which [`show`] has taken out of `mem`, and returns focus to `back` if given.
+/// Ends an editor and returns focus to `back` if given.
 pub(super) fn close(ctx: &egui::Context, back: Option<egui::Id>, input: Option<egui::Id>) {
     editor(ctx, false);
-    forget_text_owner(ctx, input);
+    if let Some(input) = input {
+        ctx.memory_mut(|memory| {
+            if memory.focused() == Some(input) {
+                memory.surrender_focus(input);
+            }
+        });
+    }
+    if ctx.text_edit_focused() {
+        forget_text_owner(ctx, input);
+    } else {
+        forget_any_text_owner(ctx);
+    }
     if let Some(back) = back {
         ctx.memory_mut(|m| m.request_focus(back));
     }
