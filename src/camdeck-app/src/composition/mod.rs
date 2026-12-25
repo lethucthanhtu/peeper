@@ -1926,6 +1926,8 @@ mod ptz_login_tests {
 
 #[cfg(test)]
 mod startup_update_tests {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -1946,6 +1948,7 @@ mod startup_update_tests {
         tokio: tokio::runtime::Runtime,
         rt: Runtime,
         state: AppState,
+        pending: RefCell<VecDeque<Msg>>,
     }
 
     fn fixture() -> Fixture {
@@ -1974,10 +1977,11 @@ mod startup_update_tests {
             tokio,
             rt,
             state,
+            pending: RefCell::new(VecDeque::new()),
         }
     }
 
-    /// Waits for the next message from background work.
+    /// Waits for the next message from background work without dropping siblings from one drain.
     fn next_msg(f: &Fixture) -> Msg {
         let _ = &f.tokio;
         let mut msg = None;
@@ -1986,8 +1990,44 @@ mod startup_update_tests {
             Duration::from_secs(10),
             Duration::from_millis(5),
             || {
-                msg = f.rt.drain_msgs().into_iter().next();
+                msg = f.pending.borrow_mut().pop_front();
+                if msg.is_none() {
+                    let mut drained = f.rt.drain_msgs().into_iter();
+                    msg = drained.next();
+                    f.pending.borrow_mut().extend(drained);
+                }
                 msg.is_some()
+            },
+        );
+        msg.unwrap()
+    }
+
+    /// Waits for a specific message while retaining unrelated messages for later assertions.
+    fn wait_for_msg(f: &Fixture, description: &str, wanted: impl Fn(&Msg) -> bool) -> Msg {
+        let mut msg = None;
+        camdeck_core::test_support::wait_until(
+            description,
+            Duration::from_secs(10),
+            Duration::from_millis(5),
+            || {
+                let mut pending = f.pending.borrow_mut();
+                if let Some(index) = pending.iter().position(&wanted) {
+                    msg = pending.remove(index);
+                    return true;
+                }
+                drop(pending);
+
+                let drained = f.rt.drain_msgs();
+                if drained.is_empty() {
+                    return false;
+                }
+                f.pending.borrow_mut().extend(drained);
+                let mut pending = f.pending.borrow_mut();
+                if let Some(index) = pending.iter().position(&wanted) {
+                    msg = pending.remove(index);
+                    return true;
+                }
+                false
             },
         );
         msg.unwrap()
@@ -2132,7 +2172,9 @@ mod startup_update_tests {
         real_sync_with(&mut f, mock.clone(), secrets);
         dispatch(&mut f, Msg::SetCloudOff(true));
         dispatch(&mut f, Msg::SetCloudOff(false));
-        match next_msg(&f) {
+        match wait_for_msg(&f, "SyncRestored after cloud sync was enabled", |msg| {
+            matches!(msg, Msg::SyncRestored { .. })
+        }) {
             Msg::SyncRestored {
                 available: true,
                 account: Some(a),
