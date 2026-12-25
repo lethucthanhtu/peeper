@@ -212,3 +212,35 @@ fn boxes_slightly_past_the_edge_are_still_tracked() {
     tr.update(&[edge], at(t0, 0));
     assert_eq!(tr.len(), 1);
 }
+
+#[test]
+fn motion_is_the_mean_over_the_recent_observations() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    for f in 0..8 {
+        tr.update(
+            &[det([0.1 + 0.02 * f as f32, 0.5 + 0.01 * f as f32])],
+            at(t0, f),
+        );
+    }
+    let id = id_of(&tr, 0).expect("a track");
+    let m = tr.motion(id).expect("a moving track");
+    let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() < 1e-4;
+    assert!(near(m.foot, [0.24, 0.57]), "{m:?}");
+    assert!(near(m.velocity, [0.04, 0.02]), "{m:?}");
+    assert!((m.over_s - 4.0 * FRAME).abs() < 1e-4, "{m:?}");
+}
+
+#[test]
+fn a_new_missed_or_unknown_track_has_no_motion() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    tr.update(&[det([0.3, 0.5])], at(t0, 0));
+    let id = id_of(&tr, 0).expect("a track");
+    assert_eq!(tr.motion(id), None, "one observation");
+    tr.update(&[det([0.32, 0.5])], at(t0, 1));
+    assert!(tr.motion(id).is_some());
+    assert_eq!(tr.motion(TrackId::fresh()), None, "not a live track");
+    tr.update(&[], at(t0, 2));
+    assert_eq!(tr.motion(id), None, "not seen in the last frame");
+}

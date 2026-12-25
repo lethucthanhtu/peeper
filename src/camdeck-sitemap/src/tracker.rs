@@ -52,6 +52,17 @@ pub struct Det {
     pub score: f32,
 }
 
+/// How a track moved over its latest observations, in normalised image space.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Motion {
+    /// Last observed bottom-centre (foot) point.
+    pub foot: [f32; 2],
+    /// Mean velocity of the foot point over the last `over_s` seconds, units per second.
+    pub velocity: [f32; 2],
+    /// Seconds between the first and the last observation the velocity was measured from.
+    pub over_s: f32,
+}
+
 /// Something worth telling the zone learner and the story engine about a track.
 #[derive(Clone, PartialEq, Debug)]
 pub enum TrackEvent {
@@ -216,6 +227,12 @@ impl Tracker {
     /// appearance to the right track.
     pub fn assignments(&self) -> &[(usize, TrackId)] {
         &self.assignments
+    }
+
+    /// How track `id` is moving. `None` when it is not live, missed the last frame or has no
+    /// time between its observations (a new track).
+    pub fn motion(&self, id: TrackId) -> Option<Motion> {
+        self.tracks.iter().find(|tr| tr.id == id)?.motion()
     }
 
     /// Ids of the live tracks.
