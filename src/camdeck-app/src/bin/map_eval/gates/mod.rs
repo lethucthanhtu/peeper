@@ -12,6 +12,7 @@ mod image;
 mod inside_out;
 mod pending;
 mod placement;
+mod predict;
 mod product;
 mod seeds;
 mod stats;
@@ -49,6 +50,9 @@ pub fn run() -> ExitCode {
     let start = Instant::now();
     measured.extend(placement::gates(&placement::Pooled::held_out()));
     eprintln!("placement G: {:.1} s", start.elapsed().as_secs_f64());
+    let start = Instant::now();
+    measured.extend(predict::gates(&predict::Pooled::held_out()));
+    eprintln!("prediction G: {:.1} s", start.elapsed().as_secs_f64());
     measured.extend(pending::gates());
     let rows = judge_all(measured);
     println!("{}", table::header());

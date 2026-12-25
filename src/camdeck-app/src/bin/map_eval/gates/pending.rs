@@ -35,20 +35,6 @@ pub fn gates() -> Vec<(Gate, Measure)> {
             "S6",
         ),
         (
-            Class::G,
-            "next camera top-1",
-            Stat::Mean,
-            Goal::AtLeast(0.70),
-            "S2",
-        ),
-        (
-            Class::G,
-            "2 s ahead ground error, m (median)",
-            Stat::Median,
-            Goal::AtMost(1.5),
-            "S2",
-        ),
-        (
             Class::I,
             "live heading matched, deg",
             Stat::Mean,
