@@ -112,11 +112,10 @@ pub struct ViewState {
 
 impl ViewState {
     /// Ends every change of the map that is open, for a scan that runs. Nothing is saved or
-    /// undone.
+    /// undone. [`show`] ends the camera number editor itself.
     pub(crate) fn stop_editing(&mut self) {
         self.placing = None;
         self.drag = None;
-        self.number_edit = None;
         self.zone = None;
         self.correct = Default::default();
     }
