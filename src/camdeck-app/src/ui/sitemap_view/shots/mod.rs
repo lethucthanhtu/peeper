@@ -34,7 +34,7 @@ pub(super) mod sweep;
 fn render_map_shots() {
     use std::path::PathBuf;
 
-    use frames::{FRAMES, Status};
+    use frames::{FRAMES, Scene, Status};
 
     use crate::i18n::Lang;
 
@@ -94,42 +94,25 @@ fn render_map_shots() {
         }
         entries.push(entry);
     }
-    let manifest = serde_json::json!({ "lang": code, "frames": entries });
-    let text = serde_json::to_string_pretty(&manifest).expect("the manifest");
-    std::fs::write(dir.join("manifest.json"), text + "\n").expect("the manifest written");
-    println!("map shots in {}", dir.display());
-}
-
-#[cfg(feature = "map-shots")]
-#[test]
-#[ignore = "writes camera-number editor PNGs; run on demand with --ignored"]
-fn render_camera_number_shots() {
-    use std::path::PathBuf;
-
-    use frames::Scene;
-
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
-        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"),
-        PathBuf::from,
-    );
-    let dir = std::env::var_os("CAMERA_NUMBER_SHOTS_DIR").map_or_else(
-        || target.join("map-shots").join("camera-number"),
-        PathBuf::from,
-    );
-    std::fs::create_dir_all(&dir).expect("the output folder");
-    for (lang, code) in [(crate::i18n::Lang::En, "en"), (crate::i18n::Lang::Vi, "vi")] {
+    let editor_dir = dir.join("camera-number");
+    std::fs::create_dir_all(&editor_dir).expect("the camera-number output folder");
+    for (editor_lang, editor_code) in [(Lang::En, "en"), (Lang::Vi, "vi")] {
         for (state, scene) in [("open", Scene::NumberEdit), ("error", Scene::NumberError)] {
-            let picture = render::render(fixture::shot(scene, lang)).expect("a drawn shot");
-            let file = format!("camera-number-{code}-{state}.png");
+            let picture = render::render(fixture::shot(scene, editor_lang))
+                .expect("a drawn camera-number shot");
+            let file = format!("camera-number-{editor_code}-{state}.png");
             picture
                 .image
-                .save(dir.join(&file))
-                .expect("the PNG written");
+                .save(editor_dir.join(&file))
+                .expect("the camera-number PNG written");
             println!(
                 "{file}: rendered in {} frames, settled {}",
                 picture.frames, picture.settled
             );
         }
     }
-    println!("camera-number shots in {}", dir.display());
+    let manifest = serde_json::json!({ "lang": code, "frames": entries });
+    let text = serde_json::to_string_pretty(&manifest).expect("the manifest");
+    std::fs::write(dir.join("manifest.json"), text + "\n").expect("the manifest written");
+    println!("map shots in {}", dir.display());
 }

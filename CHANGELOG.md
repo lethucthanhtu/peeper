@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: the 3D map is dropped. You can no longer build or open a 3D map from the Map screen; the 2D map stays and builds by itself.
 
 ### Fixed
+- Map: changing a camera's field of view or reach now commits a valid draft when you leave the field, keeps invalid text without trapping focus, and returns focus to Change after Escape, Enter or Confirm.
 - Security CI: refreshed `fuzz/Cargo.lock` after the version bumps, and `scripts/check.ps1` now stops when it is stale.
 - Installer check: the list of checked files now shows full names when the build folder is given by its short Windows name.
 - Map: Esc closes the Map again when a scan or a map build starts while the "Forget learned paths" question is open or while you are placing a camera by hand.

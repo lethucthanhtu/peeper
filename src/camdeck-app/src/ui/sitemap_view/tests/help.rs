@@ -1,15 +1,23 @@
 //! What the card of a camera in the tray offers: "Take more photos" and "Place by hand", and why
 //! they may be off.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use camdeck_media::session::StateKind;
 use eframe::egui;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 
+use super::super::{ViewState, iso, markers, names, pane_side};
+use super::place::scanning::STARTS;
 use super::{
     Rig, dev, empty_site, is_shown, live, rig, sent, state_with_map, state_with_unlinked_map,
 };
+use crate::i18n::map::map2d_sweep;
+use crate::i18n::{self, Key};
 use crate::state::AppState;
+use crate::ui::theme;
 
 const PHOTOS: &str = "Take more photos";
 const BY_HAND: &str = "Place by hand";
@@ -38,6 +46,38 @@ fn yard(state: AppState) -> Rig {
     rig.harness.run();
     rig.msgs.borrow_mut().clear();
     rig
+}
+
+/// The side pane of the map alone. The Map screen swaps this pane for the scan card during a scan,
+/// so only this shows that its own guards hold.
+pub(super) fn side_pane(state: &Rc<RefCell<AppState>>, mut mem: ViewState) -> Rig {
+    let msgs = Rc::new(RefCell::new(Vec::new()));
+    let (app, out) = (Rc::clone(state), Rc::clone(&msgs));
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(400.0, 1600.0))
+        .with_context_setup(|ctx| {
+            i18n::install_fonts(ctx);
+            theme::install(ctx);
+        })
+        .build_ui(move |ui| {
+            let state = app.borrow();
+            let site = state.sitemap.site.as_ref().expect("a built map");
+            let places = iso::places(&state, site, &mut mem.iso);
+            let (names, ptz) = (names(&state), markers::ptz_keys(&state));
+            let cx = markers::Ctx {
+                state: &state,
+                site,
+                names: &names,
+                zones: &[],
+                unplaced: &[],
+                facings: &crate::sitemap::facings(&state.sitemap),
+                places: &places,
+                ptz: &ptz,
+            };
+            pane_side::show(ui, &cx, &mut mem, &empty_site(), &mut out.borrow_mut());
+        });
+    harness.run();
+    Rig { harness, msgs }
 }
 
 /// What the view sent, without its `MapShown`.
@@ -171,6 +211,43 @@ fn a_read_only_map_turns_both_off_and_says_why() {
     let mut rig = yard(state);
     for label in [PHOTOS, BY_HAND] {
         is_off(&mut rig, label, "The map is read-only.");
+    }
+}
+
+#[test]
+fn a_scan_turns_both_off_and_does_not_call_the_map_read_only() {
+    for (what, start) in STARTS {
+        let mut state = state_with_map(2);
+        live(&mut state, 0);
+        let state = Rc::new(RefCell::new(state));
+        let mut rig = side_pane(&state, ViewState::default());
+        both_stand_side_by_side(&rig);
+        start(&mut state.borrow_mut());
+        rig.harness.run();
+        for label in [PHOTOS, BY_HAND] {
+            is_off(&mut rig, label, map2d_sweep::kept_while_scanning());
+        }
+        let read_only = rig.harness.query_by_label("The map is read-only.");
+        assert!(read_only.is_none(), "{what}");
+    }
+}
+
+#[test]
+fn the_side_pane_says_a_newer_peeper_made_the_map_only_when_it_is_read_only() {
+    i18n::set_lang(i18n::Lang::En);
+    let note = i18n::t(Key::SmReadOnly);
+    for (what, start) in STARTS {
+        let mut state = state_with_map(2);
+        live(&mut state, 0);
+        let state = Rc::new(RefCell::new(state));
+        let mut rig = side_pane(&state, ViewState::default());
+        assert!(rig.harness.query_by_label(note).is_none(), "at rest");
+        start(&mut state.borrow_mut());
+        rig.harness.run();
+        assert!(rig.harness.query_by_label(note).is_none(), "{what}");
+        state.borrow_mut().sitemap.read_only = true;
+        rig.harness.run();
+        assert!(rig.harness.query_by_label(note).is_some(), "read-only");
     }
 }
 

@@ -9,6 +9,7 @@ use camdeck_sitemap::{CameraKey, ViewKey};
 use eframe::egui;
 
 use super::super::badge::{self, Badge};
+use super::super::camera_number::Tap;
 use super::super::markers::Ctx;
 use super::super::place::start_heading;
 use super::super::words::num;
@@ -44,11 +45,6 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
     let Some((view, pose)) = open_camera(cx, mem) else {
         return;
     };
-    if mem.number_edit.as_ref().is_some_and(|edit| {
-        edit.view != *view || badge::position(cx.site, &edit.view.camera, pose).is_err()
-    }) {
-        mem.number_edit = None;
-    }
     let editable = cx.editable();
     // A camera in the tray has no place to confirm; its card offers the known distance and help.
     let rows: Vec<Row> = match badge::position(cx.site, &view.camera, pose) {
@@ -73,7 +69,8 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         &facts,
         editable,
         |ui, action| {
-            if let Some(edit) = camera_number::show(ui, cx, mem, view, pose, action.is_some()) {
+            let tap = action.and_then(|(f, a)| effects.get(f)?.get(a)).map(tap);
+            if let Some(edit) = camera_number::show(ui, cx, mem, view, tap) {
                 msgs.push(Msg::Sitemap(edit));
             }
             if needs_help {
@@ -109,6 +106,20 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         }
         Some((Effect::Correct(c, m), _)) => mem.correct.open(c, m, ui.memory(|m| m.focused())),
         None => {}
+    }
+}
+
+/// What `effect` means to an open number editor.
+fn tap(effect: &Effect) -> Tap {
+    match effect {
+        Effect::Send(SitemapMsg::Edit(_, OwnerEdit::CameraHfov(_))) => {
+            Tap::Confirm(camera_number::Fact::FieldOfView)
+        }
+        Effect::Send(SitemapMsg::Edit(_, OwnerEdit::CameraReach(_))) => {
+            Tap::Confirm(camera_number::Fact::Reach)
+        }
+        Effect::Edit(edit) => Tap::Change(edit.fact),
+        _ => Tap::Other,
     }
 }
 

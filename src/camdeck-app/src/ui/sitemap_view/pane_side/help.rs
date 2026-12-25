@@ -8,7 +8,7 @@ use eframe::egui::{self, RichText};
 
 use super::super::super::markers::{Ctx, set_a11y};
 use super::super::super::{ViewState, place};
-use crate::i18n::map::map2d_place as say;
+use crate::i18n::map::{map2d_place as say, map2d_sweep};
 use crate::sitemap::{SitemapMsg, all_offline};
 use crate::state::Msg;
 use crate::ui::icons::{self, Icon};
@@ -52,7 +52,7 @@ pub(super) fn show(
         icon: None,
         label: say::by_hand(),
         help: say::by_hand_help(),
-        off: (!cx.editable()).then(say::read_only),
+        off: locked(cx),
     };
     let room = ui.available_width();
     let needs = [&photos, &by_hand].map(|it| needed(ui, it));
@@ -134,12 +134,17 @@ fn button(ui: &mut egui::Ui, it: &Help, width: f32) -> egui::Response {
 
 /// Why no new pictures can be taken now; `None` when they can.
 fn photos_off(cx: &Ctx) -> Option<&'static str> {
-    if !cx.editable() {
-        Some(say::read_only())
-    } else if all_offline(cx.state) {
-        Some(say::all_offline())
-    } else {
+    locked(cx).or_else(|| all_offline(cx.state).then(say::all_offline))
+}
+
+/// Why the map cannot be changed now; `None` when it can.
+fn locked(cx: &Ctx) -> Option<&'static str> {
+    if cx.editable() {
         None
+    } else if cx.state.sitemap.read_only {
+        Some(say::read_only())
+    } else {
+        Some(map2d_sweep::kept_while_scanning())
     }
 }
 

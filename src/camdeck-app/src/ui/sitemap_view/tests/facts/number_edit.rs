@@ -4,6 +4,9 @@ use super::*;
 use eframe::egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::Queryable;
 
+/// What leaving the editor saves, and where the focus goes.
+mod leave;
+
 #[test]
 fn an_out_of_range_stored_field_of_view_has_change_but_no_confirm() {
     let rig = rig(

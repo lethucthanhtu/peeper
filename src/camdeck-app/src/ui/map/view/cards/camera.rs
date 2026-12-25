@@ -135,7 +135,14 @@ fn fact_row(ui: &mut egui::Ui, fact: &Fact, enabled: bool) -> Option<(usize, egu
             if ui.available_size_before_wrap().x < width {
                 ui.end_row();
             }
-            let resp = link(ui, &action.text, enabled);
+            // Named by what it does, not by its place in the row: Change keeps its id, and so
+            // the focus, when Confirm before it goes away.
+            let id = egui::Id::unique(("map.camera-card.link", &action.a11y));
+            let resp = ui
+                .scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
+                    link(ui, &action.text, enabled)
+                })
+                .inner;
             set_a11y(ui, &resp, Role::Button, &action.a11y, None);
             if resp.clicked() {
                 tapped = Some(a);
