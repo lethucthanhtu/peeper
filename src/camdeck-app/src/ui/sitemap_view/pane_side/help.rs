@@ -10,7 +10,7 @@ use super::super::super::markers::{Ctx, set_a11y};
 use super::super::super::{ViewState, place};
 use crate::i18n::map::map2d_place as say;
 use crate::sitemap::{SitemapMsg, all_offline};
-use crate::state::{AppState, Msg};
+use crate::state::Msg;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{self, ButtonKind, size, space, text};
 
@@ -45,14 +45,14 @@ pub(super) fn show(
         icon: Some(Icon::Camera),
         label: say::more_photos(),
         help: &say::more_photos_help(minutes()),
-        off: photos_off(cx.state),
+        off: photos_off(cx),
     };
     let by_hand = Help {
         kind: ButtonKind::Secondary,
         icon: None,
         label: say::by_hand(),
         help: say::by_hand_help(),
-        off: cx.state.sitemap.read_only.then(say::read_only),
+        off: (!cx.editable()).then(say::read_only),
     };
     let room = ui.available_width();
     let needs = [&photos, &by_hand].map(|it| needed(ui, it));
@@ -133,11 +133,10 @@ fn button(ui: &mut egui::Ui, it: &Help, width: f32) -> egui::Response {
 }
 
 /// Why no new pictures can be taken now; `None` when they can.
-fn photos_off(state: &AppState) -> Option<&'static str> {
-    let map = &state.sitemap;
-    if map.read_only {
+fn photos_off(cx: &Ctx) -> Option<&'static str> {
+    if !cx.editable() {
         Some(say::read_only())
-    } else if all_offline(state) {
+    } else if all_offline(cx.state) {
         Some(say::all_offline())
     } else {
         None

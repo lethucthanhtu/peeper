@@ -13,6 +13,8 @@ use camdeck_sitemap::model::{
 };
 use camdeck_sitemap::pose::CameraPose;
 use camdeck_sitemap::{CameraKey, ViewKey};
+#[cfg(feature = "map-shots")]
+use eframe::egui;
 
 use super::demo::{AREAS, CAMS, GARDEN, GATE, KITCHEN, SPOTS, TURNS};
 use super::frames::Scene;
@@ -22,6 +24,8 @@ use crate::i18n::{self, Lang};
 use crate::sitemap::{CameraAnalysis, SitemapEffect, SitemapMsg, build_site, regrid, update};
 use crate::state::{AppState, Effect, Msg};
 use crate::ui::sitemap_view::ViewState;
+#[cfg(feature = "map-shots")]
+use crate::ui::sitemap_view::camera_number::{Fact, NumberEdit};
 
 /// What the harness hands to the Map screen for one frame.
 pub(super) struct Shot {
@@ -89,6 +93,26 @@ pub(super) fn shot(scene: Scene, lang: Lang) -> Shot {
         Scene::LowConfidenceTray => {
             built(&mut state, lang, low::unlinked);
             view.selected = Some(view_of(&state, GARDEN));
+        }
+        #[cfg(feature = "map-shots")]
+        Scene::NumberEdit | Scene::NumberError => {
+            built(&mut state, lang, |_| {});
+            let selected = view_of(&state, GATE);
+            let value = state.sitemap.site.as_ref().expect("a map").cameras[&selected]
+                .hfov_deg
+                .value;
+            view.number_edit = Some(NumberEdit::new(
+                selected.clone(),
+                Fact::FieldOfView,
+                value,
+                egui::Id::unique("map-shot-change-field-of-view"),
+            ));
+            if scene == Scene::NumberError {
+                let editor = view.number_edit.as_mut().expect("the number editor");
+                editor.text = "abc".to_owned();
+                editor.invalid = true;
+            }
+            view.selected = Some(selected);
         }
     }
     Shot { state, view }

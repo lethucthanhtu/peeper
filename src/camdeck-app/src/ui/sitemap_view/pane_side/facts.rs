@@ -12,7 +12,7 @@ use super::super::badge::{self, Badge};
 use super::super::markers::Ctx;
 use super::super::place::start_heading;
 use super::super::words::num;
-use super::super::{ViewState, edit, place_label, turn_range};
+use super::super::{ViewState, camera_number, edit, place_label, turn_range};
 use super::aim;
 use crate::i18n::map::badge::{self as say, Word};
 use crate::i18n::map::map2d_sweep;
@@ -27,7 +27,7 @@ mod help;
 pub(super) enum Effect {
     Send(SitemapMsg),
     /// Open the inline number field for a fact on the next frame.
-    Edit(aim::Edit),
+    Edit(camera_number::Edit),
     /// Put the camera's dot under the pointer so the next click moves it.
     Move(ViewKey),
     /// Point the way the camera looks on the map.
@@ -44,6 +44,11 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
     let Some((view, pose)) = open_camera(cx, mem) else {
         return;
     };
+    if mem.number_edit.as_ref().is_some_and(|edit| {
+        edit.view != *view || badge::position(cx.site, &edit.view.camera, pose).is_err()
+    }) {
+        mem.number_edit = None;
+    }
     let editable = cx.editable();
     // A camera in the tray has no place to confirm; its card offers the known distance and help.
     let rows: Vec<Row> = match badge::position(cx.site, &view.camera, pose) {
@@ -62,36 +67,47 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
     };
     let needs_help = rows.is_empty() || rows.iter().any(low);
     let (facts, effects): (Vec<Fact>, Vec<Vec<Effect>>) = rows.into_iter().unzip();
-    let tapped = camera::show(ui, &title(cx, &view.camera), &facts, editable, |ui| {
-        if needs_help {
-            help::show(ui, cx, mem, view, msgs);
-        }
-        // On a narrow window the pickers shorten their words instead of widening the column
-        // (which would push every card below past the window).
-        let half = ui.available_width() / 2.0;
-        let spacing = ui.spacing_mut();
-        spacing.combo_width = spacing.combo_width.min(half);
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-        crate::ui::map::side::show(ui, cx.state, &[], Some(&view.camera), msgs);
-        edit::known_distance(ui, cx, mem, &view.camera, editable, msgs);
-        if editable {
-            if let Some(edit) = aim::edit_field(ui, cx, view, pose) {
+    let tapped = camera::show(
+        ui,
+        &title(cx, &view.camera),
+        &facts,
+        editable,
+        |ui, action| {
+            if let Some(edit) = camera_number::show(ui, cx, mem, view, pose, action.is_some()) {
                 msgs.push(Msg::Sitemap(edit));
             }
-        } else {
-            aim::discard_edits(ui, view);
-        }
+            if needs_help {
+                help::show(ui, cx, mem, view, msgs);
+            }
+            // On a narrow window the pickers shorten their words instead of widening the column
+            // (which would push every card below past the window).
+            let half = ui.available_width() / 2.0;
+            let spacing = ui.spacing_mut();
+            spacing.combo_width = spacing.combo_width.min(half);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            crate::ui::map::side::show(ui, cx.state, &[], Some(&view.camera), msgs);
+            edit::known_distance(ui, cx, mem, &view.camera, editable, msgs);
+        },
+    );
+    let effect = tapped.and_then(|(f, a, button)| {
+        effects
+            .into_iter()
+            .nth(f)?
+            .into_iter()
+            .nth(a)
+            .map(|effect| (effect, button))
     });
-    let effect = tapped.and_then(|(f, a)| effects.into_iter().nth(f)?.into_iter().nth(a));
     match effect {
-        Some(Effect::Send(m)) => msgs.push(Msg::Sitemap(m)),
-        Some(Effect::Edit(edit)) => aim::begin_edit(ui, edit),
-        Some(Effect::Move(v)) => mem.focus_camera = Some(v),
-        Some(Effect::Aim(v)) => {
+        Some((Effect::Send(m), _)) => msgs.push(Msg::Sitemap(m)),
+        Some((Effect::Edit(edit), button)) => {
+            camera_number::begin(mem, edit, button);
+        }
+        Some((Effect::Move(v), _)) => mem.focus_camera = Some(v),
+        Some((Effect::Aim(v), _)) => {
             let back = ui.memory(|m| m.focused()).unwrap_or(ui.scope_id());
             start_heading(ui.ctx(), cx, mem, &v, back);
         }
-        Some(Effect::Correct(c, m)) => mem.correct.open(c, m, ui.memory(|m| m.focused())),
+        Some((Effect::Correct(c, m), _)) => mem.correct.open(c, m, ui.memory(|m| m.focused())),
         None => {}
     }
 }

@@ -99,3 +99,37 @@ fn render_map_shots() {
     std::fs::write(dir.join("manifest.json"), text + "\n").expect("the manifest written");
     println!("map shots in {}", dir.display());
 }
+
+#[cfg(feature = "map-shots")]
+#[test]
+#[ignore = "writes camera-number editor PNGs; run on demand with --ignored"]
+fn render_camera_number_shots() {
+    use std::path::PathBuf;
+
+    use frames::Scene;
+
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"),
+        PathBuf::from,
+    );
+    let dir = std::env::var_os("CAMERA_NUMBER_SHOTS_DIR").map_or_else(
+        || target.join("map-shots").join("camera-number"),
+        PathBuf::from,
+    );
+    std::fs::create_dir_all(&dir).expect("the output folder");
+    for (lang, code) in [(crate::i18n::Lang::En, "en"), (crate::i18n::Lang::Vi, "vi")] {
+        for (state, scene) in [("open", Scene::NumberEdit), ("error", Scene::NumberError)] {
+            let picture = render::render(fixture::shot(scene, lang)).expect("a drawn shot");
+            let file = format!("camera-number-{code}-{state}.png");
+            picture
+                .image
+                .save(dir.join(&file))
+                .expect("the PNG written");
+            println!(
+                "{file}: rendered in {} frames, settled {}",
+                picture.frames, picture.settled
+            );
+        }
+    }
+    println!("camera-number shots in {}", dir.display());
+}

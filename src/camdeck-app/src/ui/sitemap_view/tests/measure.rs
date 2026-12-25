@@ -113,6 +113,20 @@ fn the_question_warns_and_measure_starts() {
 }
 
 #[test]
+fn a_question_cannot_start_while_the_map_is_read_only() {
+    let mut state = state_with_map(1);
+    state.sitemap.read_only = true;
+    state.pan_measure.asking = Some(dev(0));
+    let rig = rig(state);
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::Button, words::measure_yes())
+            .is_none()
+    );
+    assert!(rig.sent().is_empty());
+}
+
+#[test]
 fn a_running_measurement_shows_its_phase_and_cancel() {
     let mut state = state_with_map(1);
     state.pan_measure.running = Some(Running {

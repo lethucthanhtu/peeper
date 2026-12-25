@@ -77,6 +77,28 @@ fn correcting(state: AppState) -> Rig {
     rig
 }
 
+#[test]
+fn an_open_correction_and_its_undo_are_inert_while_read_only() {
+    let mut state = yard_outdoor();
+    state.sitemap.read_only = true;
+    let mut mem = ViewState::default();
+    mem.correct.open(yard(), Mount::Indoor, None);
+    mem.correct.arm(yard(), Mount::Indoor, Mount::Outdoor);
+    let rig = rig_with(state, mem);
+
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::Button, say::confirm())
+            .is_none()
+    );
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::Button, say::undo())
+            .is_none()
+    );
+    assert!(facts(&rig).is_empty());
+}
+
 /// The map just after the owner set Yard indoors, with its Undo toast up.
 pub(super) fn corrected() -> Rig {
     let mut rig = correcting(yard_outdoor());

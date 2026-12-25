@@ -2,9 +2,11 @@
 //! value, how sure the map is, where that came from when the map knows, and only the taps that
 //! do something. Synthetic cameras only.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Instant;
 
-use eframe::egui::{self, accesskit::Role};
+use eframe::egui::{self, Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 use camdeck_geo::{Method, Source};
@@ -13,7 +15,44 @@ use camdeck_sitemap::{View, ViewKey};
 
 use super::{empty_site, key, rig, sent, state_with_map, swept};
 use crate::i18n::{self, Lang};
-use crate::state::AppState;
+use crate::state::{AppState, Msg};
+use crate::ui::sitemap_view::ViewState;
+use crate::ui::theme;
+
+struct DraftRig {
+    harness: egui_kittest::Harness<'static>,
+    state: Rc<RefCell<AppState>>,
+    memory: Rc<RefCell<ViewState>>,
+    messages: Rc<RefCell<Vec<Msg>>>,
+}
+
+fn draft_rig(initial: AppState) -> DraftRig {
+    i18n::set_lang(Lang::En);
+    let state = Rc::new(RefCell::new(initial));
+    let memory = Rc::new(RefCell::new(ViewState::default()));
+    let messages = Rc::new(RefCell::new(Vec::new()));
+    let (state_ui, memory_ui, messages_ui) =
+        (Rc::clone(&state), Rc::clone(&memory), Rc::clone(&messages));
+    let site = empty_site();
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(900.0, 640.0))
+        .with_context_setup(|ctx| {
+            i18n::install_fonts(ctx);
+            theme::install(ctx);
+        })
+        .build_ui(move |ui| {
+            let sent =
+                super::super::show(ui, &state_ui.borrow(), &mut memory_ui.borrow_mut(), &site);
+            messages_ui.borrow_mut().extend(sent);
+        });
+    harness.run();
+    DraftRig {
+        harness,
+        state,
+        memory,
+        messages,
+    }
+}
 
 fn gate() -> ViewKey {
     ViewKey {
@@ -192,7 +231,7 @@ fn confirming_a_heading_keeps_it_as_the_owner_s() {
 fn confirming_field_of_view_and_reach_sends_the_values_on_the_card() {
     let mut fov = rig(
         map(|p| {
-            p.hfov_deg.value = 76.0;
+            p.hfov_deg.value = 76.4;
             p.hfov_deg.source = Source::Default;
         }),
         empty_site(),
@@ -203,7 +242,7 @@ fn confirming_field_of_view_and_reach_sends_the_values_on_the_card() {
         .click();
     fov.harness.run();
     assert!(
-        sent(&fov).iter().any(|m| m.contains("CameraHfov(76.0)")),
+        sent(&fov).iter().any(|m| m.contains("CameraHfov(76.4)")),
         "{:?}",
         sent(&fov)
     );
@@ -231,67 +270,322 @@ fn confirming_field_of_view_and_reach_sends_the_values_on_the_card() {
 }
 
 #[test]
-fn a_changed_field_of_view_commits_but_escape_and_bad_values_do_not() {
-    let mut changed = rig(map(|_| ()), empty_site());
-    changed
-        .harness
-        .get_by_role_and_label(Role::Button, "Change field of view of Gate")
-        .click();
-    changed.harness.run();
-    let input = changed
-        .harness
-        .get_by_role_and_label(Role::TextInput, "Field of view for Gate");
-    input.focus();
-    input.set_text_value_accesskit("72");
-    changed.harness.run();
-    changed.harness.key_press(egui::Key::Tab);
-    changed.harness.run();
+fn an_out_of_range_stored_field_of_view_has_change_but_no_confirm() {
+    let rig = rig(
+        map(|p| {
+            p.hfov_deg.value = 150.0;
+            p.hfov_deg.source = Source::Default;
+        }),
+        empty_site(),
+    );
     assert!(
-        sent(&changed)
+        rig.harness
+            .query_by_role_and_label(Role::Button, "Confirm field of view of Gate")
+            .is_none()
+    );
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::Button, "Change field of view of Gate")
+            .is_some()
+    );
+}
+
+fn open_number(harness: &mut egui_kittest::Harness<'static>, fact: &str) {
+    harness
+        .get_by_role_and_label(Role::Button, &format!("Change {fact} of Gate"))
+        .scroll_to_me();
+    harness
+        .get_by_role_and_label(Role::Button, &format!("Change {fact} of Gate"))
+        .click();
+    harness.run();
+    let label = match fact {
+        "field of view" => "Field of view for Gate",
+        "reach" => "Reach for Gate",
+        _ => panic!("unknown camera fact"),
+    };
+    assert!(
+        harness
+            .get_by_role_and_label(Role::TextInput, label)
+            .is_focused(),
+        "Change focuses the number field"
+    );
+}
+
+#[test]
+fn confirming_while_change_is_open_cancels_the_draft_and_sends_one_exact_edit() {
+    let mut rig = rig(
+        map(|p| {
+            p.hfov_deg.value = 76.4;
+            p.hfov_deg.source = Source::Default;
+        }),
+        empty_site(),
+    );
+    open_number(&mut rig.harness, "field of view");
+    replace_number(&mut rig.harness, "Field of view for Gate", "72.5");
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Confirm field of view of Gate")
+        .click();
+    rig.harness.run();
+    let edits: Vec<_> = sent(&rig)
+        .into_iter()
+        .filter(|m| m.contains("CameraHfov"))
+        .collect();
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    assert!(edits[0].contains("CameraHfov(76.4)"), "{edits:?}");
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::TextInput, "Field of view for Gate")
+            .is_none()
+    );
+}
+
+fn replace_number(harness: &mut egui_kittest::Harness<'static>, label: &str, value: &str) {
+    harness
+        .get_by_role_and_label(Role::TextInput, label)
+        .focus();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.run();
+    harness.key_press(Key::Backspace);
+    harness.run();
+    if !value.is_empty() {
+        harness
+            .get_by_role_and_label(Role::TextInput, label)
+            .type_text(value);
+        harness.run();
+    }
+}
+
+#[test]
+fn clear_then_enter_or_blur_shows_an_error_without_saving() {
+    for enter in [true, false] {
+        let mut rig = rig(map(|_| ()), empty_site());
+        open_number(&mut rig.harness, "field of view");
+        let label = "Field of view for Gate";
+        replace_number(&mut rig.harness, label, "");
+        rig.harness
+            .key_press(if enter { Key::Enter } else { Key::Tab });
+        rig.harness.run();
+        rig.harness
+            .get_by_label("Enter a field of view from 20° to 130°.");
+        let input = rig.harness.get_by_role_and_label(Role::TextInput, label);
+        assert_eq!(
+            input.accesskit_node().description(),
+            Some("Enter a field of view from 20° to 130°.".to_owned())
+        );
+        assert!(
+            !sent(&rig).iter().any(|m| m.contains("CameraHfov")),
+            "{:?}",
+            sent(&rig)
+        );
+    }
+}
+
+#[test]
+fn invalid_text_and_out_of_range_text_show_the_same_accessible_error() {
+    for value in ["abc", "300"] {
+        let mut rig = rig(map(|_| ()), empty_site());
+        open_number(&mut rig.harness, "field of view");
+        replace_number(&mut rig.harness, "Field of view for Gate", value);
+        rig.harness.key_press(Key::Tab);
+        rig.harness.run();
+        let expected = "Enter a field of view from 20° to 130°.";
+        let input = rig
+            .harness
+            .get_by_role_and_label(Role::TextInput, "Field of view for Gate");
+        assert_eq!(
+            input.accesskit_node().description(),
+            Some(expected.to_owned())
+        );
+        assert!(
+            !sent(&rig).iter().any(|m| m.contains("CameraHfov")),
+            "{value}: {:?}",
+            sent(&rig)
+        );
+    }
+}
+
+#[test]
+fn unchanged_number_closes_without_saving_on_enter_or_blur() {
+    for key in [Key::Enter, Key::Tab] {
+        let mut rig = rig(map(|_| ()), empty_site());
+        open_number(&mut rig.harness, "field of view");
+        rig.harness.key_press(key);
+        rig.harness.run();
+        assert!(
+            rig.harness
+                .query_by_role_and_label(Role::TextInput, "Field of view for Gate")
+                .is_none()
+        );
+        assert!(
+            !sent(&rig).iter().any(|m| m.contains("CameraHfov")),
+            "{:?}",
+            sent(&rig)
+        );
+    }
+}
+
+#[test]
+fn comma_decimal_commits_both_camera_facts_from_real_text_events() {
+    let mut fov = rig(map(|_| ()), empty_site());
+    open_number(&mut fov.harness, "field of view");
+    replace_number(&mut fov.harness, "Field of view for Gate", "72,5");
+    fov.harness.key_press(Key::Enter);
+    fov.harness.run();
+    assert!(
+        sent(&fov).iter().any(|m| m.contains("CameraHfov(72.5)")),
+        "{:?}",
+        sent(&fov)
+    );
+
+    let mut reach = rig(map(|_| ()), empty_site());
+    open_number(&mut reach.harness, "reach");
+    replace_number(&mut reach.harness, "Reach for Gate", "7,5");
+    reach.harness.key_press(Key::Enter);
+    reach.harness.run();
+    assert!(
+        sent(&reach).iter().any(|m| m.contains("CameraReach(7.5)")),
+        "{:?}",
+        sent(&reach)
+    );
+}
+
+#[test]
+fn escape_cancels_a_focused_or_invalid_number_without_saving() {
+    for invalid in [false, true] {
+        let mut rig = rig(map(|_| ()), empty_site());
+        open_number(&mut rig.harness, "reach");
+        if invalid {
+            replace_number(&mut rig.harness, "Reach for Gate", "abc");
+            rig.harness.key_press(Key::Tab);
+            rig.harness.run();
+            rig.harness.get_by_label("Enter a reach from 3 m to 30 m.");
+        }
+        rig.harness.key_press(Key::Escape);
+        rig.harness.run();
+        assert!(
+            rig.harness
+                .query_by_role_and_label(Role::TextInput, "Reach for Gate")
+                .is_none()
+        );
+        assert!(
+            !sent(&rig).iter().any(|m| m.contains("CameraReach")),
+            "{:?}",
+            sent(&rig)
+        );
+    }
+}
+
+#[test]
+fn a_2d_build_clears_an_open_reach_draft_even_when_it_ends_at_low_scale() {
+    let mut rig = draft_rig(map(|_| ()));
+    open_number(&mut rig.harness, "reach");
+    assert!(rig.memory.borrow().number_edit.is_some());
+    {
+        let mut state = rig.state.borrow_mut();
+        super::effects(&mut state, crate::sitemap::SitemapMsg::StartBuild);
+    }
+    rig.harness.run();
+    assert!(rig.memory.borrow().number_edit.is_none());
+    {
+        let mut state = rig.state.borrow_mut();
+        super::effects(&mut state, crate::sitemap::SitemapMsg::CancelBuild);
+        state.sitemap.site.as_mut().expect("a map").scale.cov = 100.0;
+    }
+    rig.harness.run();
+    assert!(rig.memory.borrow().number_edit.is_none());
+    assert!(
+        rig.messages
+            .borrow()
             .iter()
-            .any(|m| m.contains("CameraHfov(72.0)")),
-        "{:?}",
-        sent(&changed)
+            .all(|m| !matches!(m, Msg::Sitemap(crate::sitemap::SitemapMsg::Edit(..))))
     );
-
-    let mut escaped = rig(map(|_| ()), empty_site());
-    escaped
-        .harness
-        .get_by_role_and_label(Role::Button, "Change reach of Gate")
-        .click();
-    escaped.harness.run();
-    let input = escaped
-        .harness
-        .get_by_role_and_label(Role::TextInput, "Reach for Gate");
-    input.focus();
-    input.set_text_value_accesskit("14");
-    escaped.harness.key_press(egui::Key::Escape);
-    escaped.harness.run();
     assert!(
-        !sent(&escaped).iter().any(|m| m.contains("CameraReach")),
-        "{:?}",
-        sent(&escaped)
+        rig.harness
+            .query_by_role_and_label(Role::TextInput, "Reach for Gate")
+            .is_none()
     );
+}
 
-    let mut bad = rig(map(|_| ()), empty_site());
-    bad.harness
-        .get_by_role_and_label(Role::Button, "Change field of view of Gate")
-        .click();
-    bad.harness.run();
-    let input = bad
-        .harness
-        .get_by_role_and_label(Role::TextInput, "Field of view for Gate");
-    input.focus();
-    input.set_text_value_accesskit("300");
-    bad.harness.run();
-    bad.harness.key_press(egui::Key::Tab);
-    bad.harness.run();
-    bad.harness
-        .get_by_label("Enter a field of view from 20° to 130°.");
+#[test]
+fn a_ptz_scan_clears_an_open_reach_draft_before_the_scale_turns_low() {
+    let mut rig = draft_rig(map(|_| ()));
+    open_number(&mut rig.harness, "reach");
+    {
+        let mut state = rig.state.borrow_mut();
+        crate::ui::sitemap_view::shots::sweep::start(&mut state, super::dev(0));
+    }
+    rig.harness.run();
+    assert!(rig.memory.borrow().number_edit.is_none());
+    {
+        let mut state = rig.state.borrow_mut();
+        state.sitemap.sweep = Default::default();
+        state.sitemap.site.as_mut().expect("a map").scale.cov = 100.0;
+    }
+    rig.harness.run();
+    assert!(rig.memory.borrow().number_edit.is_none());
     assert!(
-        !sent(&bad).iter().any(|m| m.contains("CameraHfov")),
-        "{:?}",
-        sent(&bad)
+        rig.messages
+            .borrow()
+            .iter()
+            .all(|m| !matches!(m, Msg::Sitemap(crate::sitemap::SitemapMsg::Edit(..))))
+    );
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::TextInput, "Reach for Gate")
+            .is_none()
+    );
+}
+
+#[test]
+fn selecting_another_canvas_camera_clears_the_number_draft() {
+    let mut rig = draft_rig(map(|_| ()));
+    open_number(&mut rig.harness, "field of view");
+    let yard = super::camera_name(&rig.state.borrow(), 1);
+    rig.harness
+        .get_by_role_and_label(Role::Button, &yard)
+        .click();
+    rig.harness.run();
+    assert!(rig.memory.borrow().number_edit.is_none());
+    assert!(
+        rig.messages
+            .borrow()
+            .iter()
+            .all(|m| !matches!(m, Msg::Sitemap(crate::sitemap::SitemapMsg::Edit(..))))
+    );
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::TextInput, "Field of view for Gate")
+            .is_none()
+    );
+}
+
+#[test]
+fn moving_the_selected_camera_to_the_tray_clears_its_number_draft() {
+    let mut rig = draft_rig(state_with_map(3));
+    let yard = super::camera_name(&rig.state.borrow(), 1);
+    rig.harness
+        .get_by_role_and_label(Role::Button, &yard)
+        .click();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Change field of view of Yard")
+        .click();
+    rig.harness.run();
+    assert!(rig.memory.borrow().number_edit.is_some());
+    let unlinked = super::state_with_unlinked_map(3);
+    rig.state.borrow_mut().sitemap.site = unlinked.sitemap.site;
+    rig.harness.run();
+    assert!(rig.memory.borrow().number_edit.is_none());
+    assert!(
+        rig.messages
+            .borrow()
+            .iter()
+            .all(|m| !matches!(m, Msg::Sitemap(crate::sitemap::SitemapMsg::Edit(..))))
+    );
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::TextInput, "Field of view for Yard")
+            .is_none()
     );
 }
 
@@ -374,6 +668,63 @@ fn low_scale_hides_reach_value_and_actions() {
     assert!(
         rig.harness
             .query_by_label_contains("Change reach")
+            .is_none()
+    );
+}
+
+#[test]
+fn low_scale_keeps_the_owner_source_for_an_owner_set_reach() {
+    let mut state = state_with_map(2);
+    for (view, pose) in &mut state.sitemap.site.as_mut().expect("a map").cameras {
+        if view.camera == key(0) {
+            pose.reach_set_m = Some(14.0);
+        }
+    }
+    let rig = rig(state, empty_site());
+    let reach_labels: Vec<_> = rig
+        .harness
+        .query_all_by_label_contains("Reach:")
+        .filter_map(|node| node.accesskit_node().label())
+        .collect();
+    assert_eq!(reach_labels, ["Reach: Unsure · Low · Owner"]);
+    assert!(
+        rig.harness
+            .query_by_label_contains("Confirm reach")
+            .is_none()
+    );
+    assert!(
+        rig.harness
+            .query_by_label_contains("Change reach")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_3d_build_does_not_disable_camera_fact_editing() {
+    let mut state = map(|_| ());
+    state.sitemap.build3d.state = crate::build3d::Build3dState::Running {
+        stage: "demo".to_owned(),
+        fraction: 0.5,
+        eta_s: None,
+    };
+    let mut rig = rig(state, empty_site());
+    open_number(&mut rig.harness, "field of view");
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::TextInput, "Field of view for Gate")
+            .is_some()
+    );
+}
+
+#[test]
+fn read_only_text_is_not_shown_during_a_scan() {
+    let mut state = map(|_| ());
+    super::effects(&mut state, crate::sitemap::SitemapMsg::StartBuild);
+    state.sitemap.read_only = true;
+    let rig = rig(state, empty_site());
+    assert!(
+        rig.harness
+            .query_by_label("The map is read-only.")
             .is_none()
     );
 }

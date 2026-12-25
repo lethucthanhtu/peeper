@@ -28,6 +28,12 @@ pub(super) enum Scene {
     LowConfidence,
     /// The same rough scale with the Side and Garden cameras still in the tray.
     LowConfidenceTray,
+    /// The Gate camera's field-of-view number editor.
+    #[cfg(feature = "map-shots")]
+    NumberEdit,
+    /// The same editor after an invalid number.
+    #[cfg(feature = "map-shots")]
+    NumberError,
 }
 
 /// What the harness does with a frame.

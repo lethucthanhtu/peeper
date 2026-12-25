@@ -39,6 +39,7 @@ use crate::story::site::Site;
 pub(crate) mod auto_scan;
 mod badge;
 mod bearing;
+mod camera_number;
 mod canvas;
 mod edit;
 mod facing;
@@ -74,6 +75,8 @@ const STORY_REPAINT: Duration = Duration::from_secs(1);
 pub struct ViewState {
     /// The camera view whose editor is open.
     selected: Option<ViewKey>,
+    /// The one field-of-view or reach correction open in the camera card.
+    number_edit: Option<camera_number::NumberEdit>,
     /// A camera being dragged and where it would land (metres).
     drag: Option<(ViewKey, [f32; 2])>,
     /// The blind spot the owner clicked on the map.
@@ -113,6 +116,7 @@ impl ViewState {
     pub(crate) fn stop_editing(&mut self) {
         self.placing = None;
         self.drag = None;
+        self.number_edit = None;
         self.zone = None;
         self.correct = Default::default();
     }
@@ -208,6 +212,9 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
         return prebuild(ui, state, mem);
     };
     let scanning = state.sitemap.is_scanning();
+    if !state.sitemap.editable() {
+        mem.number_edit = None;
+    }
     if !scanning && matches!(build, BuildState::Failed(_)) {
         crate::ui::map::view::cards::failed::over_map(ui, state, &mut msgs);
     }

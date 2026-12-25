@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use eframe::egui;
+use eframe::egui::{self, Key, Modifiers};
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -244,6 +244,61 @@ fn escape_closes_the_zone_bar_before_the_map() {
     );
     let sent = rig.sent();
     assert!(!sent.iter().any(|m| m.contains("CloseMap")), "{sent:?}");
+}
+
+#[test]
+fn escape_cancels_the_camera_number_editor_without_closing_the_map() {
+    for invalid in [false, true] {
+        let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+        rig.harness
+            .get_by_role_and_label(Role::Button, "Change field of view of Gate")
+            .scroll_to_me();
+        rig.harness
+            .get_by_role_and_label(Role::Button, "Change field of view of Gate")
+            .click();
+        rig.harness.run();
+        let field = "Field of view for Gate";
+        let input = rig.harness.get_by_role_and_label(Role::TextInput, field);
+        assert!(input.is_focused());
+        if invalid {
+            input.focus();
+            rig.harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            rig.harness.run();
+            rig.harness.key_press(Key::Backspace);
+            rig.harness.run();
+            rig.harness
+                .get_by_role_and_label(Role::TextInput, field)
+                .type_text("abc");
+            rig.harness.run();
+            rig.harness.key_press(Key::Tab);
+            rig.harness.run();
+            rig.harness
+                .get_by_label("Enter a field of view from 20° to 130°.");
+        }
+        rig.harness.key_press(Key::Escape);
+        rig.harness.run();
+        assert!(
+            rig.harness
+                .query_by_role_and_label(Role::TextInput, field)
+                .is_none()
+        );
+        assert!(
+            rig.harness
+                .get_by_role_and_label(Role::Button, "Change field of view of Gate")
+                .is_focused(),
+            "focus returns to Change"
+        );
+        assert!(
+            !rig.sent().iter().any(|m| m.contains("CloseMap")),
+            "{:?}",
+            rig.sent()
+        );
+        assert!(
+            !rig.sent().iter().any(|m| m.contains("CameraHfov")),
+            "{:?}",
+            rig.sent()
+        );
+    }
 }
 
 #[test]

@@ -110,7 +110,7 @@ drawn by `ui/map/view/frame.rs`.
 | e-scan | the site map view over the kept map; `ui/map/view/cards/failed.rs` (banner and cards) | The count "Kept 8 of 22 frames" with its bar, the camera named in the banner, the rows per camera in "What happened", the partial map of the failed run, and the "Retry" card with its consent (ADR-0078 section 4 dropped that step; **Retry** is the banner button only). The map shown is the last saved one, and the card says so. Gate shows its white ring, as the mockup does. See "Departures from the mockup" |
 | e-scan-nomap | `ui/map/view/cards/failed.rs` | The mockup has no frame without a map; compare the banner and the retry against `map2d-e-scan.png` |
 | e-low | `ui/map/view/frame.rs` (legend and caption), `cards/low.rs`, `sitemap_view/pane_side/help.rs` (the two buttons of a camera in the tray or that the map is unsure of), `sitemap_view/place.rs`; the camera's facts as in placed; words in `i18n/map/map2d_canvas.rs` and `map2d_place.rs` | Confirm and Change of **Reach**: at a low scale the row says "Unsure", with no metres and neither button. **Field of view** has both, as in placed. The scale text says "Scale unknown, scale bar hidden". See "Departures from the mockup" |
-| e-low-tray | as e-low, with `ui/map/view/cards/tray.rs` | The mockup has no frame with cameras in the tray; compare the low-confidence card and the two buttons against `map2d-e-low.png`. **Reach** has no Confirm or Change, as in e-low |
+| e-low-tray | as e-low, with `ui/map/view/cards/tray.rs` | The mockup has no frame with cameras in the tray; compare the low-confidence card and the two buttons against `map2d-e-low.png`. Garden is unplaced, so it has no fact rows at all; unlike `e-low`, no **Reach** row or Confirm/Change actions are shown |
 | e-off | none | No offline state; the result only counts cameras skipped offline (S1, S3) |
 | e-stale | none | No stale-map state: the Map screen never reads the age of the map (S3) |
 
@@ -164,10 +164,11 @@ The build says or draws these differently from the mockup on purpose.
   corrected.
 - **Reach has no Confirm or Change on a map of unknown scale.** Field of view has both on every
   map, and so does Reach when the scale is known; Confirm goes away once the source is Owner. Confirm
-  stores the value shown.
-  Change opens a labelled number field in the row: 20 to 130 degrees for Field of view, 3 to 30
-  metres for Reach. A value that is not a number or is out of range stores nothing, and the field
-  says which range is allowed. At a low scale there are no metres to confirm, so Reach says "Unsure"
+  stores the full-precision value behind the rounded value shown.
+  Change opens a labelled number field below the camera facts, before Area and Known distance:
+  20 to 130 degrees for Field of view, 3 to 30 metres for Reach. A value that is not a number or is
+  out of range stores nothing; the field says which range is allowed. At a low scale there are no
+  metres to confirm, so Reach says "Unsure"
   and has neither button (`e-low`, `e-low-tray`).
 - **The Garden marker says "Fair" in `e-low`, not "Low".** The pill says how sure the place is, and
   the place is Fair in the mockup's own card too. The rough field of view and reach show in their

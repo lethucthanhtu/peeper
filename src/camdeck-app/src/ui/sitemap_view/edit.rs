@@ -26,10 +26,6 @@ const NUMBER_W: f32 = 80.0;
 
 /// What a bounded number field did in this frame.
 pub(super) enum NumberInput {
-    /// The field is still being edited.
-    Pending,
-    /// The owner cancelled with Escape.
-    Cancelled,
     /// The owner entered a number inside the supplied range.
     Commit(f32),
     /// The field lost focus with a number that cannot be stored.
@@ -53,32 +49,32 @@ pub fn parse_positive(text: &str) -> Option<f32> {
     (v.is_finite() && v > 0.0).then_some(v)
 }
 
-/// A one-number field shared by map corrections. It commits on lost focus, lets Escape cancel,
-/// and never turns an out-of-range value into a different stored value.
-pub(super) fn bounded_number(
+/// A labelled one-number field shared by camera corrections and known distance.
+pub(super) fn number_field(
     ui: &mut egui::Ui,
     text: &mut String,
     id: impl std::hash::Hash + std::fmt::Debug,
     label: &egui::Response,
-    min: f32,
-    max: f32,
-) -> NumberInput {
-    let resp = ui
-        .add(
+    enabled: bool,
+    focus: bool,
+) -> egui::Response {
+    let response = ui
+        .add_enabled(
+            enabled,
             egui::TextEdit::singleline(text)
                 .id_salt(id)
                 .desired_width(NUMBER_W),
         )
         .labelled_by(label.id);
-    if resp.gained_focus() {
-        resp.request_focus();
+    if focus && enabled {
+        response.request_focus();
+        ui.scroll_to_rect(response.rect, Some(egui::Align::Center));
     }
-    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        return NumberInput::Cancelled;
-    }
-    if !resp.lost_focus() {
-        return NumberInput::Pending;
-    }
+    response
+}
+
+/// Parses a number only when it fits the supplied stored range.
+pub(super) fn number_result(text: &str, min: f32, max: f32) -> NumberInput {
     match parse_positive(text).filter(|n| (min..=max).contains(n)) {
         Some(value) => NumberInput::Commit(value),
         None => NumberInput::Invalid,
@@ -150,13 +146,15 @@ pub(super) fn known_distance(
         return;
     };
     let field = ui.label(i18n::t(Key::SmDistanceField));
-    let resp = ui
-        .add_enabled(
-            editable,
-            egui::TextEdit::singleline(&mut mem.dist).desired_width(NUMBER_W),
-        )
-        .labelled_by(field.id);
-    let typed = resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let resp = number_field(
+        ui,
+        &mut mem.dist,
+        "camdeck.sitemap.dist",
+        &field,
+        editable,
+        false,
+    );
+    let typed = editable && resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape));
     let saved_id = ui.make_persistent_id(("camdeck.sitemap.dist_saved", this));
     let now = ui.input(|i| i.time);
     if typed && let Some(metres) = parse_positive(&mem.dist) {
@@ -253,8 +251,9 @@ pub fn blind_spots(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         );
         let label = fill(Key::SmBlindNameA11y, &[("n", &n.to_string())]);
         set_a11y(ui, &resp, egui::Role::TextInput, &label, None);
-        let typed = (resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape)))
-            .then(|| buf.trim().to_owned());
+        let typed =
+            (editable && resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape)))
+                .then(|| buf.trim().to_owned());
         if let Some(name) = typed
             && name != entry.name.as_deref().unwrap_or_default().trim()
         {
