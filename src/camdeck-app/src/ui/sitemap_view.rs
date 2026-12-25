@@ -111,18 +111,16 @@ pub struct ViewState {
 }
 
 impl ViewState {
-    pub(crate) fn number_edit_open(&self) -> bool {
-        self.number_edit.is_some()
+    fn end_number_edit(&mut self, ctx: &egui::Context) {
+        if let Some(edit) = self.number_edit.take() {
+            camera_number::close(ctx, None, edit.input);
+        }
     }
 
     /// Ends every change of the map that is open, for a scan that runs. Nothing is saved or
     /// undone, including any camera number draft.
     pub(crate) fn stop_editing(&mut self, ctx: &egui::Context) {
-        if self.number_edit.is_some() {
-            let input = self.number_edit.as_ref().and_then(|edit| edit.input);
-            camera_number::close(ctx, None, input);
-        }
-        self.number_edit = None;
+        self.end_number_edit(ctx);
         self.placing = None;
         self.drag = None;
         self.zone = None;
@@ -232,9 +230,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
         .is_none_or(|site| site.cameras.is_empty())
         && mem.number_edit.is_some()
     {
-        let input = mem.number_edit.as_ref().and_then(|edit| edit.input);
-        camera_number::close(ui.ctx(), None, input);
-        mem.number_edit = None;
+        mem.end_number_edit(ui.ctx());
     }
     if !kept && state.sitemap.sweep.is_active() {
         sweep::progress(ui, state, mem, &mut msgs);
@@ -261,9 +257,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
     };
     let scanning = state.sitemap.is_scanning();
     if !state.sitemap.editable() && mem.number_edit.is_some() {
-        let input = mem.number_edit.as_ref().and_then(|edit| edit.input);
-        camera_number::close(ui.ctx(), None, input);
-        mem.number_edit = None;
+        mem.end_number_edit(ui.ctx());
     }
     if !scanning && matches!(build, BuildState::Failed(_)) {
         crate::ui::map::view::cards::failed::over_map(ui, state, &mut msgs);

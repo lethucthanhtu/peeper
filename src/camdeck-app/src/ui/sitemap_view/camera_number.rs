@@ -142,8 +142,8 @@ pub(super) fn show(
     if response.changed() {
         edit.invalid = false;
     }
-    // While the editor is open, focused or not, Escape is its own: the hold keeps the Map from
-    // closing. It is let go only to ask whether a popup, a dialog or another field has the key.
+    // Let the editor handle Escape, even when its field is unfocused; the hold prevents Map
+    // controls from taking the same key earlier in this frame.
     let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
     editor(&ctx, false);
     if cx.state.dialogs.open.is_none() && take(&ctx, Some(response.id)) {
@@ -186,8 +186,7 @@ pub(super) fn show(
     None
 }
 
-/// Ends the editor, which [`show`] has taken out of `mem`: Escape is the Map's again unless a
-/// camera is being placed, and the focus goes to `back` if given.
+/// Ends the editor, which [`show`] has taken out of `mem`, and returns focus to `back` if given.
 pub(super) fn close(ctx: &egui::Context, back: Option<egui::Id>, input: Option<egui::Id>) {
     editor(ctx, false);
     forget_text_owner(ctx, input);
