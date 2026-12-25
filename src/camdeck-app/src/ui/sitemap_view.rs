@@ -117,10 +117,11 @@ impl ViewState {
         }
     }
 
-    /// Ends every change of the map that is open, for a scan that runs. Nothing is saved or
-    /// undone, including any camera number draft.
+    /// Ends every transient map edit. Nothing is saved or undone, including any camera number
+    /// draft.
     pub(crate) fn stop_editing(&mut self, ctx: &egui::Context) {
         self.end_number_edit(ctx);
+        crate::ui::map::placing(ctx, false);
         self.placing = None;
         self.drag = None;
         self.zone = None;
