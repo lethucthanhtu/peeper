@@ -103,3 +103,25 @@ fn the_field_of_view_is_still_used_after_a_restart_and_a_rebuild() {
     assert_eq!(hfov_on(&again).value, 62.0);
     assert_eq!(again.reach, site.reach);
 }
+
+#[test]
+fn a_scan_does_not_replace_the_field_of_view_and_reach_the_owner_set() {
+    let mut st = approved(1);
+    let site = solved_site(&mut st, 1);
+    run(&mut st, SitemapMsg::Solved(Box::new(site)));
+    let view = known_view(&st, 0);
+    for edit in [OwnerEdit::CameraHfov(90.0), OwnerEdit::CameraReach(14.0)] {
+        run(&mut st, SitemapMsg::Edit(view.clone(), edit));
+    }
+
+    go(&mut st, SitemapMsg::SweepThenBuild(plans(1)));
+    finish(&mut st, &measured(Some(62.0)));
+    let fx = solve_effects(&mut st, *analysis(0));
+    assert_eq!(analysed_hfov(&fx).value, 62.0, "the scan measured another");
+    run(&mut st, SitemapMsg::Solved(Box::new(site_from(&fx))));
+
+    let site = st.sitemap.site.as_ref().expect("a map");
+    assert_eq!(hfov_on(site).value, 90.0);
+    assert_eq!(hfov_on(site).source, Source::OwnerSet);
+    assert_eq!(reach_m(&site.cameras[&view]), 14.0);
+}

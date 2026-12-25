@@ -66,6 +66,7 @@ fn pose(x: f32, y: f32) -> CameraPose {
         tilt_deg: est(30.0),
         hfov_deg: est(100.0),
         distortion: [0.0, 0.0],
+        reach_set_m: None,
     }
 }
 

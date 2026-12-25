@@ -8,6 +8,7 @@ use camdeck_sitemap::model::BlindSpotEntry;
 use super::auto_scan::record;
 use super::auto_scan_start::open;
 use super::*;
+use crate::build3d::Build3dMsg;
 
 /// The map of two cameras, saved, with nothing running.
 fn mapped() -> AppState {
@@ -39,7 +40,7 @@ fn scanning() -> AppState {
 
 /// What `m` asks the app to do. The wake-up of the live headings is left out: it follows every
 /// message and changes nothing on the map.
-fn changes(st: &mut AppState, m: SitemapMsg) -> Vec<SitemapEffect> {
+pub(super) fn changes(st: &mut AppState, m: SitemapMsg) -> Vec<SitemapEffect> {
     let mut fx = run(st, m);
     fx.retain(|e| !matches!(e, SitemapEffect::WakeLive { .. }));
     fx
@@ -69,6 +70,16 @@ fn edit(st: &AppState, edit: OwnerEdit) -> SitemapMsg {
 }
 
 #[test]
+fn the_map_is_editable_only_at_rest_and_when_it_may_be_written() {
+    let mut newer = mapped();
+    newer.sitemap.read_only = true;
+    assert!(mapped().sitemap.editable(), "at rest");
+    assert!(!newer.sitemap.editable(), "read-only");
+    assert!(!building().sitemap.editable(), "a build");
+    assert!(!scanning().sitemap.editable(), "a scan");
+}
+
+#[test]
 fn a_camera_is_not_placed_by_hand_during_a_scan() {
     only_at_rest(|st| edit(st, OwnerEdit::CameraPosition([3.0, -2.0])));
 }
@@ -76,6 +87,28 @@ fn a_camera_is_not_placed_by_hand_during_a_scan() {
 #[test]
 fn a_heading_is_not_set_during_a_scan() {
     only_at_rest(|st| edit(st, OwnerEdit::CameraYaw(77.0)));
+}
+
+#[test]
+fn a_field_of_view_is_not_set_during_a_scan() {
+    only_at_rest(|st| edit(st, OwnerEdit::CameraHfov(72.0)));
+}
+
+#[test]
+fn a_reach_is_not_set_during_a_scan() {
+    only_at_rest(|st| edit(st, OwnerEdit::CameraReach(14.0)));
+}
+
+#[test]
+fn a_3d_build_does_not_start_during_a_scan() {
+    let started = |mut st: AppState| {
+        super::owner_view::ready_for_3d(&mut st);
+        let fx = changes(&mut st, SitemapMsg::Build3d(Build3dMsg::Start));
+        (fx.len(), st.sitemap.build3d.state.is_busy())
+    };
+    assert_eq!(started(mapped()), (1, true), "at rest");
+    assert_eq!(started(building()), (0, false));
+    assert_eq!(started(scanning()), (0, false));
 }
 
 #[test]

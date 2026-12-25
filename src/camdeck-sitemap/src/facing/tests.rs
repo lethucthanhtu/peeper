@@ -26,6 +26,7 @@ fn pose(yaw: f32) -> CameraPose {
         tilt_deg: est(30.0),
         hfov_deg: est(90.0),
         distortion: [0.0, 0.0],
+        reach_set_m: None,
     }
 }
 

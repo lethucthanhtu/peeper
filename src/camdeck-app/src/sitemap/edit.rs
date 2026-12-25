@@ -1,7 +1,9 @@
 //! Owner edits: sanitising them, and turning "these two cameras are N metres apart" into one.
 
-use camdeck_sitemap::model::{OwnerEdit, SiteFile};
+use camdeck_sitemap::model::{FRAME_HFOV_DEG, OwnerEdit, SiteFile};
 use camdeck_sitemap::{CameraKey, ViewKey};
+
+use super::grid::{MAX_REACH_M, MIN_REACH_M};
 
 /// A camera is never placed further than this from the origin, metres (keeps the grid small).
 pub const MAX_POSITION_M: f32 = 100.0;
@@ -25,6 +27,13 @@ pub fn clean_edit(edit: OwnerEdit) -> Option<OwnerEdit> {
         OwnerEdit::CameraYaw(deg) if deg.is_finite() => Some(OwnerEdit::CameraYaw(
             (deg + 180.0).rem_euclid(360.0) - 180.0,
         )),
+        OwnerEdit::CameraHfov(deg) if deg.is_finite() => {
+            let (min, max) = (*FRAME_HFOV_DEG.start(), *FRAME_HFOV_DEG.end());
+            Some(OwnerEdit::CameraHfov(deg.clamp(min as f32, max as f32)))
+        }
+        OwnerEdit::CameraReach(m) if m.is_finite() => {
+            Some(OwnerEdit::CameraReach(m.clamp(MIN_REACH_M, MAX_REACH_M)))
+        }
         _ => None,
     }
 }

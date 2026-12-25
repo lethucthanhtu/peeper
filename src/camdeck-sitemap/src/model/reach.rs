@@ -24,7 +24,7 @@ const FAIR_SIGMA: f32 = 0.20;
 const ROUGH_SIGMA: f32 = 0.50;
 /// Horizontal fields of view a frame can have, degrees. Narrower is a zoomed-in lens and wider a
 /// fisheye; the stitch models neither, so such a value means its focal length went wrong.
-const FRAME_HFOV_DEG: RangeInclusive<f64> = 20.0..=130.0;
+pub const FRAME_HFOV_DEG: RangeInclusive<f64> = 20.0..=130.0;
 
 /// The pan range a PTZ camera was seen to cover, in degrees around its home position.
 ///
