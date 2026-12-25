@@ -243,7 +243,10 @@ fn a_different_card_action_saves_the_valid_number_draft() {
     let mut rig = guessed();
     open_number(&mut rig.harness, "field of view");
     replace_number(&mut rig.harness, VIEW, "72.5");
-    click(&mut rig.harness, "Move Gate on the map");
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Move Gate on the map")
+        .click_accesskit();
+    rig.harness.run();
     one_view_for_gate(&edits(&rig.msgs));
     assert!(!is_open(&rig.harness, VIEW));
 }

@@ -276,3 +276,17 @@ pub(super) fn action(word: Word, a11y: String) -> Action {
         a11y,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_move_action_is_other_to_an_open_number_editor() {
+        let effect = Effect::Move(ViewKey {
+            camera: CameraKey("synthetic-cam".to_owned()),
+            view: camdeck_sitemap::View::Home,
+        });
+        assert_eq!(format!("{:?}", tap(&effect)), "Other");
+    }
+}

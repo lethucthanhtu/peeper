@@ -59,6 +59,7 @@ impl TileSource for NoTiles {
 struct Rig {
     harness: egui_kittest::Harness<'static>,
     msgs: Rc<RefCell<Vec<Msg>>>,
+    memory: Rc<RefCell<ViewState>>,
 }
 
 impl Rig {
@@ -98,7 +99,8 @@ fn rig_around(state: AppState, mut around: impl FnMut(&mut egui::Ui, MapCall) + 
     let msgs = Rc::new(RefCell::new(Vec::new()));
     let out = Rc::clone(&msgs);
     let mut sketch = Map2dState::default();
-    let mut site = ViewState::default();
+    let memory = Rc::new(RefCell::new(ViewState::default()));
+    let view = Rc::clone(&memory);
     let mut grid = GridMemory::default();
     let harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(1100.0, 820.0))
@@ -108,6 +110,7 @@ fn rig_around(state: AppState, mut around: impl FnMut(&mut egui::Ui, MapCall) + 
             crate::ui::map::install(ctx);
         })
         .build_ui(move |ui| {
+            let mut site = view.borrow_mut();
             let mut map = |ui: &mut egui::Ui| {
                 let sent =
                     crate::ui::map::show(ui, &state, &NoTiles, &mut sketch, &mut site, &mut grid);
@@ -115,7 +118,11 @@ fn rig_around(state: AppState, mut around: impl FnMut(&mut egui::Ui, MapCall) + 
             };
             around(ui, &mut map);
         });
-    Rig { harness, msgs }
+    Rig {
+        harness,
+        msgs,
+        memory,
+    }
 }
 
 /// A built map of three cameras at `at` (Gate, Yard, Shed), every pose known.
@@ -333,7 +340,7 @@ const GATE_VIEW: &str = "Field of view for Gate";
 /// map has been closed.
 fn escape(rig: &mut Rig) -> (bool, bool) {
     rig.harness.key_press(Key::Escape);
-    rig.harness.run();
+    rig.harness.step();
     let field = rig
         .harness
         .query_by_role_and_label(Role::TextInput, GATE_VIEW);
@@ -404,7 +411,7 @@ fn escape_in_the_frame_after_opening_the_number_editor_cancels_only_the_editor()
 
 #[test]
 fn back_saves_a_valid_number_draft_once_and_drops_an_invalid_one() {
-    for (text, saves) in [("72.5", true), ("abc", false)] {
+    for (text, saves) in [("abc", false), ("72.5", true)] {
         let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
         rig.harness
             .get_by_role_and_label(Role::Button, "Change field of view of Gate")
@@ -423,13 +430,17 @@ fn back_saves_a_valid_number_draft_once_and_drops_an_invalid_one() {
         rig.harness
             .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::MapBackToGrid))
             .click();
-        rig.harness.run();
+        rig.harness.step();
         let saved: Vec<_> = rig
             .sent()
             .into_iter()
             .filter(|message| message.contains("CameraHfov"))
             .collect();
         assert_eq!(saved.len(), usize::from(saves), "{text}: {saved:?}");
+        assert!(
+            rig.memory.borrow().number_edit.is_none(),
+            "{text}: Back must clear the number editor"
+        );
         assert!(
             rig.sent()
                 .iter()
