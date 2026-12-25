@@ -24,6 +24,18 @@ const STORED_M: f32 = 0.01;
 /// Width of a one-number field, pixels.
 const NUMBER_W: f32 = 80.0;
 
+/// What a bounded number field did in this frame.
+pub(super) enum NumberInput {
+    /// The field is still being edited.
+    Pending,
+    /// The owner cancelled with Escape.
+    Cancelled,
+    /// The owner entered a number inside the supplied range.
+    Commit(f32),
+    /// The field lost focus with a number that cannot be stored.
+    Invalid,
+}
+
 /// A known distance just typed: for [`crate::ui::copy_button::FEEDBACK_SECS`], while the same
 /// two cameras are open and picked, "Saved: 12 m" once the map holds it, or why it was refused.
 /// Kept in egui's temporary memory, one per open camera, not in the site.
@@ -39,6 +51,38 @@ struct DistSaved {
 pub fn parse_positive(text: &str) -> Option<f32> {
     let v = text.trim().replace(',', ".").parse::<f32>().ok()?;
     (v.is_finite() && v > 0.0).then_some(v)
+}
+
+/// A one-number field shared by map corrections. It commits on lost focus, lets Escape cancel,
+/// and never turns an out-of-range value into a different stored value.
+pub(super) fn bounded_number(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    label: &egui::Response,
+    min: f32,
+    max: f32,
+) -> NumberInput {
+    let resp = ui
+        .add(
+            egui::TextEdit::singleline(text)
+                .id_salt(id)
+                .desired_width(NUMBER_W),
+        )
+        .labelled_by(label.id);
+    if resp.gained_focus() {
+        resp.request_focus();
+    }
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        return NumberInput::Cancelled;
+    }
+    if !resp.lost_focus() {
+        return NumberInput::Pending;
+    }
+    match parse_positive(text).filter(|n| (min..=max).contains(n)) {
+        Some(value) => NumberInput::Commit(value),
+        None => NumberInput::Invalid,
+    }
 }
 
 fn send(msgs: &mut Vec<Msg>, m: SitemapMsg) {
@@ -183,7 +227,7 @@ pub fn blind_spots(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         ui.label(RichText::new(i18n::t(Key::SmNoBlindSpots)).color(p.text_muted));
         return;
     }
-    let editable = !cx.state.sitemap.read_only;
+    let editable = cx.editable();
     for (i, entry) in cx.site.blind_spots.iter().enumerate() {
         let n = i + 1;
         let on = mem.spot == Some(entry.key);

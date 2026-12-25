@@ -4,9 +4,15 @@
 
 use eframe::egui;
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
-use super::{Rig, applying_rig, empty_site, rig, sent, state_with_map, state_with_unlinked_map};
+use super::super::shots::sweep;
+use super::super::{ViewState, iso, markers, names, pane_side};
+use super::{
+    Rig, applying_rig, blind_spot, dev, empty_site, rig, sent, state_with_map,
+    state_with_unlinked_map,
+};
+use crate::state::AppState;
 
 const PICKER: &str = "Known distance to";
 
@@ -144,4 +150,53 @@ fn a_camera_in_the_tray_is_measured_from_a_camera_on_the_map() {
         "{sent:?}"
     );
     rig.harness.get_by_label("Saved: 12 m");
+}
+
+/// Whether the distance picker and the blind-spot name field of the side pane of `state` take
+/// input. The Map screen swaps this pane for the scan card during a scan, so it is drawn alone.
+fn side_pane_takes_input(mut state: AppState) -> [bool; 2] {
+    let site = state.sitemap.site.as_mut().expect("a built map");
+    site.blind_spots = vec![blind_spot(None)];
+    let mut mem = ViewState::default();
+    let harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(400.0, 1600.0))
+        .with_context_setup(|ctx| {
+            crate::i18n::install_fonts(ctx);
+            crate::ui::theme::install(ctx);
+        })
+        .build_ui(move |ui| {
+            let site = state.sitemap.site.as_ref().expect("a built map");
+            let places = iso::places(&state, site, &mut mem.iso);
+            let (names, ptz) = (names(&state), markers::ptz_keys(&state));
+            let cx = markers::Ctx {
+                state: &state,
+                site,
+                names: &names,
+                zones: &[],
+                unplaced: &[],
+                facings: &crate::sitemap::facings(&state.sitemap),
+                places: &places,
+                ptz: &ptz,
+            };
+            pane_side::show(ui, &cx, &mut mem, &empty_site(), &mut Vec::new());
+        });
+    [
+        harness.get_by_role_and_label(Role::ComboBox, PICKER),
+        harness.get_by_label("Name for blind spot 1"),
+    ]
+    .map(|node| !node.accesskit_node().is_disabled())
+}
+
+#[test]
+fn the_side_pane_takes_input_only_while_the_map_is_editable() {
+    assert_eq!(side_pane_takes_input(state_with_map(2)), [true; 2]);
+
+    let mut read_only = state_with_map(2);
+    read_only.sitemap.read_only = true;
+    assert_eq!(side_pane_takes_input(read_only), [false; 2], "read-only");
+
+    let mut scanning = state_with_map(2);
+    sweep::start(&mut scanning, dev(0));
+    assert!(scanning.sitemap.is_scanning());
+    assert_eq!(side_pane_takes_input(scanning), [false; 2], "a scan");
 }

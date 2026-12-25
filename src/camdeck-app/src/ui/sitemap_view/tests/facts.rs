@@ -189,6 +189,113 @@ fn confirming_a_heading_keeps_it_as_the_owner_s() {
 }
 
 #[test]
+fn confirming_field_of_view_and_reach_sends_the_values_on_the_card() {
+    let mut fov = rig(
+        map(|p| {
+            p.hfov_deg.value = 76.0;
+            p.hfov_deg.source = Source::Default;
+        }),
+        empty_site(),
+    );
+    let confirm_fov = "Confirm field of view of Gate";
+    fov.harness
+        .get_by_role_and_label(Role::Button, confirm_fov)
+        .click();
+    fov.harness.run();
+    assert!(
+        sent(&fov).iter().any(|m| m.contains("CameraHfov(76.0)")),
+        "{:?}",
+        sent(&fov)
+    );
+
+    let state = map(|p| {
+        p.hfov_deg.value = 76.0;
+        p.hfov_deg.cov = 1.0;
+    });
+    let expected =
+        crate::sitemap::reach_m(&state.sitemap.site.as_ref().expect("a map").cameras[&gate()]);
+    let mut reach = rig(state, empty_site());
+    let confirm_reach = "Confirm reach of Gate";
+    reach
+        .harness
+        .get_by_role_and_label(Role::Button, confirm_reach)
+        .click();
+    reach.harness.run();
+    assert!(
+        sent(&reach)
+            .iter()
+            .any(|m| m.contains(&format!("CameraReach({expected:.1})"))),
+        "{:?}",
+        sent(&reach)
+    );
+}
+
+#[test]
+fn a_changed_field_of_view_commits_but_escape_and_bad_values_do_not() {
+    let mut changed = rig(map(|_| ()), empty_site());
+    changed
+        .harness
+        .get_by_role_and_label(Role::Button, "Change field of view of Gate")
+        .click();
+    changed.harness.run();
+    let input = changed
+        .harness
+        .get_by_role_and_label(Role::TextInput, "Field of view for Gate");
+    input.focus();
+    input.set_text_value_accesskit("72");
+    changed.harness.run();
+    changed.harness.key_press(egui::Key::Tab);
+    changed.harness.run();
+    assert!(
+        sent(&changed)
+            .iter()
+            .any(|m| m.contains("CameraHfov(72.0)")),
+        "{:?}",
+        sent(&changed)
+    );
+
+    let mut escaped = rig(map(|_| ()), empty_site());
+    escaped
+        .harness
+        .get_by_role_and_label(Role::Button, "Change reach of Gate")
+        .click();
+    escaped.harness.run();
+    let input = escaped
+        .harness
+        .get_by_role_and_label(Role::TextInput, "Reach for Gate");
+    input.focus();
+    input.set_text_value_accesskit("14");
+    escaped.harness.key_press(egui::Key::Escape);
+    escaped.harness.run();
+    assert!(
+        !sent(&escaped).iter().any(|m| m.contains("CameraReach")),
+        "{:?}",
+        sent(&escaped)
+    );
+
+    let mut bad = rig(map(|_| ()), empty_site());
+    bad.harness
+        .get_by_role_and_label(Role::Button, "Change field of view of Gate")
+        .click();
+    bad.harness.run();
+    let input = bad
+        .harness
+        .get_by_role_and_label(Role::TextInput, "Field of view for Gate");
+    input.focus();
+    input.set_text_value_accesskit("300");
+    bad.harness.run();
+    bad.harness.key_press(egui::Key::Tab);
+    bad.harness.run();
+    bad.harness
+        .get_by_label("Enter a field of view from 20° to 130°.");
+    assert!(
+        !sent(&bad).iter().any(|m| m.contains("CameraHfov")),
+        "{:?}",
+        sent(&bad)
+    );
+}
+
+#[test]
 fn the_field_of_view_row_is_never_good_without_the_owner() {
     row(
         || {
@@ -200,6 +307,38 @@ fn the_field_of_view_row_is_never_good_without_the_owner() {
         },
         "Field of view: 76° · Fair · Default",
         "Góc nhìn: 76° · Vừa · Mặc định",
+    );
+}
+
+#[test]
+fn owner_set_field_of_view_and_reach_are_good_and_need_no_confirmation() {
+    let state = || {
+        map(|p| {
+            p.hfov_deg.value = 76.0;
+            p.hfov_deg.source = Source::OwnerSet;
+            p.reach_set_m = Some(14.0);
+        })
+    };
+    row(
+        state,
+        "Field of view: 76° · 100% · Owner",
+        "Góc nhìn: 76° · 100% · Chủ nhà",
+    );
+    row(
+        state,
+        "Reach: 14 m · 100% · Owner",
+        "Tầm nhìn: 14 m · 100% · Chủ nhà",
+    );
+    let rig = rig(state(), empty_site());
+    assert!(
+        rig.harness
+            .query_by_label_contains("Confirm field of view")
+            .is_none()
+    );
+    assert!(
+        rig.harness
+            .query_by_label_contains("Confirm reach")
+            .is_none()
     );
 }
 
@@ -221,6 +360,43 @@ fn the_reach_row_says_the_app_worked_it_out() {
         &format!("Reach: {en} m · Fair · Auto"),
         &format!("Tầm nhìn: {} m · Vừa · Tự động", en.replace('.', ",")),
     );
+}
+
+#[test]
+fn low_scale_hides_reach_value_and_actions() {
+    let rig = rig(state_with_map(2), empty_site());
+    rig.harness.get_by_label("Reach: Unsure · Low · Auto");
+    assert!(
+        rig.harness
+            .query_by_label_contains("Confirm reach")
+            .is_none()
+    );
+    assert!(
+        rig.harness
+            .query_by_label_contains("Change reach")
+            .is_none()
+    );
+}
+
+#[test]
+fn read_only_map_hides_field_of_view_and_reach_actions() {
+    let mut state = map(|_| {});
+    state.sitemap.read_only = true;
+    let rig = rig(state, empty_site());
+    for label in [
+        "Confirm field of view of Gate",
+        "Change field of view of Gate",
+        "Confirm reach of Gate",
+        "Change reach of Gate",
+    ] {
+        assert!(
+            rig.harness
+                .get_by_role_and_label(Role::Button, label)
+                .accesskit_node()
+                .is_disabled(),
+            "{label} should be disabled"
+        );
+    }
 }
 
 #[test]

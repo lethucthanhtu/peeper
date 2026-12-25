@@ -154,7 +154,8 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         return;
     }
     let now = ui.input(|i| i.time);
-    if cx.state.sitemap.read_only || !cx.site.cameras.contains_key(&place.view) {
+    // An editable map is not enough: a new map may no longer hold the camera being placed.
+    if !cx.editable() || !cx.site.cameras.contains_key(&place.view) {
         place.failed.get_or_insert(now);
     }
     if let Some(since) = place.failed {

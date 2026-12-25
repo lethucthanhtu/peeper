@@ -261,6 +261,12 @@ fn a_measured_heading_near_north_keeps_the_hatch() {
 }
 
 #[test]
+fn a_default_heading_keeps_the_wedge_level_hatch() {
+    // The default is not a transit guess, so the certain turning range remains useful.
+    assert!(hatched(with_heading(2.0, 4.0, Source::Default)) > 3);
+}
+
+#[test]
 fn a_camera_still_to_be_placed_has_no_wedge() {
     let mut state = crate::ui::sitemap_view::tests::state_with_unlinked_map(3);
     turns(&mut state, 1);

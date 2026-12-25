@@ -26,6 +26,8 @@ mod help;
 /// What a tap on a fact does.
 pub(super) enum Effect {
     Send(SitemapMsg),
+    /// Open the inline number field for a fact on the next frame.
+    Edit(aim::Edit),
     /// Put the camera's dot under the pointer so the next click moves it.
     Move(ViewKey),
     /// Point the way the camera looks on the map.
@@ -42,13 +44,13 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
     let Some((view, pose)) = open_camera(cx, mem) else {
         return;
     };
-    let editable = !cx.state.sitemap.read_only;
+    let editable = cx.editable();
     // A camera in the tray has no place to confirm; its card offers the known distance and help.
     let rows: Vec<Row> = match badge::position(cx.site, &view.camera, pose) {
         Ok(b) => std::iter::once(position(cx, view, &b))
             .chain(aim::heading(cx, view, pose))
-            .chain([aim::field_of_view(pose)])
-            .chain([aim::reach(cx, pose)])
+            .chain([aim::field_of_view(cx, view, pose)])
+            .chain([aim::reach(cx, view, pose)])
             .chain(turning(cx, &view.camera))
             .chain([place(cx, &view.camera)])
             .collect(),
@@ -72,10 +74,18 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
         crate::ui::map::side::show(ui, cx.state, &[], Some(&view.camera), msgs);
         edit::known_distance(ui, cx, mem, &view.camera, editable, msgs);
+        if editable {
+            if let Some(edit) = aim::edit_field(ui, cx, view, pose) {
+                msgs.push(Msg::Sitemap(edit));
+            }
+        } else {
+            aim::discard_edits(ui, view);
+        }
     });
     let effect = tapped.and_then(|(f, a)| effects.into_iter().nth(f)?.into_iter().nth(a));
     match effect {
         Some(Effect::Send(m)) => msgs.push(Msg::Sitemap(m)),
+        Some(Effect::Edit(edit)) => aim::begin_edit(ui, edit),
         Some(Effect::Move(v)) => mem.focus_camera = Some(v),
         Some(Effect::Aim(v)) => {
             let back = ui.memory(|m| m.focused()).unwrap_or(ui.scope_id());
