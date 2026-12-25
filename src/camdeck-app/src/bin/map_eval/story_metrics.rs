@@ -14,23 +14,7 @@ const GROUP: &str = "story engine (Tracker + StoryEngine, appearance off)";
 /// simulated time.
 pub fn push_rows(report: &mut SeedReport, run: &Run, oracle: &[Handoff], hours: f64) {
     let walker = |t: usize| run.tracks[t].walker();
-    let story_of: BTreeMap<usize, usize> = run
-        .stories
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.track, i))
-        .collect();
-    // True hand-offs with a story open at the arrival.
-    let eligible: Vec<(&Handoff, usize)> = oracle
-        .iter()
-        .filter_map(|h| {
-            let s = *story_of.get(&h.from)?;
-            let dt = run.tracks[h.to].started? - run.stories[s].opened;
-            (0.0..RETENTION.as_secs_f32())
-                .contains(&dt)
-                .then_some((h, s))
-        })
-        .collect();
+    let eligible = eligible(run, oracle);
     let correct = run
         .links
         .iter()
@@ -117,6 +101,26 @@ pub fn push_rows(report: &mut SeedReport, run: &Run, oracle: &[Handoff], hours: 
         "per h",
         Some(missed_link as f64 / hours),
     );
+}
+
+/// The true hand-offs with a story open at the arrival, each with the index of that story.
+pub fn eligible<'a>(run: &Run, oracle: &'a [Handoff]) -> Vec<(&'a Handoff, usize)> {
+    let story_of: BTreeMap<usize, usize> = run
+        .stories
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.track, i))
+        .collect();
+    oracle
+        .iter()
+        .filter_map(|h| {
+            let s = *story_of.get(&h.from)?;
+            let dt = run.tracks[h.to].started? - run.stories[s].opened;
+            (0.0..RETENTION.as_secs_f32())
+                .contains(&dt)
+                .then_some((h, s))
+        })
+        .collect()
 }
 
 /// Tracks the tracker made per distinct (walker, camera) it was truly in: 1.0 is no splits.

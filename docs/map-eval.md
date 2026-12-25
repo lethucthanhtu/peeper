@@ -65,6 +65,10 @@ synthetic yards, I on the seeded image fixture.
 | G | Heading error, median | <= 10 deg, unknown <= 20% | 307 | 22.3 deg | 25.9 deg | 12.8% | no | S7 |
 | G | Heading error, p90 | <= 20 deg | 307 | 55.8 deg | 62.3 deg | 12.8% | no | S7 |
 | G | Blind-spot top-1 | >= 60% | 232 | 28.9% | 24.1% | - | no | S6 |
+| G | Next camera top-1 | >= 70% | 1085 | 99.1% | 98.5% | 93.6% | yes | S2 |
+| G | Next camera, 80% time window covers, low side | >= 70% | 1085 | 96.3% | 94.7% | 93.6% | yes | S2 |
+| G | Next camera, 80% time window covers, high side | <= 90% | 1085 | 96.3% | 97.7% | 93.6% | no | S2 |
+| G | 2 s ahead ground error, median | <= 1.5 m, no prediction <= 30% | 1544053 | 0.33 m | 0.35 m | 2.3% | yes | S2 |
 
 The inside/outside rows judge the footprint-containment cue of the fixture below (`p_in`,
 decided at T2 = 0.80). Next to them the table prints the product's mount guess
@@ -77,6 +81,24 @@ cases they decide; the gate misses on the abstention cap.
 Findings for S5: the sky cue alone decides 12.5% of the cases, and with sky 27% of the cases stay
 undecided, over the 20% cap. Finding for S6: on the hard set the footprint cue is right on 71.0%
 of the cases it decides.
+
+The four S2 rows were added and measured at S2, not S0, on the first 20 held-out seeds with 480
+walkers per yard (the other rows use 120 seeds). The live pipeline runs without appearance. A zone
+pair needs 20 learned transits before its story points anywhere, and with the default 120 walkers
+no pair gets there. A story is judged on its last forecast before the walker arrived; a forecast
+that names the wrong camera or none is a miss, and so is a story that gave up before the arrival. The abstentions of the three next-camera rows are the
+arrivals whose pairs were still learning; the ADR sets no cap on them. Besides these, 9697 arrivals
+came before the story had opened and 146 before its first forecast. So the three rows judge 1085 of
+26906 true transits (4%); stderr prints the split.
+
+The 2 s row uses every calibrated camera, because the synthetic calibration has no confidence label
+to pick "Good" poses with; a camera without a calibration counts as no prediction. That calibration
+knows the true lens and is fitted on poles and people of the same yard (height, tilt and roll), so the row does not show the cost of a
+wrong field of view. 364625 track points (19%) have no truth, mostly because the camera no longer
+saw the walker 2 s later; they count neither as scored nor as abstained.
+
+Finding for S2: the time window covers 96% of the judged arrivals, so it is too wide for a nominal
+80%.
 
 ### Unenforced gates and their owners
 
@@ -91,8 +113,7 @@ of the cases it decides.
 | Blind-spot top-1 | BELOW | S6 |
 | FOV edge error (M2D-28) | NOT BUILT | S3 |
 | Blind spots IoU, recall, false-blind area (M2D-30) | NOT BUILT | S6 |
-| Next camera top-1 (M2D-30) | NOT BUILT | S2 |
-| 2 s ahead ground error (M2D-30) | NOT BUILT | S2 |
+| Next camera time window, high side (M2D-30) | BELOW (measured at S2) | S2 |
 | Live heading, matched (I) | NOT BUILT | S4 |
 | Notification registration (I) | NOT BUILT | S5 |
 | Day/night cue, hard set (M2D-19, I) | NOT BUILT | S5 |
@@ -120,7 +141,8 @@ showing sky, 50 inside with no window, 50 outside, picked at even steps over the
 seeds; day and night alternate), reads each JPEG
 back and measures the app's own sky share (`composition::sitemap::sky_share`). The I gates take
 about 13 s and the whole run about 55 s after the release build, well under the 10-minute limit,
-so they run in the same job rather than only nightly.
+so they run in the same job rather than only nightly. The S2 rows, added later, take another 20
+to 45 s on a busy machine.
 
 ### How to add a gate
 
