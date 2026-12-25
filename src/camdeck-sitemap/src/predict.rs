@@ -17,11 +17,19 @@ pub const STEPS_S: [f32; 4] = [0.5, 1.0, 1.5, 2.0];
 
 /// The shortest observed motion a speed is read from, seconds. Over less than one frame of a slow
 /// (5 per second) detector the jitter of the box, a few pixels, is as large as the step itself.
+/// A shorter span gives no prediction: a two-frame track from a detector above 5 per second waits
+/// for more frames.
 const MIN_OVER_S: f32 = 0.2;
 
-/// The fastest ground motion that is a person, m/s: about the peak of a sprint. Anything faster
-/// is a foot so near the horizon that one pixel is many metres, and its path means nothing.
+/// The fastest ground motion that is a person, m/s: about the peak of a sprint.
 const MAX_SPEED_MPS: f32 = 12.0;
+
+/// The farthest a foot point can be from the camera, metres. The site map draws a camera's reach
+/// to 30 m at most, and a person is still detected somewhat beyond that. At 50 m a 1.7 m person
+/// seen through a 90 degree lens is 7 px tall in the 416 px wide input of the detector, less than
+/// one of its finest cells (8 px). A foot that projects farther is so near the horizon that one
+/// pixel is many metres, and its path means nothing.
+const MAX_RANGE_M: f32 = 50.0;
 
 /// One ground point per entry of [`STEPS_S`], metres in the camera frame.
 pub type GroundPath = [[f32; 2]; STEPS_S.len()];
@@ -37,15 +45,16 @@ pub fn predicted_path(
     ground_path(&camera(pose.pose()?, image_px)?, image_px, motion)
 }
 
-/// The ground path of a track seen by `camera`. `None` when the picture has no positive size, the
-/// motion was measured over less than [`MIN_OVER_S`], the track was at or above the horizon at
-/// either end of it or moved faster than [`MAX_SPEED_MPS`], or a point is not finite.
+/// The ground path of a track seen by `camera`. `None` when the picture has no positive, finite
+/// size, the motion was measured over less than [`MIN_OVER_S`] or was faster than
+/// [`MAX_SPEED_MPS`], either end of it is at or above the horizon or farther than
+/// [`MAX_RANGE_M`], or a point is not finite.
 pub fn ground_path(
     camera: &PinholeCamera,
     image_px: [f32; 2],
     motion: &TrackMotion,
 ) -> Option<GroundPath> {
-    let usable = image_px.iter().all(|&side| side > 0.0)
+    let usable = image_px.iter().all(|&side| side > 0.0 && side.is_finite())
         && motion.over_s >= MIN_OVER_S
         && motion.over_s.is_finite();
     if !usable {
@@ -55,6 +64,10 @@ pub fn ground_path(
     let back = |axis: usize| motion.foot[axis] - motion.velocity[axis] * motion.over_s;
     let from = ground([back(0), back(1)])?;
     let to = ground(motion.foot)?;
+    let out_of_range = |p: [f32; 2]| p[0].hypot(p[1]) > MAX_RANGE_M;
+    if out_of_range(from) || out_of_range(to) {
+        return None;
+    }
     let speed = (to[0] - from[0]).hypot(to[1] - from[1]) / motion.over_s;
     if speed > MAX_SPEED_MPS {
         return None;
@@ -120,6 +133,7 @@ mod tests {
             tilt_deg: estimate(45.0, 0.05),
             hfov_deg: estimate(90.0, 0.05),
             distortion: [0.0, 0.0],
+            reach_set_m: None,
         }
     }
 
@@ -184,13 +198,56 @@ mod tests {
         }
     }
 
-    /// Row 20 of 1000 is 147 m ahead and row 10 is 298 m: 151 m/s for a step of ten pixels.
+    /// A foot on the middle column at row `r` of 1000 is `3000 / r - 3` m ahead of the camera.
+    /// Row 20 is 147 m, row 10 is 297 m: 150 m/s for a step of ten pixels.
     #[test]
     fn a_foot_near_the_horizon_has_no_path() {
         for (was, foot) in [(0.02, 0.01), (0.01, 0.02)] {
             let far = moved([0.5, was], [0.5, foot], 1.0);
             assert_eq!(predicted_path(&known(pose()), IMAGE_PX, &far), None);
         }
+    }
+
+    /// Row 100 is 27 m ahead and row 200 is 12 m: 15 m/s, both ends well in range.
+    #[test]
+    fn a_motion_faster_than_a_sprint_has_no_path() {
+        for (was, foot) in [(0.1, 0.2), (0.2, 0.1)] {
+            let fast = moved([0.5, was], [0.5, foot], 1.0);
+            assert_eq!(predicted_path(&known(pose()), IMAGE_PX, &fast), None);
+        }
+    }
+
+    /// Row 65 is 43.15 m ahead. On the right edge it is also 32.63 m to the side: 54.1 m away.
+    #[test]
+    fn a_standing_foot_out_of_range_has_no_path() {
+        for foot in [[0.5, 0.000_001], [0.5, 0.056], [1.0, 0.065]] {
+            let still = moved(foot, foot, 1.0);
+            assert_eq!(
+                predicted_path(&known(pose()), IMAGE_PX, &still),
+                None,
+                "{foot:?}"
+            );
+        }
+    }
+
+    /// Row 57 is 49.63 m ahead, row 56 is 50.57 m: 0.94 m/s across the limit.
+    #[test]
+    fn a_motion_with_one_end_out_of_range_has_no_path() {
+        for (was, foot) in [(0.057, 0.056), (0.056, 0.057)] {
+            let across = moved([0.5, was], [0.5, foot], 1.0);
+            assert_eq!(
+                predicted_path(&known(pose()), IMAGE_PX, &across),
+                None,
+                "{was} to {foot}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_standing_foot_just_in_range_has_a_path() {
+        let still = moved([0.5, 0.057], [0.5, 0.057], 1.0);
+        let path = predicted_path(&known(pose()), IMAGE_PX, &still).expect("a path");
+        assert_near(path[3], [0.0, 49.6316]);
     }
 
     /// Two frames of a detector at 4 per second, 1.7 m/s to the right.
@@ -202,13 +259,15 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_without_a_positive_size_has_no_path() {
+    fn a_picture_without_a_positive_finite_size_has_no_path() {
         let camera = camera(&pose(), IMAGE_PX).expect("a camera");
         for px in [
             [0.0, 1000.0],
             [1000.0, 0.0],
             [-1000.0, 1000.0],
             [f32::NAN, 1000.0],
+            [f32::INFINITY, 1000.0],
+            [1000.0, f32::INFINITY],
         ] {
             assert_eq!(ground_path(&camera, px, &walk()), None, "{px:?}");
         }
