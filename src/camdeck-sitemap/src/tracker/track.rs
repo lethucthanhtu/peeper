@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::time::Instant;
 
 use super::kalman::Axis;
-use super::{Det, Motion, TrackId};
+use super::{Det, TrackId, TrackMotion};
 use crate::key::Class;
 
 /// Observations kept for the observation-based velocity and the heading.
@@ -85,13 +85,18 @@ impl Track {
 
     /// Velocity from the recent observations; `None` with fewer than two or no time between.
     fn obs_velocity(&self) -> Option<[f32; 2]> {
-        let (_, f0) = *self.recent.front()?;
-        let (_, f1) = *self.recent.back()?;
-        let dt = self.obs_span()?;
-        Some([(f1[0] - f0[0]) / dt, (f1[1] - f0[1]) / dt])
+        self.velocity_over(self.obs_span()?)
     }
 
-    /// Seconds between the first and the last recent observation; `None` when there are none.
+    /// Mean velocity of the recent observations, which span `over_s` seconds.
+    fn velocity_over(&self, over_s: f32) -> Option<[f32; 2]> {
+        let (_, f0) = *self.recent.front()?;
+        let (_, f1) = *self.recent.back()?;
+        Some([(f1[0] - f0[0]) / over_s, (f1[1] - f0[1]) / over_s])
+    }
+
+    /// Seconds between the first and the last recent observation; `None` with fewer than two or no
+    /// time between.
     fn obs_span(&self) -> Option<f32> {
         let (t0, _) = *self.recent.front()?;
         let (t1, _) = *self.recent.back()?;
@@ -101,12 +106,13 @@ impl Track {
 
     /// The motion of a track matched in the last frame; a new track has no time between its
     /// observations yet.
-    pub(super) fn motion(&self) -> Option<Motion> {
+    pub(super) fn motion(&self) -> Option<TrackMotion> {
         (self.misses == 0).then_some(())?;
-        Some(Motion {
+        let over_s = self.obs_span()?;
+        Some(TrackMotion {
             foot: self.last_foot(),
-            velocity: self.obs_velocity()?,
-            over_s: self.obs_span()?,
+            velocity: self.velocity_over(over_s)?,
+            over_s,
         })
     }
 

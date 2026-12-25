@@ -7,7 +7,7 @@ use std::panic::resume_unwind;
 
 use camdeck_geo::PinholeCamera;
 use camdeck_sitemap::predict::{self, GroundPath};
-use camdeck_sitemap::{Motion, RETENTION, StoryState};
+use camdeck_sitemap::{RETENTION, StoryState, TrackMotion};
 
 use super::gate::{Class, Gate, Goal, Measure, Sample, Stat, cluster_id};
 use super::seeds;
@@ -27,7 +27,7 @@ const PARALLEL: usize = 5;
 const LAST: usize = predict::STEPS_S.len() - 1;
 
 /// What the 2 s gate scores: the path of a track in a camera, `None` for no prediction.
-type Predictor = fn(&PinholeCamera, [f32; 2], &Motion) -> Option<GroundPath>;
+type Predictor = fn(&PinholeCamera, [f32; 2], &TrackMotion) -> Option<GroundPath>;
 
 /// True transits without a forecast to score, by cause.
 #[derive(Debug, Default)]
@@ -292,7 +292,7 @@ mod tests {
     fn five_metres_off(
         camera: &PinholeCamera,
         px: [f32; 2],
-        motion: &Motion,
+        motion: &TrackMotion,
     ) -> Option<GroundPath> {
         predict::ground_path(camera, px, motion).map(|path| path.map(|[x, y]| [x + 5.0, y]))
     }

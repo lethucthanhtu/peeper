@@ -54,7 +54,7 @@ pub struct Det {
 
 /// How a track moved over its latest observations, in normalised image space.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Motion {
+pub struct TrackMotion {
     /// Last observed bottom-centre (foot) point.
     pub foot: [f32; 2],
     /// Mean velocity of the foot point over the last `over_s` seconds, units per second.
@@ -231,7 +231,7 @@ impl Tracker {
 
     /// How track `id` is moving. `None` when it is not live, missed the last frame or has no
     /// time between its observations (a new track).
-    pub fn motion(&self, id: TrackId) -> Option<Motion> {
+    pub fn motion(&self, id: TrackId) -> Option<TrackMotion> {
         self.tracks.iter().find(|tr| tr.id == id)?.motion()
     }
 

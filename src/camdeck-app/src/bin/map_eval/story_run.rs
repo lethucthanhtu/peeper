@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use camdeck_geo::synth::SynthDetection;
 use camdeck_sitemap::{
-    CameraKey, Class, Det, Hist, Motion, StoryEngine, StoryId, StoryState, TrackEvent, TrackId,
-    Tracker, View, ViewKey,
+    CameraKey, Class, Det, Hist, StoryEngine, StoryId, StoryState, TrackEvent, TrackId,
+    TrackMotion, Tracker, View, ViewKey,
 };
 
 use crate::scenario::{IMAGE_PX, Scenario};
@@ -100,7 +100,7 @@ pub struct Point {
     /// The walker of the detection (truth, for scoring only).
     pub walker: u32,
     /// The tracker's motion of the track, if it had one.
-    pub motion: Option<Motion>,
+    pub motion: Option<TrackMotion>,
 }
 
 /// An arrival the engine linked to an open story.

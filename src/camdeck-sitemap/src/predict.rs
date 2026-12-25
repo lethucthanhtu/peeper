@@ -10,10 +10,18 @@ use camdeck_geo::PinholeCamera;
 use camdeck_geo::estimate::ConfidenceLabel;
 
 use crate::pose::{CameraPose, PoseState};
-use crate::tracker::Motion;
+use crate::tracker::TrackMotion;
 
 /// How far ahead the points of a [`GroundPath`] are, seconds.
 pub const STEPS_S: [f32; 4] = [0.5, 1.0, 1.5, 2.0];
+
+/// The shortest observed motion a speed is read from, seconds. Over less than one frame of a slow
+/// (5 per second) detector the jitter of the box, a few pixels, is as large as the step itself.
+const MIN_OVER_S: f32 = 0.2;
+
+/// The fastest ground motion that is a person, m/s: about the peak of a sprint. Anything faster
+/// is a foot so near the horizon that one pixel is many metres, and its path means nothing.
+const MAX_SPEED_MPS: f32 = 12.0;
 
 /// One ground point per entry of [`STEPS_S`], metres in the camera frame.
 pub type GroundPath = [[f32; 2]; STEPS_S.len()];
@@ -21,21 +29,36 @@ pub type GroundPath = [[f32; 2]; STEPS_S.len()];
 /// The ground path of a track seen by a camera with `pose`, whose picture is `image_px` (width,
 /// height) pixels. `None` when the pose is not known or the height, tilt or field of view it
 /// projects with is [`ConfidenceLabel::Low`], and whenever [`ground_path`] gives none.
-pub fn predicted_path(pose: &PoseState, image_px: [f32; 2], motion: &Motion) -> Option<GroundPath> {
+pub fn predicted_path(
+    pose: &PoseState,
+    image_px: [f32; 2],
+    motion: &TrackMotion,
+) -> Option<GroundPath> {
     ground_path(&camera(pose.pose()?, image_px)?, image_px, motion)
 }
 
-/// The ground path of a track seen by `camera`. `None` when the track was at or above the
-/// horizon at either end of its measured motion, or when a point is not finite.
+/// The ground path of a track seen by `camera`. `None` when the picture has no positive size, the
+/// motion was measured over less than [`MIN_OVER_S`], the track was at or above the horizon at
+/// either end of it or moved faster than [`MAX_SPEED_MPS`], or a point is not finite.
 pub fn ground_path(
     camera: &PinholeCamera,
     image_px: [f32; 2],
-    motion: &Motion,
+    motion: &TrackMotion,
 ) -> Option<GroundPath> {
+    let usable = image_px.iter().all(|&side| side > 0.0)
+        && motion.over_s >= MIN_OVER_S
+        && motion.over_s.is_finite();
+    if !usable {
+        return None;
+    }
     let ground = |p: [f32; 2]| camera.image_to_ground([p[0] * image_px[0], p[1] * image_px[1]]);
     let back = |axis: usize| motion.foot[axis] - motion.velocity[axis] * motion.over_s;
     let from = ground([back(0), back(1)])?;
     let to = ground(motion.foot)?;
+    let speed = (to[0] - from[0]).hypot(to[1] - from[1]) / motion.over_s;
+    if speed > MAX_SPEED_MPS {
+        return None;
+    }
     let path = STEPS_S.map(|s| {
         let ahead = s / motion.over_s;
         [0, 1].map(|axis| to[axis] + (to[axis] - from[axis]) * ahead)
@@ -108,8 +131,8 @@ mod tests {
     }
 
     /// A track that moved from `was` to `foot` (normalised) in `over_s` seconds.
-    fn moved(was: [f32; 2], foot: [f32; 2], over_s: f32) -> Motion {
-        Motion {
+    fn moved(was: [f32; 2], foot: [f32; 2], over_s: f32) -> TrackMotion {
+        TrackMotion {
             foot,
             velocity: [(foot[0] - was[0]) / over_s, (foot[1] - was[1]) / over_s],
             over_s,
@@ -117,7 +140,7 @@ mod tests {
     }
 
     /// (0, 9) m to (2.1213, 3) m in 4 s; see `the_path_matches_a_hand_computed_walk`.
-    fn walk() -> Motion {
+    fn walk() -> TrackMotion {
         moved([0.5, 0.25], [0.75, 0.5], 4.0)
     }
 
@@ -136,6 +159,59 @@ mod tests {
         assert_near(path[1], [2.6517, 1.5]);
         assert_near(path[2], [2.9168, 0.75]);
         assert_near(path[3], [3.1820, 0.0]);
+    }
+
+    /// The same walk in a 2000 x 1000 picture: the focal length is 1000 px and the centre is
+    /// (1000, 500). Pixel (1000, 250) looks atan(250 / 1000) above the axis: 5 m ahead. Pixel
+    /// (1500, 500) is 3 m ahead and 2.1213 m right. Over 4 s that is (0.5303, -0.5) m/s.
+    #[test]
+    fn a_wide_picture_keeps_its_width_and_height_apart() {
+        let path = predicted_path(&known(pose()), [2000.0, 1000.0], &walk()).expect("a path");
+        assert_near(path[0], [2.3865, 2.75]);
+        assert_near(path[1], [2.6517, 2.5]);
+        assert_near(path[2], [2.9168, 2.25]);
+        assert_near(path[3], [3.1820, 2.0]);
+    }
+
+    #[test]
+    fn a_span_too_short_to_measure_a_speed_has_no_path() {
+        // 4 mm in 1 ms: 4.2 m/s, a speed a person can have.
+        let blink = moved([0.4995, 0.5], [0.5, 0.5], 0.001);
+        assert_eq!(predicted_path(&known(pose()), IMAGE_PX, &blink), None);
+        for over_s in [-4.0, f32::NAN, f32::INFINITY] {
+            let motion = TrackMotion { over_s, ..walk() };
+            assert_eq!(predicted_path(&known(pose()), IMAGE_PX, &motion), None);
+        }
+    }
+
+    /// Row 20 of 1000 is 147 m ahead and row 10 is 298 m: 151 m/s for a step of ten pixels.
+    #[test]
+    fn a_foot_near_the_horizon_has_no_path() {
+        for (was, foot) in [(0.02, 0.01), (0.01, 0.02)] {
+            let far = moved([0.5, was], [0.5, foot], 1.0);
+            assert_eq!(predicted_path(&known(pose()), IMAGE_PX, &far), None);
+        }
+    }
+
+    /// Two frames of a detector at 4 per second, 1.7 m/s to the right.
+    #[test]
+    fn a_walker_seen_in_two_frames_has_a_path() {
+        let step = moved([0.45, 0.5], [0.5, 0.5], 0.25);
+        let path = predicted_path(&known(pose()), IMAGE_PX, &step).expect("a path");
+        assert_near(path[3], [3.3941, 3.0]);
+    }
+
+    #[test]
+    fn a_picture_without_a_positive_size_has_no_path() {
+        let camera = camera(&pose(), IMAGE_PX).expect("a camera");
+        for px in [
+            [0.0, 1000.0],
+            [1000.0, 0.0],
+            [-1000.0, 1000.0],
+            [f32::NAN, 1000.0],
+        ] {
+            assert_eq!(ground_path(&camera, px, &walk()), None, "{px:?}");
+        }
     }
 
     #[test]

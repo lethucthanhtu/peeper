@@ -36,7 +36,7 @@ pub use appearance::{AppearanceStore, Hist};
 pub use key::{CameraKey, Class, View, ViewKey};
 pub use sinks::{Sink, SinkModel};
 pub use story::{Likelihood, LinkReason, Node, Story, StoryEngine, StoryId, StoryState};
-pub use tracker::{Det, Motion, TrackEvent, TrackId, Tracker};
+pub use tracker::{Det, TrackEvent, TrackId, TrackMotion, Tracker};
 pub use transit::{LEARN_N, PairState, TransitModel, TransitStats};
 pub use zones::{Zone, ZoneId, ZoneKind, ZoneLearner};
 
