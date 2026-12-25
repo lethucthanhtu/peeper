@@ -22,14 +22,42 @@ struct GeometryContext<'a, F> {
     from: &'a CameraKey,
 }
 
-struct GeometryFailure {
-    reason: GeometryReason,
-    camera: CameraKey,
-}
-
 use super::Hub;
 use super::hub::PredictionCamera;
 use crate::state::AppState;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ZoneFailure {
+    DestinationUnplaced,
+    ExitUnplaced,
+    PoseUntrusted,
+    NoPicture,
+    ZoneOutOfRange,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Endpoint {
+    Destination,
+    Exit,
+}
+
+pub(super) fn select_failure(
+    destination: ZoneFailure,
+    exit: ZoneFailure,
+) -> (Endpoint, ZoneFailure) {
+    let stage = |failure| match failure {
+        ZoneFailure::DestinationUnplaced => 0,
+        ZoneFailure::ExitUnplaced => 0,
+        ZoneFailure::PoseUntrusted => 1,
+        ZoneFailure::NoPicture => 2,
+        ZoneFailure::ZoneOutOfRange => 3,
+    };
+    if destination == ZoneFailure::DestinationUnplaced || stage(destination) <= stage(exit) {
+        (Endpoint::Destination, destination)
+    } else {
+        (Endpoint::Exit, exit)
+    }
+}
 
 /// Whether the prediction layer is visible, or which setting currently hides it.
 pub enum PredictionState {

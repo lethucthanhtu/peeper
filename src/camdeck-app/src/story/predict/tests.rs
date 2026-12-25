@@ -36,6 +36,17 @@ fn sink_chips_do_not_borrow_a_camera_pairs_estimate() {
 }
 
 #[test]
+fn exit_stage_failure_precedes_a_later_destination_failure() {
+    assert_eq!(
+        select_failure(
+            ZoneFailure::PoseUntrusted,
+            ZoneFailure::ExitUnplaced
+        ),
+        (Endpoint::Exit, ZoneFailure::ExitUnplaced)
+    );
+}
+
+#[test]
 fn chips_keep_story_order_and_never_exceed_three() {
     let story = Story {
         id: StoryId::new(4),

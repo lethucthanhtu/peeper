@@ -13,36 +13,26 @@ pub(super) fn zone_geometry<F: Fn(&CameraKey, &CameraPose) -> bool>(
         return Geometry::None;
     };
     let destination = entry_view.camera.clone();
-    let entry_point = match zone_point(entry, hub, context) {
-        Ok(point) => point,
-        Err(failure) if failure.reason == GeometryReason::ExitUnplaced => {
-            return Geometry::Tray {
-                camera: destination,
-            };
-        }
-        Err(failure) => {
-            return Geometry::AtDestination {
-                camera: destination,
-                reason: failure.reason,
-                about: failure.camera,
-            };
-        }
-    };
-    let Some(exit) = exit else {
-        return Geometry::AtDestination {
-            camera: destination.clone(),
-            reason: GeometryReason::ExitUnplaced,
-            about: context.from.clone(),
+    let destination_point = zone_point(entry, Endpoint::Destination, hub, context);
+    if let Err(ZoneFailure::DestinationUnplaced) = destination_point {
+        return Geometry::Tray {
+            camera: destination,
         };
-    };
-    let exit_point = match zone_point(exit, hub, context) {
-        Ok(point) => point,
-        Err(failure) => {
-            return Geometry::AtDestination {
-                camera: destination,
-                reason: failure.reason,
-                about: failure.camera,
-            };
+    }
+    let exit_point = exit
+        .map(|exit| zone_point(exit, Endpoint::Exit, hub, context))
+        .unwrap_or_else(|| Err(ZoneFailure::ExitUnplaced));
+    let (entry_point, exit_point) = match (destination_point, exit_point) {
+        (Ok(entry_point), Ok(exit_point)) => (entry_point, exit_point),
+        (Err(destination_failure), Err(exit_failure)) => {
+            let (endpoint, failure) = select_failure(destination_failure, exit_failure);
+            return failure_geometry(endpoint, failure, destination, context);
+        }
+        (Err(failure), Ok(_)) => {
+            return failure_geometry(Endpoint::Destination, failure, destination, context);
+        }
+        (Ok(_), Err(failure)) => {
+            return failure_geometry(Endpoint::Exit, failure, destination, context);
         }
     };
     let mut chord = Chord {
@@ -64,37 +54,62 @@ pub(super) fn zone_geometry<F: Fn(&CameraKey, &CameraPose) -> bool>(
 
 fn zone_point<F: Fn(&CameraKey, &CameraPose) -> bool>(
     zone: ZoneId,
+    endpoint: Endpoint,
     hub: &Hub,
     context: &GeometryContext<'_, F>,
-) -> Result<[f32; 2], GeometryFailure> {
+) -> Result<[f32; 2], ZoneFailure> {
     let zones = hub.engine().zones();
-    let view = zones.view_of(zone).ok_or_else(|| GeometryFailure {
-        reason: GeometryReason::ExitUnplaced,
-        camera: context.from.clone(),
-    })?;
-    let fail = |reason| GeometryFailure {
-        reason,
-        camera: view.camera.clone(),
+    let unplaced = match endpoint {
+        Endpoint::Destination => ZoneFailure::DestinationUnplaced,
+        Endpoint::Exit => ZoneFailure::ExitUnplaced,
     };
-    let (pose_state, pose) =
-        pose_for_view(view, context.poses).ok_or_else(|| fail(GeometryReason::ExitUnplaced))?;
+    let view = zones.view_of(zone).ok_or(unplaced)?;
+    let (pose_state, pose) = pose_for_view(view, context.poses).ok_or(unplaced)?;
     if !(context.placed)(&view.camera, pose) {
-        return Err(fail(GeometryReason::ExitUnplaced));
+        return Err(unplaced);
     }
     if !camdeck_sitemap::predict::trusted_angle(pose.yaw_deg) || !trusted_site_point(pose) {
-        return Err(fail(GeometryReason::PoseUntrusted));
+        return Err(ZoneFailure::PoseUntrusted);
     }
     let image_px = image_px(&view.camera, view.view, context.cameras)
-        .ok_or_else(|| fail(GeometryReason::NoPicture))?;
+        .ok_or(ZoneFailure::NoPicture)?;
     let centre = zones
         .zones(view)
         .iter()
         .find(|candidate| candidate.id == zone)
         .map(|candidate| candidate.centre)
-        .ok_or_else(|| fail(GeometryReason::ZoneOutOfRange))?;
+        .ok_or(ZoneFailure::ZoneOutOfRange)?;
     let ground = camdeck_sitemap::predict::ground_point(pose_state, image_px, centre)
-        .ok_or_else(|| fail(GeometryReason::ZoneOutOfRange))?;
-    site_point(ground, pose).ok_or_else(|| fail(GeometryReason::PoseUntrusted))
+        .ok_or(ZoneFailure::ZoneOutOfRange)?;
+    site_point(ground, pose).ok_or(ZoneFailure::PoseUntrusted)
+}
+
+fn failure_geometry<F>(
+    endpoint: Endpoint,
+    failure: ZoneFailure,
+    destination: CameraKey,
+    context: &GeometryContext<'_, F>,
+) -> Geometry {
+    let reason = match failure {
+        ZoneFailure::DestinationUnplaced => {
+            return Geometry::Tray {
+                camera: destination,
+            };
+        }
+        ZoneFailure::ExitUnplaced => GeometryReason::ExitUnplaced,
+        ZoneFailure::PoseUntrusted => GeometryReason::PoseUntrusted,
+        ZoneFailure::NoPicture => GeometryReason::NoPicture,
+        ZoneFailure::ZoneOutOfRange => GeometryReason::ZoneOutOfRange,
+    };
+    let about = match endpoint {
+        Endpoint::Destination => destination.clone(),
+        Endpoint::Exit => context.from.clone(),
+    };
+    Geometry::AtDestination {
+        camera: destination,
+        reason,
+        about,
+    }
 }
 
 fn pose_for_view<'a>(
