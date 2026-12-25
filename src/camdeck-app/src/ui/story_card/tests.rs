@@ -43,7 +43,15 @@ fn story(state: StoryState, toward: Option<&str>, top: Vec<(Node, Likelihood)>) 
         from: key("g"),
         toward: toward.map(key),
         state,
-        top,
+        elapsed_s: 0.0,
+        top: top
+            .into_iter()
+            .map(|(node, band)| camdeck_sitemap::story::RankedNode {
+                node,
+                share: if band == Likelihood::Likely { 0.6 } else { 0.2 },
+                band,
+            })
+            .collect(),
     }
 }
 

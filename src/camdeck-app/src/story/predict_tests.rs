@@ -1,0 +1,129 @@
+use std::collections::HashSet;
+use std::time::Instant;
+
+use camdeck_sitemap::{Class, Node, Story, StoryId, StoryState, View, ZoneId};
+
+use super::*;
+
+#[test]
+fn sink_chips_do_not_borrow_a_camera_pairs_estimate() {
+    let story = Story {
+        id: StoryId::new(4),
+        class: Class::Person,
+        linked: false,
+        from: CameraKey("gate".into()),
+        toward: Some(CameraKey("yard".into())),
+        state: StoryState::Expected { window_s: (8, 15) },
+        elapsed_s: 5.0,
+        top: vec![camdeck_sitemap::story::RankedNode {
+            node: Node::LeftSite,
+            share: 0.6,
+            band: Likelihood::Likely,
+        }],
+    };
+    assert_eq!(
+        assessment(
+            &story,
+            Node::LeftSite,
+            Some(ZoneId(1)),
+            &Hub::default(),
+            0.6
+        ),
+        Assessment::NoWindow
+    );
+}
+
+#[test]
+fn chips_keep_story_order_and_never_exceed_three() {
+    let story = Story {
+        id: StoryId::new(4),
+        class: Class::Person,
+        linked: false,
+        from: CameraKey("gate".into()),
+        toward: None,
+        state: StoryState::Expected { window_s: (8, 15) },
+        elapsed_s: 5.0,
+        top: [
+            Node::LeftSite,
+            Node::Indoors,
+            Node::StandingStill,
+            Node::BlindSpot(7),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, node)| camdeck_sitemap::story::RankedNode {
+            node,
+            share: if i == 0 { 0.6 } else { 0.2 },
+            band: if i == 0 {
+                Likelihood::Likely
+            } else {
+                Likelihood::Possible
+            },
+        })
+        .collect(),
+    };
+    let chips = story_prediction(
+        &story,
+        &Hub::default(),
+        &[],
+        &Default::default(),
+        &|_, _| true,
+    )
+    .chips;
+    assert_eq!(chips.len(), 3);
+    assert_eq!(
+        chips
+            .iter()
+            .map(|chip| chip.target.clone())
+            .collect::<Vec<_>>(),
+        [Target::LeftSite, Target::Indoors, Target::StandingStill]
+    );
+}
+
+#[test]
+fn learning_candidates_sort_by_count_then_zone_and_fill_only_open_slots() {
+    let routes = vec![(ZoneId(4), 7, 20), (ZoneId(2), 7, 20), (ZoneId(3), 9, 20)];
+    assert!(select_learning_routes(1, routes.clone(), &HashSet::new(), &Hub::default()).is_empty());
+    assert!(select_learning_routes(3, routes, &HashSet::new(), &Hub::default()).is_empty());
+}
+
+#[test]
+fn path_and_chord_debug_output_never_contains_coordinates() {
+    let path = TrackPath {
+        camera: CameraKey("gate".into()),
+        view: View::Home,
+        start: [9876.5, -9876.5],
+        points: [[9876.5, -9876.5]; 4],
+    };
+    let chord = Chord {
+        from: [9876.5, -9876.5],
+        to: [12345.75, -12345.75],
+        learning: false,
+        widths_m: Some((0.5, 1.0)),
+    };
+    let debug = format!("{path:?} {chord:?}");
+    assert!(!debug.contains("9876.5") && !debug.contains("12345.75"));
+    assert!(debug.contains("points: 5") && debug.contains("points: 2"));
+}
+
+#[test]
+fn prediction_off_and_tracking_off_are_distinct_states() {
+    let dir = crate::test_home::data_dir();
+    let mut state = AppState::new(
+        &dir,
+        &camdeck_config::model::Config::default(),
+        camdeck_config::model::Layout::default(),
+    );
+    let hub = Hub::default();
+    state.settings.map.prediction = false;
+    assert!(matches!(
+        hub.prediction(&state, Instant::now(), |_, _| true),
+        PredictionState::TrackingOff
+    ));
+    state.settings.map.prediction = true;
+    state.settings.detection.story_tracking = false;
+    assert!(matches!(
+        hub.prediction(&state, Instant::now(), |_, _| true),
+        PredictionState::TrackingOff
+    ));
+}

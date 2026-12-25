@@ -30,6 +30,8 @@ const MAX_SPEED_MPS: f32 = 12.0;
 /// one of its finest cells (8 px). A foot that projects farther is so near the horizon that one
 /// pixel is many metres, and its path means nothing.
 const MAX_RANGE_M: f32 = 50.0;
+/// An angle is trusted when its absolute standard deviation is no wider than this many degrees.
+pub const ANGLE_SIGMA_LIMIT_DEG: f32 = 15.0;
 
 /// One ground point per entry of [`STEPS_S`], metres in the camera frame.
 pub type GroundPath = [[f32; 2]; STEPS_S.len()];
@@ -52,6 +54,11 @@ pub fn predicted_path(
 /// than [`MAX_RANGE_M`] from the camera.
 pub fn ground_point(pose: &PoseState, image_px: [f32; 2], point: [f32; 2]) -> Option<[f32; 2]> {
     project_ground(&camera(pose.pose()?, image_px)?, image_px, point)
+}
+
+/// Build the pinhole camera once for consumers that project more than one point from one frame.
+pub fn camera_for_prediction(pose: &PoseState, image_px: [f32; 2]) -> Option<PinholeCamera> {
+    camera(pose.pose()?, image_px)
 }
 
 /// The ground path of a track seen by `camera`. `None` when the picture has no positive, finite
@@ -100,10 +107,11 @@ fn project_ground(camera: &PinholeCamera, image_px: [f32; 2], point: [f32; 2]) -
 
 /// The camera model of `pose`; `None` when it is not trusted or not usable.
 fn camera(pose: &CameraPose, image_px: [f32; 2]) -> Option<PinholeCamera> {
-    let low = [pose.height_m, pose.tilt_deg, pose.hfov_deg]
-        .iter()
-        .any(|e| e.label() == ConfidenceLabel::Low);
-    if low {
+    if pose.height_m.label() == ConfidenceLabel::Low
+        || !trusted_angle(pose.tilt_deg)
+        || !trusted_angle(pose.hfov_deg)
+        || !(0.0..180.0).contains(&pose.hfov_deg.value)
+    {
         return None;
     }
     if !picture_size(image_px) {
@@ -120,6 +128,14 @@ fn camera(pose: &CameraPose, image_px: [f32; 2]) -> Option<PinholeCamera> {
         0.0,
     )
     .ok()
+}
+
+/// Angle confidence must use an absolute sigma: relative error makes zero degrees look unknown.
+pub fn trusted_angle(angle: camdeck_geo::Estimate<f32>) -> bool {
+    angle.value.is_finite()
+        && angle.cov.is_finite()
+        && angle.cov >= 0.0
+        && angle.cov.sqrt() <= ANGLE_SIGMA_LIMIT_DEG
 }
 
 #[cfg(test)]
@@ -332,7 +348,7 @@ mod tests {
             None
         );
         let mut low = pose();
-        low.tilt_deg = estimate(45.0, 0.31);
+        low.tilt_deg = estimate(45.0, 0.35);
         assert_eq!(ground_point(&known(low), IMAGE_PX, [0.75, 0.5]), None);
     }
 
@@ -350,8 +366,8 @@ mod tests {
     fn a_low_height_tilt_or_lens_has_no_path() {
         let blur: [fn(&mut CameraPose); 3] = [
             |p| p.height_m = estimate(3.0, 0.31),
-            |p| p.tilt_deg = estimate(45.0, 0.31),
-            |p| p.hfov_deg = estimate(90.0, 0.31),
+            |p| p.tilt_deg = estimate(45.0, 0.35),
+            |p| p.hfov_deg = estimate(90.0, 0.25),
         ];
         for (i, blur) in blur.into_iter().enumerate() {
             let mut low = pose();

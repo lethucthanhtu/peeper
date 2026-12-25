@@ -95,9 +95,14 @@ pub fn window_sentence(lo: u32, hi: u32) -> String {
 
 /// Same as [`window_sentence`], in a chosen language.
 pub fn window_sentence_in(lang: Lang, lo: u32, hi: u32) -> String {
+    let range = if lo == hi {
+        lo.to_string()
+    } else {
+        format!("{lo}-{hi}")
+    };
     match lang {
-        Lang::En => format!("At least 8 in 10 arrive within {lo}-{hi} s"),
-        Lang::Vi => format!("Ít nhất 8 trong 10 người tới sau {lo}-{hi} giây"),
+        Lang::En => format!("8 in 10 arrive within {range} s"),
+        Lang::Vi => format!("8 trong 10 người đến trong khoảng {range} giây"),
     }
 }
 
@@ -154,11 +159,11 @@ mod tests {
     fn the_window_sentence_is_the_one_the_owner_is_asked_about() {
         assert_eq!(
             window_sentence_in(Lang::En, 12, 25),
-            "At least 8 in 10 arrive within 12-25 s"
+            "8 in 10 arrive within 12-25 s"
         );
         assert_eq!(
             window_sentence_in(Lang::Vi, 12, 25),
-            "Ít nhất 8 trong 10 người tới sau 12-25 giây"
+            "8 trong 10 người đến trong khoảng 12-25 giây"
         );
     }
 }

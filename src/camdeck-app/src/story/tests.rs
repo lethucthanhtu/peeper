@@ -240,17 +240,17 @@ fn a_changed_view_does_not_reuse_the_previous_frame_size_or_tracks() {
     let now = Instant::now();
     hub.feed(&state, &id, feed_of(&[person_at(0.4)]), now);
     assert_eq!(
-        hub.prediction_cameras(&state)
+        hub.prediction_cameras(&state, now)
             .next()
-            .and_then(|(_, _, _, image_px, _)| image_px),
+            .and_then(|camera| camera.image_px),
         Some([SIDE as f32, SIDE as f32])
     );
 
     state.ptz_moves.insert(id.clone(), 1);
     assert_eq!(
-        hub.prediction_cameras(&state)
+        hub.prediction_cameras(&state, now)
             .next()
-            .map(|(_, _, view, _, _)| view),
+            .map(|camera| camera.view),
         Some(None),
         "a camera moving after its last frame has no usable view"
     );
@@ -259,10 +259,10 @@ fn a_changed_view_does_not_reuse_the_previous_frame_size_or_tracks() {
         .active_preset
         .insert(id.clone(), camdeck_core::ids::PresetId::new("3"));
     hub.feed(&state, &id, Feed::default(), now + FAST);
-    let (_, tracker, view, image_px, _) = hub.prediction_cameras(&state).next().unwrap();
-    assert_eq!(view, Some(camdeck_sitemap::View::Preset(3)));
-    assert_eq!(image_px, None);
-    assert_eq!(tracker.ids().count(), 0);
+    let camera = hub.prediction_cameras(&state, now + FAST).next().unwrap();
+    assert_eq!(camera.view, Some(camdeck_sitemap::View::Preset(3)));
+    assert_eq!(camera.image_px, None);
+    assert_eq!(camera.tracker.ids().count(), 0);
 }
 
 #[test]
@@ -273,7 +273,7 @@ fn story_never_written_to_alarm_history() {
     let before = state.notifications.alarms.len();
     let mut hub = Hub::default();
     let t = walk_through(&mut hub, &state, &id, Instant::now());
-    hub.tick(t + Duration::from_secs(30));
+    hub.tick(&state, t + Duration::from_secs(30));
     assert!(!hub.stories().is_empty());
     // The hub only ever borrows the state: it has no way to add an alarm.
     assert_eq!(state.notifications.alarms.len(), before);
@@ -372,7 +372,7 @@ fn switching_story_tracking_off_wipes_everything() {
     assert!(hub.stories().is_empty());
     assert_eq!(hub.camera_keys().count(), 0);
     assert_eq!(hub.held_hists(), 0);
-    hub.tick(t + Duration::from_secs(1));
+    hub.tick(&state, t + Duration::from_secs(1));
     assert!(hub.stories().is_empty());
 }
 

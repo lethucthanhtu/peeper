@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::story::{Likelihood, Node};
+use crate::story::{Likelihood, Node, RankedNode};
 use crate::zones::ZoneId;
 
 /// One learned route out of the exit zone.
@@ -18,9 +18,9 @@ pub(super) struct Route {
 /// Mass the three sinks share at least, even when the routes explain everything.
 const SINK_FLOOR: f32 = 0.1;
 /// A node at or above this mass is the likely place.
-const LIKELY_AT: f32 = 0.5;
+pub const LIKELY_AT: f32 = 0.5;
 /// A node below this mass is not shown.
-const POSSIBLE_AT: f32 = 0.15;
+pub const POSSIBLE_AT: f32 = 0.15;
 /// Nodes shown at most.
 const SHOWN: usize = 3;
 
@@ -56,22 +56,27 @@ pub(super) fn posterior(routes: &[Route], blind: &[u32]) -> Vec<(Node, f32)> {
 
 /// Order nodes by mass (ties by node order) and label them: at least 0.5 is likely, at least
 /// 0.15 possible, at most three are kept.
-pub(super) fn rank(post: &[(Node, f32)]) -> Vec<(Node, Likelihood)> {
+/// Turn a posterior share into its visible ordinal band.
+pub fn band(share: f32) -> Option<Likelihood> {
+    (share >= POSSIBLE_AT).then_some(if share >= LIKELY_AT {
+        Likelihood::Likely
+    } else {
+        Likelihood::Possible
+    })
+}
+
+pub(super) fn rank(post: &[(Node, f32)]) -> Vec<RankedNode> {
     let mut v = post.to_vec();
     v.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     v.into_iter()
-        .filter(|(_, m)| *m >= POSSIBLE_AT)
-        .take(SHOWN)
-        .map(|(n, m)| {
-            (
-                n,
-                if m >= LIKELY_AT {
-                    Likelihood::Likely
-                } else {
-                    Likelihood::Possible
-                },
-            )
+        .filter_map(|(node, share)| {
+            Some(RankedNode {
+                node,
+                share,
+                band: band(share)?,
+            })
         })
+        .take(SHOWN)
         .collect()
 }
 
@@ -159,18 +164,19 @@ mod tests {
             (Node::StandingStill, 0.08),
         ];
         let r = rank(&post);
-        assert_eq!(
-            r,
-            vec![
-                (Node::Zone(ZoneId(2)), Likelihood::Likely),
-                (Node::LeftSite, Likelihood::Possible)
-            ]
-        );
+        assert_eq!(r[0].node, Node::Zone(ZoneId(2)));
+        assert_eq!(r[0].band, Likelihood::Likely);
+        assert_eq!(r[1].node, Node::LeftSite);
+        assert_eq!(r[1].band, Likelihood::Possible);
         let flat = vec![
             (Node::LeftSite, 0.34),
             (Node::Indoors, 0.33),
             (Node::StandingStill, 0.33),
         ];
-        assert!(rank(&flat).iter().all(|(_, l)| *l == Likelihood::Possible));
+        assert!(
+            rank(&flat)
+                .iter()
+                .all(|ranked| ranked.band == Likelihood::Possible)
+        );
     }
 }

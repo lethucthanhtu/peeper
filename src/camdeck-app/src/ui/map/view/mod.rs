@@ -74,7 +74,7 @@ pub(crate) fn show(
     }
     zone_bar::show(ui, state, &mut site_mem.zone, &mut msgs);
     let hub = grid.detect.story();
-    hub.tick(Instant::now());
+    hub.tick(state, Instant::now());
     let stories = hub.site(|key| crate::story::site::camera_name(state, key));
     if over_map {
         // seam: replaced by lane B/C

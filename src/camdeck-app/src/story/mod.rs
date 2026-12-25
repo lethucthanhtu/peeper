@@ -19,7 +19,8 @@ pub use hub::Hub;
 pub(crate) use hub::preset_slot;
 mod predict;
 pub use predict::{
-    Assessment, Chip, Chord, Prediction, PredictionState, StoryPrediction, Target, TrackPath,
+    Assessment, Chip, Chord, Geometry, GeometryReason, Prediction, PredictionState,
+    StoryPrediction, Target, TrackPath,
 };
 pub mod site;
 

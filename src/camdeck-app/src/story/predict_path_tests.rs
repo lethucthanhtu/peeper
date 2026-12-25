@@ -69,15 +69,15 @@ fn paths(
     poses: &std::collections::BTreeMap<ViewKey, PoseState>,
     is_placed: bool,
 ) -> Vec<TrackPath> {
-    track_paths(
-        &CameraKey("gate".into()),
+    let key = CameraKey("gate".into());
+    let camera = PredictionCamera {
+        key: &key,
         tracker,
         view,
         image_px,
         degraded,
-        poses,
-        &|_, _| is_placed,
-    )
+    };
+    track_paths(&camera, poses, &|_, _| is_placed)
 }
 
 #[test]
@@ -192,7 +192,7 @@ fn every_untrusted_or_missing_live_path_input_abstains() {
     );
 
     let mut low_lens = pose();
-    low_lens.tilt_deg.cov = (low_lens.tilt_deg.value * 0.31).powi(2);
+    low_lens.tilt_deg.cov = (low_lens.tilt_deg.value * 0.35).powi(2);
     let bad_lens = pose_map(&key, View::Home, known(View::Home, low_lens));
     assert!(
         paths(

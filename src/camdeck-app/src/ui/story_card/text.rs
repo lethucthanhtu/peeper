@@ -70,9 +70,9 @@ pub fn card(story: &Story, site: &Site) -> CardText {
     let places = story
         .top
         .iter()
-        .filter_map(|(node, likelihood)| {
-            let place = place(story, site, &from, toward.as_deref(), *node)?;
-            Some(format!("{place} ({})", word(*likelihood)))
+        .filter_map(|ranked| {
+            let place = place(story, site, &from, toward.as_deref(), ranked.node)?;
+            Some(format!("{place} ({})", word(ranked.band)))
         })
         .collect();
     CardText {

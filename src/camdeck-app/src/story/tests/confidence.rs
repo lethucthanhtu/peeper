@@ -217,7 +217,7 @@ fn switching_prediction_off_hides_paths_but_keeps_learning_transits() {
         now = transit(&mut hub, &state, &ids, now);
     }
     assert!(matches!(
-        hub.prediction(&state, |_, _| true),
+        hub.prediction(&state, now, |_, _| true),
         crate::story::PredictionState::Off
     ));
     let count = |hub: &Hub| {
@@ -254,9 +254,9 @@ fn prediction_output_shows_ready_and_learning_pairs_from_one_exit() {
     place_three(&mut state, &ids);
     now = ticks_three(&mut hub, &state, &ids, Some(0), 8, now);
     now = ticks_three(&mut hub, &state, &ids, None, 20, now);
-    hub.tick(now + Duration::from_secs(1));
+    hub.tick(&state, now + Duration::from_secs(1));
 
-    let crate::story::PredictionState::On(model) = hub.prediction(&state, |_, _| true) else {
+    let crate::story::PredictionState::On(model) = hub.prediction(&state, now, |_, _| true) else {
         panic!("prediction is enabled");
     };
     let id = hub
@@ -296,8 +296,10 @@ fn prediction_output_shows_ready_and_learning_pairs_from_one_exit() {
         crate::story::Assessment::Learning { k: 1, n: 20 }
     );
     assert_eq!(side_chip.band, None);
-    let chord = side_chip.chord.as_ref().expect("both cameras are placed");
-    assert!(chord.learning);
+    assert!(matches!(
+        side_chip.geometry,
+        crate::story::Geometry::Chord(ref chord) if chord.learning && chord.widths_m.is_none()
+    ));
 }
 
 #[test]
@@ -311,9 +313,9 @@ fn prediction_output_shows_a_learning_pair_when_no_route_is_ready() {
     place_three(&mut state, &ids);
     let now = ticks_three(&mut hub, &state, &ids, Some(0), 8, now);
     let now = ticks_three(&mut hub, &state, &ids, None, 20, now);
-    hub.tick(now + Duration::from_secs(1));
+    hub.tick(&state, now + Duration::from_secs(1));
 
-    let crate::story::PredictionState::On(model) = hub.prediction(&state, |_, _| true) else {
+    let crate::story::PredictionState::On(model) = hub.prediction(&state, now, |_, _| true) else {
         panic!("prediction is enabled");
     };
     let id = hub
@@ -342,7 +344,10 @@ fn prediction_output_shows_a_learning_pair_when_no_route_is_ready() {
         crate::story::Assessment::Learning { k: 1, n: 20 }
     );
     assert_eq!(chip.band, None);
-    assert_eq!(chip.chord.as_ref().map(|chord| chord.learning), Some(true));
+    assert!(matches!(
+        chip.geometry,
+        crate::story::Geometry::Chord(ref chord) if chord.learning && chord.widths_m.is_none()
+    ));
 }
 
 #[test]
@@ -358,7 +363,7 @@ fn an_unplaced_entry_camera_keeps_its_chip_in_the_tray_without_a_chord() {
     }
     now = ticks(&mut hub, &state, &ids, Some(0), 8, now);
     now = ticks(&mut hub, &state, &ids, None, 20, now);
-    hub.tick(now + Duration::from_secs(1));
+    hub.tick(&state, now + Duration::from_secs(1));
 
     let from = key_of(&state, &ids[0]);
     let toward = key_of(&state, &ids[1]);
@@ -394,7 +399,7 @@ fn an_unplaced_entry_camera_keeps_its_chip_in_the_tray_without_a_chord() {
     }
 
     let crate::story::PredictionState::On(model) =
-        hub.prediction(&state, |camera, _| camera == &from)
+        hub.prediction(&state, now, |camera, _| camera == &from)
     else {
         panic!("prediction is enabled");
     };
@@ -413,12 +418,11 @@ fn an_unplaced_entry_camera_keeps_its_chip_in_the_tray_without_a_chord() {
             )
         })
         .unwrap_or_else(|| panic!("the trained pair is a story target: {:?}", model.stories));
-    assert!(chip.tray);
-    assert!(chip.chord.is_none());
+    assert!(matches!(chip.geometry, crate::story::Geometry::Tray { .. }));
 
     for unplaced in [&from, &toward] {
         let crate::story::PredictionState::On(model) =
-            hub.prediction(&state, |camera, _| camera != unplaced)
+            hub.prediction(&state, now, |camera, _| camera != unplaced)
         else {
             panic!("prediction is enabled");
         };
@@ -437,11 +441,13 @@ fn an_unplaced_entry_camera_keeps_its_chip_in_the_tray_without_a_chord() {
                 )
             })
             .expect("the trained pair is a story target");
-        assert!(chip.tray, "unplaced endpoint {unplaced:?}");
-        assert!(chip.chord.is_none(), "unplaced endpoint {unplaced:?}");
+        assert!(
+            !matches!(chip.geometry, crate::story::Geometry::Chord(_)),
+            "unplaced endpoint {unplaced:?}"
+        );
     }
 
-    let crate::story::PredictionState::On(model) = hub.prediction(&state, |_, _| true) else {
+    let crate::story::PredictionState::On(model) = hub.prediction(&state, now, |_, _| true) else {
         panic!("prediction is enabled");
     };
     let story = model
@@ -459,6 +465,5 @@ fn an_unplaced_entry_camera_keeps_its_chip_in_the_tray_without_a_chord() {
             )
         })
         .expect("the trained pair is a story target");
-    assert!(!chip.tray);
-    assert!(chip.chord.is_some());
+    assert!(matches!(chip.geometry, crate::story::Geometry::Chord(_)));
 }

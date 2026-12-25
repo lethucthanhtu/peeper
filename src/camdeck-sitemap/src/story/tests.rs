@@ -77,7 +77,8 @@ fn expected_window_then_overdue() {
     assert_eq!(e.exit_zone(id), Some(a));
     let s = only(e.tick(secs(t0, 5)));
     assert_eq!(s.state, StoryState::Expected { window_s: (8, 15) });
-    assert_eq!(s.top, vec![(Node::Zone(b), Likelihood::Likely)]);
+    assert_eq!(s.top[0].node, Node::Zone(b));
+    assert_eq!(s.top[0].band, Likelihood::Likely);
     assert_eq!(s.toward, Some(cam("back")));
     assert_eq!(s.from, cam("front"));
     assert!(!s.linked);
@@ -111,7 +112,7 @@ fn quiet_pair_drifts_to_sinks_not_blind_spot() {
     e.on_end(&vk("front"), &ended(EXIT, Class::Person), None, t0)
         .unwrap();
     let s = only(e.tick(secs(t0, 45)));
-    let nodes: Vec<Node> = s.top.iter().map(|(n, _)| *n).collect();
+    let nodes: Vec<Node> = s.top.iter().map(|ranked| ranked.node).collect();
     assert!(
         nodes.contains(&Node::LeftSite) && nodes.contains(&Node::Indoors),
         "{nodes:?}"
@@ -127,9 +128,13 @@ fn blind_spot_shares_mass_while_arrival_is_due() {
     e.on_end(&vk("front"), &ended(EXIT, Class::Person), None, t0)
         .unwrap();
     let s = only(e.tick(secs(t0, 5)));
-    let nodes: Vec<Node> = s.top.iter().map(|(n, _)| *n).collect();
+    let nodes: Vec<Node> = s.top.iter().map(|ranked| ranked.node).collect();
     assert_eq!(nodes, vec![Node::Zone(b), Node::BlindSpot(7)]);
-    assert!(s.top.iter().all(|(_, l)| *l == Likelihood::Possible));
+    assert!(
+        s.top
+            .iter()
+            .all(|ranked| ranked.band == Likelihood::Possible)
+    );
 }
 
 #[test]
@@ -145,10 +150,11 @@ fn likelihood_is_ordinal() {
             toward,
             state,
             top,
+            elapsed_s: _,
         } = s;
         let _: (StoryId, Class, bool, CameraKey, Option<CameraKey>) =
             (id, class, linked, from, toward);
-        let _: Vec<(Node, Likelihood)> = top;
+        let _: Vec<crate::story::RankedNode> = top;
         match state {
             StoryState::Learning { k, n } => {
                 let _: (u32, u32) = (k, n);
@@ -166,8 +172,11 @@ fn likelihood_is_ordinal() {
     let stories = e.tick(secs(t0, 5));
     assert!(!stories.is_empty());
     for s in stories {
-        for (_, l) in &s.top {
-            assert!(matches!(l, Likelihood::Likely | Likelihood::Possible));
+        for ranked in &s.top {
+            assert!(matches!(
+                ranked.band,
+                Likelihood::Likely | Likelihood::Possible
+            ));
         }
         check(s);
     }

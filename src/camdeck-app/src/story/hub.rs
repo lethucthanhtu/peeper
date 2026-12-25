@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use camdeck_core::ids::DeviceId;
 use camdeck_sitemap::{
-    CameraKey, Det, Hist, Story, StoryEngine, TrackEvent, TrackId, Tracker, View,
+    CameraKey, Det, Hist, RETENTION, Story, StoryEngine, TrackEvent, TrackId, Tracker, View,
 };
 
 use super::hists::TrackHists;
@@ -32,6 +32,15 @@ struct Cam {
     last: Instant,
     /// Smoothed time between analysed frames.
     interval: Duration,
+}
+
+/// One live camera's inputs for the prediction view-model.
+pub(super) struct PredictionCamera<'a> {
+    pub key: &'a CameraKey,
+    pub tracker: &'a Tracker,
+    pub view: Option<View>,
+    pub image_px: Option<[f32; 2]>,
+    pub degraded: bool,
 }
 
 impl Cam {
@@ -164,7 +173,11 @@ impl Hub {
     }
 
     /// Advance the stories to `t` without a new frame (overdue and expiry need time to pass).
-    pub fn tick(&mut self, t: Instant) {
+    pub fn tick(&mut self, state: &AppState, t: Instant) {
+        self.cams.retain(|_, cam| {
+            state.camera(&cam.source).is_some()
+                && t.saturating_duration_since(cam.last) <= RETENTION
+        });
         for cam in self.cams.values_mut() {
             cam.hists.expire(t);
         }
@@ -200,11 +213,23 @@ impl Hub {
     pub(super) fn prediction_cameras(
         &self,
         state: &AppState,
-    ) -> impl Iterator<Item = (&CameraKey, &Tracker, Option<View>, Option<[f32; 2]>, bool)> {
-        self.cams.iter().map(|(key, cam)| {
+        now: Instant,
+    ) -> impl Iterator<Item = PredictionCamera<'_>> {
+        self.cams.iter().filter_map(move |(key, cam)| {
+            if state.camera(&cam.source).is_none()
+                || now.saturating_duration_since(cam.last) > camdeck_sitemap::tracker::MAX_AGE
+            {
+                return None;
+            }
             let current_view = view_of(state, &cam.source);
             let view = (current_view == cam.view).then_some(current_view).flatten();
-            (key, &cam.tracker, view, cam.image_px, cam.degraded())
+            Some(PredictionCamera {
+                key,
+                tracker: &cam.tracker,
+                view,
+                image_px: cam.image_px,
+                degraded: cam.degraded(),
+            })
         })
     }
 

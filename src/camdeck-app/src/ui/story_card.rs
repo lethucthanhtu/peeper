@@ -49,7 +49,7 @@ pub fn window(ctx: &egui::Context, state: &AppState, detect: &mut DetectUi) {
         return;
     }
     let hub = detect.story();
-    hub.tick(Instant::now());
+    hub.tick(state, Instant::now());
     let site = hub.site(|key| site::camera_name(state, key));
     egui::Window::new(i18n::t(Key::StoryTitle))
         .id(egui::Id::unique("camdeck.story.window"))
