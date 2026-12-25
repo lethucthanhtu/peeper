@@ -45,37 +45,20 @@ pub(super) fn story_prediction(
             continue;
         };
         if let (Node::Zone(zone), Target::Camera { camera, view }) = (top.node, &target) {
-            let window = exit
-                .map(|exit| hub.engine().transit().state(exit, zone))
-                .and_then(|pair| match pair {
-                    PairState::Ready { window_s, .. } => Some(rounded_window(window_s)),
-                    _ => None,
-                });
-            if let Some(group) = zones
-                .iter_mut()
-                .find(|group| &group.camera == camera && group.view == *view)
-            {
-                group.share += top.share;
-                if top.share > group.strongest_share {
-                    group.strongest_share = top.share;
-                    group.strongest_zone = zone;
-                }
-                if let Some(window) = window {
-                    group.window = Some(group.window.map_or(window, |current| {
-                        (current.0.min(window.0), current.1.max(window.1))
-                    }));
-                }
-            } else {
-                zones.push(ZoneGroup {
-                    order,
-                    camera: camera.clone(),
-                    view: *view,
-                    share: top.share,
-                    strongest_share: top.share,
-                    strongest_zone: zone,
-                    window,
-                });
-            }
+            let Some(pair_state) =
+                exit.map(|exit| hub.engine().transit().state(exit, zone))
+            else {
+                continue;
+            };
+            add_ready_candidate(
+                &mut zones,
+                order,
+                camera.clone(),
+                *view,
+                zone,
+                top.share,
+                pair_state,
+            );
         } else {
             resolved.push((order, top.node, top.share, top.band, target, None));
         }
@@ -204,6 +187,44 @@ pub(super) fn story_prediction(
     }
 }
 
+fn add_ready_candidate(
+    groups: &mut Vec<ZoneGroup>,
+    order: usize,
+    camera: CameraKey,
+    view: View,
+    zone: ZoneId,
+    share: f32,
+    pair_state: PairState,
+) {
+    let PairState::Ready { window_s, .. } = pair_state else {
+        return;
+    };
+    let window = rounded_window(window_s);
+    if let Some(group) = groups
+        .iter_mut()
+        .find(|group| group.camera == camera && group.view == view)
+    {
+        group.share += share;
+        if share > group.strongest_share {
+            group.strongest_share = share;
+            group.strongest_zone = zone;
+        }
+        group.window = Some(group.window.map_or(window, |current| {
+            (current.0.min(window.0), current.1.max(window.1))
+        }));
+    } else {
+        groups.push(ZoneGroup {
+            order,
+            camera,
+            view,
+            share,
+            strongest_share: share,
+            strongest_zone: zone,
+            window: Some(window),
+        });
+    }
+}
+
 pub(super) fn select_learning_routes(
     chip_count: usize,
     mut routes: Vec<(ZoneId, u32, u32)>,
@@ -265,5 +286,42 @@ pub(super) fn assessment(
             Assessment::Learning { k, n }
         }
         _ => Assessment::NoWindow,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn learning_pair_does_not_change_ready_group_share_or_zone() {
+        let camera = CameraKey("yard".into());
+        let mut groups = Vec::new();
+        add_ready_candidate(
+            &mut groups,
+            0,
+            camera.clone(),
+            View::Home,
+            ZoneId(2),
+            0.4,
+            PairState::Ready {
+                window_s: (8.0, 12.0),
+                overdue_after_s: 18.0,
+                share: 0.4,
+            },
+        );
+        add_ready_candidate(
+            &mut groups,
+            1,
+            camera,
+            View::Home,
+            ZoneId(3),
+            0.9,
+            PairState::Learning { k: 19, n: 20 },
+        );
+
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].share, 0.4);
+        assert_eq!(groups[0].strongest_zone, ZoneId(2));
     }
 }
