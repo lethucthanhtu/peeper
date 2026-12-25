@@ -97,6 +97,12 @@ pub enum StoryState {
     Ended,
 }
 
+/// Round a nominal transit window the same way every story surface does: down at the start and
+/// up at the end, so the whole-second range still contains the measured window.
+pub fn rounded_window(window_s: (f32, f32)) -> (u32, u32) {
+    (window_s.0.floor() as u32, window_s.1.ceil() as u32)
+}
+
 /// A person who left a camera's view and where they probably are now.
 ///
 /// Holds no floating-point number: likelihood is ordinal and times are whole seconds.
@@ -165,6 +171,14 @@ impl StoryEngine {
     /// The learned transit statistics.
     pub fn transit(&self) -> &TransitModel {
         &self.transit
+    }
+
+    /// Exit zone of an open story, if it is still retained by this engine.
+    pub fn exit_zone(&self, id: StoryId) -> Option<ZoneId> {
+        self.open
+            .iter()
+            .find(|open| open.id == id)
+            .map(|open| open.exit)
     }
 
     /// The appearance store, to switch it on or off or clear it.
@@ -373,7 +387,7 @@ impl StoryEngine {
             StoryState::Overdue
         } else {
             StoryState::Expected {
-                window_s: (main.2.0.floor() as u32, main.2.1.ceil() as u32),
+                window_s: rounded_window(main.2),
             }
         };
         let toward = self.zones.view_of(main.0).map(|v| v.camera.clone());

@@ -49,8 +49,102 @@ fn world() -> (AppState, [DeviceId; 2]) {
     (state_with(&ids, vehicles_only()), ids)
 }
 
+fn world_three() -> (AppState, [DeviceId; 3]) {
+    let ids = [
+        DeviceId::lan("gate"),
+        DeviceId::lan("yard"),
+        DeviceId::lan("side"),
+    ];
+    (state_with(&ids, vehicles_only()), ids)
+}
+
+fn tick_three(
+    hub: &mut Hub,
+    state: &AppState,
+    ids: &[DeviceId; 3],
+    at: Option<usize>,
+    person: Option<&Detection>,
+    t: Instant,
+) {
+    for (index, id) in ids.iter().enumerate() {
+        let seen = if at == Some(index) {
+            person.copied().into_iter().collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        hub.feed(state, id, feed_of(&seen), t);
+    }
+}
+
+fn ticks_three(
+    hub: &mut Hub,
+    state: &AppState,
+    ids: &[DeviceId; 3],
+    at: Option<usize>,
+    n: u8,
+    t0: Instant,
+) -> Instant {
+    let mut t = t0;
+    for i in 0..n {
+        let person = person_at(0.1 * f32::from(i % 8));
+        tick_three(hub, state, ids, at, at.map(|_| &person), t);
+        t += FAST;
+    }
+    t
+}
+
+fn transit_three(
+    hub: &mut Hub,
+    state: &AppState,
+    ids: &[DeviceId; 3],
+    target: usize,
+    t0: Instant,
+) -> Instant {
+    let t = ticks_three(hub, state, ids, Some(0), 8, t0);
+    let t = ticks_three(hub, state, ids, None, 32, t);
+    let t = ticks_three(hub, state, ids, Some(target), 8, t);
+    ticks_three(hub, state, ids, None, 160, t)
+}
+
 fn site_of(hub: &Hub, state: &AppState) -> Site {
     hub.site(|key| crate::story::site::camera_name(state, key))
+}
+
+fn place_three(state: &mut AppState, ids: &[DeviceId; 3]) {
+    use camdeck_sitemap::pose::{CameraPose, PoseState};
+
+    for (index, id) in ids.iter().enumerate() {
+        let camera = key_of(state, id);
+        let value = index as f32 * 10.0;
+        let estimate = |value: f32| camdeck_geo::Estimate {
+            value,
+            cov: (value.abs() * 0.05).powi(2),
+            source: camdeck_geo::Source::OwnerSet,
+        };
+        let pose = CameraPose {
+            xy: camdeck_geo::Estimate {
+                value: [value, 0.0],
+                cov: [[0.0; 2]; 2],
+                source: camdeck_geo::Source::OwnerSet,
+            },
+            height_m: estimate(3.0),
+            yaw_deg: estimate(10.0),
+            tilt_deg: estimate(45.0),
+            hfov_deg: estimate(90.0),
+            distortion: [0.0, 0.0],
+            reach_set_m: None,
+        };
+        state.sitemap.poses.insert(
+            camdeck_sitemap::ViewKey {
+                camera,
+                view: camdeck_sitemap::View::Home,
+            },
+            PoseState::Known {
+                view: camdeck_sitemap::View::Home,
+                pose,
+            },
+        );
+    }
 }
 
 /// Walk-throughs `1..=n` in a fresh hub, and the site as the Map and the story card read it.
@@ -110,4 +204,261 @@ fn the_count_grows_one_walk_through_at_a_time() {
         let got: Vec<_> = links.iter().map(|l| l.learned).collect();
         assert_eq!(got, [Learned::Learning { k: want, n: 20 }]);
     }
+}
+
+#[test]
+fn switching_prediction_off_hides_paths_but_keeps_learning_transits() {
+    let _turn = serial();
+    let (mut state, ids) = world();
+    state.settings.map.prediction = false;
+    let mut hub = Hub::default();
+    let mut now = Instant::now();
+    for _ in 0..20 {
+        now = transit(&mut hub, &state, &ids, now);
+    }
+    assert!(matches!(
+        hub.prediction(&state, |_, _| true),
+        crate::story::PredictionState::Off
+    ));
+    let count = |hub: &Hub| {
+        hub.engine()
+            .transit()
+            .stats()
+            .iter()
+            .map(|stats| stats.count)
+            .sum::<u32>()
+    };
+    let before = count(&hub);
+    assert!(before >= 20, "learned transits are retained while hidden");
+
+    transit(&mut hub, &state, &ids, now);
+    assert!(
+        count(&hub) > before,
+        "the disabled map does not stop transit learning"
+    );
+}
+
+#[test]
+fn prediction_output_shows_ready_and_learning_pairs_from_one_exit() {
+    let _turn = serial();
+    let (mut state, ids) = world_three();
+    let gate = key_of(&state, &ids[0]);
+    let yard = key_of(&state, &ids[1]);
+    let side = key_of(&state, &ids[2]);
+    let mut hub = Hub::default();
+    let mut now = Instant::now();
+    for _ in 0..20 {
+        now = transit_three(&mut hub, &state, &ids, 1, now);
+    }
+    now = transit_three(&mut hub, &state, &ids, 2, now);
+    place_three(&mut state, &ids);
+    now = ticks_three(&mut hub, &state, &ids, Some(0), 8, now);
+    now = ticks_three(&mut hub, &state, &ids, None, 20, now);
+    hub.tick(now + Duration::from_secs(1));
+
+    let crate::story::PredictionState::On(model) = hub.prediction(&state, |_, _| true) else {
+        panic!("prediction is enabled");
+    };
+    let id = hub
+        .stories()
+        .iter()
+        .find(|story| {
+            story.from == gate
+                && matches!(story.state, camdeck_sitemap::StoryState::Expected { .. })
+        })
+        .map(|story| story.id)
+        .expect("the last Gate exit is expected");
+    let story = model
+        .stories
+        .iter()
+        .find(|story| story.id == id)
+        .expect("the last Gate exit is expected");
+    let yard_chip = story
+        .chips
+        .iter()
+        .find(|chip| {
+            matches!(&chip.target, crate::story::Target::Camera { camera, .. } if camera == &yard)
+        })
+        .expect("the ready pair is ranked in top");
+    assert!(matches!(
+        yard_chip.assessment,
+        crate::story::Assessment::Ready { .. }
+    ));
+    let side_chip = story
+        .chips
+        .iter()
+        .find(|chip| {
+            matches!(&chip.target, crate::story::Target::Camera { camera, .. } if camera == &side)
+        })
+        .expect("the under-trained pair is appended");
+    assert_eq!(
+        side_chip.assessment,
+        crate::story::Assessment::Learning { k: 1, n: 20 }
+    );
+    assert_eq!(side_chip.band, None);
+    let chord = side_chip.chord.as_ref().expect("both cameras are placed");
+    assert!(chord.learning);
+}
+
+#[test]
+fn prediction_output_shows_a_learning_pair_when_no_route_is_ready() {
+    let _turn = serial();
+    let (mut state, ids) = world_three();
+    let gate = key_of(&state, &ids[0]);
+    let yard = key_of(&state, &ids[1]);
+    let mut hub = Hub::default();
+    let now = transit_three(&mut hub, &state, &ids, 1, Instant::now());
+    place_three(&mut state, &ids);
+    let now = ticks_three(&mut hub, &state, &ids, Some(0), 8, now);
+    let now = ticks_three(&mut hub, &state, &ids, None, 20, now);
+    hub.tick(now + Duration::from_secs(1));
+
+    let crate::story::PredictionState::On(model) = hub.prediction(&state, |_, _| true) else {
+        panic!("prediction is enabled");
+    };
+    let id = hub
+        .stories()
+        .iter()
+        .find(|story| {
+            story.from == gate
+                && matches!(story.state, camdeck_sitemap::StoryState::Learning { .. })
+        })
+        .map(|story| story.id)
+        .expect("the last Gate exit is still learning");
+    let story = model
+        .stories
+        .iter()
+        .find(|story| story.id == id)
+        .expect("the last Gate exit is still learning");
+    let chip = story
+        .chips
+        .iter()
+        .find(|chip| {
+            matches!(&chip.target, crate::story::Target::Camera { camera, .. } if camera == &yard)
+        })
+        .expect("the learning pair is shown even with an empty top");
+    assert_eq!(
+        chip.assessment,
+        crate::story::Assessment::Learning { k: 1, n: 20 }
+    );
+    assert_eq!(chip.band, None);
+    assert_eq!(chip.chord.as_ref().map(|chord| chord.learning), Some(true));
+}
+
+#[test]
+fn an_unplaced_entry_camera_keeps_its_chip_in_the_tray_without_a_chord() {
+    use camdeck_sitemap::pose::{CameraPose, PoseState};
+
+    let _turn = serial();
+    let (mut state, ids) = world();
+    let mut hub = Hub::default();
+    let mut now = Instant::now();
+    for _ in 0..20 {
+        now = transit(&mut hub, &state, &ids, now);
+    }
+    now = ticks(&mut hub, &state, &ids, Some(0), 8, now);
+    now = ticks(&mut hub, &state, &ids, None, 20, now);
+    hub.tick(now + Duration::from_secs(1));
+
+    let from = key_of(&state, &ids[0]);
+    let toward = key_of(&state, &ids[1]);
+    let estimate = |value: f32| camdeck_geo::Estimate {
+        value,
+        cov: (value.abs() * 0.05).powi(2),
+        source: camdeck_geo::Source::OwnerSet,
+    };
+    let pose = |xy| CameraPose {
+        xy: camdeck_geo::Estimate {
+            value: xy,
+            cov: [[0.0; 2]; 2],
+            source: camdeck_geo::Source::OwnerSet,
+        },
+        height_m: estimate(3.0),
+        yaw_deg: estimate(10.0),
+        tilt_deg: estimate(45.0),
+        hfov_deg: estimate(90.0),
+        distortion: [0.0, 0.0],
+        reach_set_m: None,
+    };
+    for (camera, position) in [(&from, [0.0, 0.0]), (&toward, [10.0, 0.0])] {
+        state.sitemap.poses.insert(
+            camdeck_sitemap::ViewKey {
+                camera: camera.clone(),
+                view: camdeck_sitemap::View::Home,
+            },
+            PoseState::Known {
+                view: camdeck_sitemap::View::Home,
+                pose: pose(position),
+            },
+        );
+    }
+
+    let crate::story::PredictionState::On(model) =
+        hub.prediction(&state, |camera, _| camera == &from)
+    else {
+        panic!("prediction is enabled");
+    };
+    let story = model
+        .stories
+        .iter()
+        .find(|story| matches!(story.state, camdeck_sitemap::StoryState::Expected { .. }))
+        .expect("the new story has an arrival window");
+    let chip = story
+        .chips
+        .iter()
+        .find(|chip| {
+            matches!(
+                &chip.target,
+                crate::story::Target::Camera { camera, .. } if camera == &toward
+            )
+        })
+        .unwrap_or_else(|| panic!("the trained pair is a story target: {:?}", model.stories));
+    assert!(chip.tray);
+    assert!(chip.chord.is_none());
+
+    for unplaced in [&from, &toward] {
+        let crate::story::PredictionState::On(model) =
+            hub.prediction(&state, |camera, _| camera != unplaced)
+        else {
+            panic!("prediction is enabled");
+        };
+        let story = model
+            .stories
+            .iter()
+            .find(|story| matches!(story.state, camdeck_sitemap::StoryState::Expected { .. }))
+            .expect("the new story has an arrival window");
+        let chip = story
+            .chips
+            .iter()
+            .find(|chip| {
+                matches!(
+                    &chip.target,
+                    crate::story::Target::Camera { camera, .. } if camera == &toward
+                )
+            })
+            .expect("the trained pair is a story target");
+        assert!(chip.tray, "unplaced endpoint {unplaced:?}");
+        assert!(chip.chord.is_none(), "unplaced endpoint {unplaced:?}");
+    }
+
+    let crate::story::PredictionState::On(model) = hub.prediction(&state, |_, _| true) else {
+        panic!("prediction is enabled");
+    };
+    let story = model
+        .stories
+        .iter()
+        .find(|story| matches!(story.state, camdeck_sitemap::StoryState::Expected { .. }))
+        .expect("the new story has an arrival window");
+    let chip = story
+        .chips
+        .iter()
+        .find(|chip| {
+            matches!(
+                &chip.target,
+                crate::story::Target::Camera { camera, .. } if camera == &toward
+            )
+        })
+        .expect("the trained pair is a story target");
+    assert!(!chip.tray);
+    assert!(chip.chord.is_some());
 }

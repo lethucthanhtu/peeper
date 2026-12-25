@@ -25,6 +25,7 @@ struct Cam {
     /// The device whose frames feed it; its twin is ignored while this one is live.
     source: DeviceId,
     view: Option<View>,
+    image_px: Option<[f32; 2]>,
     tracker: Tracker,
     /// The last appearance of each live track, handed to the engine when the track ends.
     hists: TrackHists,
@@ -38,6 +39,7 @@ impl Cam {
         Cam {
             source,
             view: None,
+            image_px: None,
             tracker: Tracker::new(),
             hists: TrackHists::default(),
             last: t,
@@ -117,9 +119,11 @@ impl Hub {
         let view = view_of(state, id);
         if view != cam.view {
             cam.view = view;
+            cam.image_px = None;
             cam.tracker = Tracker::new();
             cam.hists.clear();
         }
+        cam.image_px = feed.image_px;
         let Some(view) = view.filter(|_| !cam.degraded()) else {
             cam.hists.clear();
             self.engine.pause_camera(&key);
@@ -190,6 +194,18 @@ impl Hub {
     /// Every camera fed so far.
     pub(super) fn camera_keys(&self) -> impl Iterator<Item = &CameraKey> {
         self.cams.keys()
+    }
+
+    /// The live track inputs needed by the prediction view-model.
+    pub(super) fn prediction_cameras(
+        &self,
+        state: &AppState,
+    ) -> impl Iterator<Item = (&CameraKey, &Tracker, Option<View>, Option<[f32; 2]>, bool)> {
+        self.cams.iter().map(|(key, cam)| {
+            let current_view = view_of(state, &cam.source);
+            let view = (current_view == cam.view).then_some(current_view).flatten();
+            (key, &cam.tracker, view, cam.image_px, cam.degraded())
+        })
     }
 
     /// Follow the story settings; call it on every UI poll so a change reaches the worker even

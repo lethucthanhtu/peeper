@@ -70,9 +70,11 @@ pub(super) fn only(stories: Vec<Story>) -> Story {
 #[test]
 fn expected_window_then_overdue() {
     let mut e = StoryEngine::new();
-    let (_, b, t0) = train(&mut e, Instant::now());
-    e.on_end(&vk("front"), &ended(EXIT, Class::Person), None, t0)
+    let (a, b, t0) = train(&mut e, Instant::now());
+    let id = e
+        .on_end(&vk("front"), &ended(EXIT, Class::Person), None, t0)
         .unwrap();
+    assert_eq!(e.exit_zone(id), Some(a));
     let s = only(e.tick(secs(t0, 5)));
     assert_eq!(s.state, StoryState::Expected { window_s: (8, 15) });
     assert_eq!(s.top, vec![(Node::Zone(b), Likelihood::Likely)]);
@@ -80,6 +82,13 @@ fn expected_window_then_overdue() {
     assert_eq!(s.from, cam("front"));
     assert!(!s.linked);
     assert_eq!(only(e.tick(secs(t0, 25))).state, StoryState::Overdue);
+    assert_eq!(only(e.tick(secs(t0, 601))).state, StoryState::Ended);
+    assert_eq!(e.exit_zone(id), None);
+}
+
+#[test]
+fn rounded_window_is_shared_and_contains_the_measured_range() {
+    assert_eq!(super::rounded_window((8.1, 14.01)), (8, 15));
 }
 
 #[test]

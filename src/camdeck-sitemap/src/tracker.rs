@@ -235,6 +235,11 @@ impl Tracker {
         self.tracks.iter().find(|tr| tr.id == id)?.motion()
     }
 
+    /// Class of live track `id`.
+    pub fn class(&self, id: TrackId) -> Option<Class> {
+        self.tracks.iter().find(|tr| tr.id == id).map(|tr| tr.class)
+    }
+
     /// Ids of the live tracks.
     pub fn ids(&self) -> impl Iterator<Item = TrackId> + '_ {
         self.tracks.iter().map(|tr| tr.id)

@@ -136,6 +136,7 @@ fn tap_skips_motion_regions_and_takes_no_histogram_while_appearance_is_off() {
     tap::set_appearance(false);
     let feed = feed_of(&[motion, person_at(0.5)]);
     assert_eq!(feed.seen.len(), 1);
+    assert_eq!(feed.image_px, Some([SIDE as f32, SIDE as f32]));
     assert!(feed.seen[0].hist.is_none());
     assert_eq!(format!("{feed:?}"), "Feed { seen: 1 }");
 }
@@ -228,6 +229,40 @@ fn a_camera_moved_off_its_preset_has_no_view() {
     state.active_preset.clear();
     hub.feed(&state, &id, feed_of(&[]), Instant::now());
     assert!(hub.moved(&key_of(&state, &id)));
+}
+
+#[test]
+fn a_changed_view_does_not_reuse_the_previous_frame_size_or_tracks() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+    let mut hub = Hub::default();
+    let now = Instant::now();
+    hub.feed(&state, &id, feed_of(&[person_at(0.4)]), now);
+    assert_eq!(
+        hub.prediction_cameras(&state)
+            .next()
+            .and_then(|(_, _, _, image_px, _)| image_px),
+        Some([SIDE as f32, SIDE as f32])
+    );
+
+    state.ptz_moves.insert(id.clone(), 1);
+    assert_eq!(
+        hub.prediction_cameras(&state)
+            .next()
+            .map(|(_, _, view, _, _)| view),
+        Some(None),
+        "a camera moving after its last frame has no usable view"
+    );
+    state.ptz_moves.clear();
+    state
+        .active_preset
+        .insert(id.clone(), camdeck_core::ids::PresetId::new("3"));
+    hub.feed(&state, &id, Feed::default(), now + FAST);
+    let (_, tracker, view, image_px, _) = hub.prediction_cameras(&state).next().unwrap();
+    assert_eq!(view, Some(camdeck_sitemap::View::Preset(3)));
+    assert_eq!(image_px, None);
+    assert_eq!(tracker.ids().count(), 0);
 }
 
 #[test]

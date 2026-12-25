@@ -33,6 +33,8 @@ mod on {
     /// Every person, vehicle and animal box of one frame, before the class and area filters.
     #[derive(Clone, Default, PartialEq)]
     pub struct Feed {
+        /// True source-picture dimensions, when the worker had a decoded frame.
+        pub image_px: Option<[f32; 2]>,
         pub seen: Vec<Seen>,
     }
 
@@ -79,7 +81,10 @@ mod on {
                 }
             })
             .collect();
-        Feed { seen }
+        Feed {
+            image_px: Some([frame.width as f32, frame.height as f32]),
+            seen,
+        }
     }
 
     /// A score to sort by: one that is not a number ranks below every real one.

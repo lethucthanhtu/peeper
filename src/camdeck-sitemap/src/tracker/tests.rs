@@ -229,6 +229,8 @@ fn motion_is_the_mean_over_the_recent_observations() {
     assert!(near(m.foot, [0.24, 0.57]), "{m:?}");
     assert!(near(m.velocity, [0.04, 0.02]), "{m:?}");
     assert!((m.over_s - 4.0 * FRAME).abs() < 1e-4, "{m:?}");
+    assert_eq!(tr.class(id), Some(Class::Person));
+    assert_eq!(tr.class(TrackId::fresh()), None);
 }
 
 #[test]
