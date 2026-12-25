@@ -1,6 +1,7 @@
 //! Ways out of the number editor: what each saves, for which camera, and where the focus goes.
 
 use super::*;
+use crate::ui::sitemap_view::tests::facts::{DraftRig, draft_rig, map};
 use crate::ui::sitemap_view::tests::{
     Rig, applying_rig, camera_name, state_with_map, state_with_unlinked_map,
 };
@@ -87,6 +88,18 @@ fn a_number_error_is_announced_and_goes_when_the_text_changes() {
     field.type_text("d");
     rig.harness.run();
     assert!(rig.harness.query_by_label(VIEW_ERROR).is_none());
+}
+
+#[test]
+fn invalid_enter_keeps_the_editor_focused_without_saving() {
+    let mut rig = guessed();
+    open_number(&mut rig.harness, "field of view");
+    replace_number(&mut rig.harness, VIEW, "abc");
+    rig.harness.key_press(Key::Enter);
+    rig.harness.step();
+    rig.harness.get_by_label(VIEW_ERROR);
+    assert!(focused(&rig.harness, Role::TextInput, VIEW));
+    assert_eq!(edits(&rig.msgs), [""; 0]);
 }
 
 #[test]
@@ -223,6 +236,65 @@ fn a_click_on_nothing_saves_a_valid_number_and_takes_no_focus() {
     rig.harness.run();
     one_view_for_gate(&edits(&rig.msgs));
     assert_eq!(rig.harness.ctx.memory(|m| m.focused()), None);
+}
+
+#[test]
+fn a_different_card_action_saves_the_valid_number_draft() {
+    let mut rig = guessed();
+    open_number(&mut rig.harness, "field of view");
+    replace_number(&mut rig.harness, VIEW, "72.5");
+    click(&mut rig.harness, "Move Gate on the map");
+    one_view_for_gate(&edits(&rig.msgs));
+    assert!(!is_open(&rig.harness, VIEW));
+}
+
+#[test]
+fn leaving_the_map_saves_one_valid_draft_for_its_camera() {
+    let mut rig = draft_rig(map(|pose| {
+        pose.hfov_deg.value = 76.4;
+        pose.hfov_deg.source = Source::Default;
+    }));
+    open_number(&mut rig.harness, "field of view");
+    replace_number(&mut rig.harness, VIEW, "72.5");
+    let msg = crate::ui::sitemap_view::leave(
+        &rig.harness.ctx,
+        &rig.state.borrow(),
+        &mut rig.memory.borrow_mut(),
+    );
+    assert!(matches!(
+        msg.as_slice(),
+        [Msg::Sitemap(crate::sitemap::SitemapMsg::Edit(
+            view,
+            camdeck_sitemap::model::OwnerEdit::CameraHfov(value)
+        ))] if view == &gate() && *value == 72.5
+    ));
+    assert!(rig.memory.borrow().number_edit.is_none());
+}
+
+#[test]
+fn leaving_the_map_drops_invalid_or_read_only_drafts() {
+    for read_only in [false, true] {
+        let mut rig: DraftRig = draft_rig(map(|pose| {
+            pose.hfov_deg.value = 76.4;
+            pose.hfov_deg.source = Source::Default;
+        }));
+        open_number(&mut rig.harness, "field of view");
+        replace_number(
+            &mut rig.harness,
+            VIEW,
+            if read_only { "72.5" } else { "abc" },
+        );
+        if read_only {
+            rig.state.borrow_mut().sitemap.read_only = true;
+        }
+        let msg = crate::ui::sitemap_view::leave(
+            &rig.harness.ctx,
+            &rig.state.borrow(),
+            &mut rig.memory.borrow_mut(),
+        );
+        assert!(msg.is_empty());
+        assert!(rig.memory.borrow().number_edit.is_none());
+    }
 }
 
 #[test]

@@ -376,6 +376,71 @@ fn escape_right_after_a_number_is_saved_is_the_map_s_again() {
 }
 
 #[test]
+fn escape_in_the_frame_after_opening_the_number_editor_cancels_only_the_editor() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Change field of view of Gate")
+        .click();
+    rig.harness.step();
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::TextInput, GATE_VIEW)
+            .is_none(),
+        "the editor starts after its Change action's frame"
+    );
+    rig.harness.key_press(Key::Escape);
+    rig.harness.step();
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::TextInput, GATE_VIEW)
+            .is_none()
+    );
+    assert!(
+        !rig.sent().iter().any(|m| m.contains("CloseMap")),
+        "{:?}",
+        rig.sent()
+    );
+}
+
+#[test]
+fn back_saves_a_valid_number_draft_once_and_drops_an_invalid_one() {
+    for (text, saves) in [("72.5", true), ("abc", false)] {
+        let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+        rig.harness
+            .get_by_role_and_label(Role::Button, "Change field of view of Gate")
+            .click();
+        rig.harness.run();
+        let field = rig
+            .harness
+            .get_by_role_and_label(Role::TextInput, GATE_VIEW);
+        field.focus();
+        rig.harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        rig.harness.run();
+        rig.harness
+            .get_by_role_and_label(Role::TextInput, GATE_VIEW)
+            .type_text(text);
+        rig.harness.run();
+        rig.harness
+            .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::MapBackToGrid))
+            .click();
+        rig.harness.run();
+        let saved: Vec<_> = rig
+            .sent()
+            .into_iter()
+            .filter(|message| message.contains("CameraHfov"))
+            .collect();
+        assert_eq!(saved.len(), usize::from(saves), "{text}: {saved:?}");
+        assert!(
+            rig.sent()
+                .iter()
+                .any(|message| message.contains("CloseMap")),
+            "{:?}",
+            rig.sent()
+        );
+    }
+}
+
+#[test]
 fn escape_right_after_a_number_is_saved_still_belongs_to_the_heading_being_set() {
     let mut rig = unfocused_invalid_number();
     let change = "Change heading of Gate";

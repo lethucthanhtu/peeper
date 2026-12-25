@@ -82,3 +82,11 @@ fn a_wait_that_times_out_prints_the_parked_messages() {
         matches!(m, Msg::SyncRestored { .. })
     });
 }
+
+#[test]
+#[should_panic(expected = "unexpected restore; parked messages: [SyncSoon]")]
+fn assert_no_msg_fails_when_the_unwanted_message_is_parked() {
+    let f = super::fixture();
+    f.rt.notifier().send(Msg::SyncSoon);
+    assert_no_msg(&f, "restore", |m| matches!(m, Msg::SyncSoon));
+}

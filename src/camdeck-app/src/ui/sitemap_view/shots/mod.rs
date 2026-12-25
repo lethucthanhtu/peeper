@@ -1,11 +1,11 @@
 //! Shots of the Map screen for the output check (`docs/design/map2d-output-check.md`).
 //!
-//! With the `map-shots` feature, the ignored test `render_map_shots` draws every frame of the approved
-//! 2D map mockup that the code can show, from the real Map screen code and a fixed demo site,
-//! into PNG files of 1440 x 900 at one pixel per point in the dark theme, and writes
-//! `manifest.json` next to them. A frame the code cannot show yet is listed as `not-built` with
-//! where to look; it is never faked. Without the feature the frame table and its doc check, the
-//! demo site and the id-clash test of every state are still built and run.
+//! With the `map-shots` feature, the ignored `render_map_shots` test renders each built frame from
+//! the real Map screen and a fixed demo site as a 1440 x 900 dark-theme PNG, then writes a
+//! `manifest.json`. Frames that the code does not render yet are recorded as `not-built`, not
+//! simulated. The main frames use `MAP_SHOTS_LANG`; the four camera-number examples are always
+//! rendered in both English and Vietnamese. Without the feature, the frame table, demo site,
+//! documentation check and state id-clash test still run.
 //!
 //! - `MAP_SHOTS_DIR`: the output folder (default `<target dir>/map-shots`);
 //! - `MAP_SHOTS_LANG`: `vi` (default) or `en`;

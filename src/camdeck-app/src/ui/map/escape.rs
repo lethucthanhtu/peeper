@@ -31,6 +31,10 @@ fn placing_key() -> egui::Id {
     egui::Id::unique("map.escape.placing")
 }
 
+fn editor_key() -> egui::Id {
+    egui::Id::unique("map.escape.number_editor")
+}
+
 /// Says whether an inline question (the "Forget learned paths" one) is open on the Map. It answers
 /// Escape itself, as a cancel, so the map must not take it to close itself. Said again in each
 /// frame that draws the question: the pass is kept, so a question that is no longer drawn (a build
@@ -43,6 +47,33 @@ pub(crate) fn question(ctx: &egui::Context, open: bool) {
 /// The same for placing a camera by hand. It has its own key, as both can be on at once.
 pub(crate) fn placing(ctx: &egui::Context, on: bool) {
     hold(ctx, placing_key(), on);
+}
+
+/// The number editor owns Escape while open, without sharing placement's longer hold.
+pub(crate) fn editor(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(editor_key(), on));
+}
+
+pub(crate) fn editor_blocks_map(
+    ctx: &egui::Context,
+    own: Option<egui::Id>,
+    editor_open: bool,
+) -> bool {
+    if !editor_open {
+        return false;
+    }
+    let owner = ctx.data(|d| d.get_temp::<Option<egui::Id>>(owner_key()).flatten());
+    own.is_none_or(|own| owner != Some(own))
+}
+
+pub(crate) fn forget_text_owner(ctx: &egui::Context, field: Option<egui::Id>) {
+    let Some(field) = field else {
+        return;
+    };
+    let owner = ctx.data(|d| d.get_temp::<Option<egui::Id>>(owner_key()).flatten());
+    if owner == Some(field) {
+        ctx.data_mut(|d| d.insert_temp(owner_key(), None::<egui::Id>));
+    }
 }
 
 fn hold(ctx: &egui::Context, key: egui::Id, on: bool) {
@@ -105,6 +136,10 @@ pub(crate) fn take(ctx: &egui::Context, own: Option<egui::Id>) -> bool {
     }
     let owner = ctx.data(|d| d.get_temp::<Option<egui::Id>>(owner_key()).flatten());
     if owner.is_some() && owner != own {
+        return false;
+    }
+    let editor_open = ctx.data(|d| d.get_temp::<bool>(editor_key()).unwrap_or(false));
+    if editor_open && owner != own {
         return false;
     }
     ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))

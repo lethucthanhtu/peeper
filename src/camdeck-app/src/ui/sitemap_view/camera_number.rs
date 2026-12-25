@@ -11,7 +11,7 @@ use super::markers::Ctx;
 use super::words::num;
 use crate::i18n::map::camera_facts as words;
 use crate::sitemap::SitemapMsg;
-use crate::ui::map::{placing, take};
+use crate::ui::map::{editor, forget_text_owner, take};
 use crate::ui::theme;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -34,6 +34,7 @@ pub(super) struct NumberEdit {
     pub(super) prefilled: String,
     pub(super) invalid: bool,
     pub(super) change_button: egui::Id,
+    pub(super) input: Option<egui::Id>,
     focus_input: bool,
 }
 
@@ -54,6 +55,7 @@ impl NumberEdit {
             text,
             invalid: false,
             change_button,
+            input: None,
             focus_input: true,
         }
     }
@@ -86,11 +88,13 @@ pub(super) enum Tap {
 }
 
 /// Opens the editor of a fact in place of any other. The one already open keeps its draft.
-pub(super) fn begin(mem: &mut ViewState, edit: Edit, change_button: egui::Id) {
+pub(super) fn begin(ctx: &egui::Context, mem: &mut ViewState, edit: Edit, change_button: egui::Id) {
     let same = |open: &NumberEdit| open.view == edit.view && open.fact == edit.fact;
     if !mem.number_edit.as_ref().is_some_and(same) {
         let new = NumberEdit::new(edit.view, edit.fact, edit.value, change_button);
         mem.number_edit = Some(new);
+        editor(ctx, true);
+        ctx.request_repaint();
     }
 }
 
@@ -105,20 +109,23 @@ pub(super) fn show(
     tap: Option<Tap>,
 ) -> Option<SitemapMsg> {
     let mut edit = mem.number_edit.take()?;
+    let ctx = ui.ctx().clone();
     let on_map = |pose| cx.on_map(&edit.view, pose);
     if !cx.site.cameras.get(&edit.view).is_some_and(on_map)
         || (edit.fact == Fact::Reach && cx.site.scale.label() == ConfidenceLabel::Low)
     {
+        close(&ctx, None, edit.input);
         return None;
     }
-    let ctx = ui.ctx().clone();
     let spec = spec(edit.fact, &cx.name(&edit.view.camera));
     if edit.view != *view {
         // Another camera was opened: its card has no place for this draft.
-        return edit.draft(&spec).ok().flatten();
+        let saved = edit.draft(&spec).ok().flatten();
+        close(&ctx, None, edit.input);
+        return saved;
     }
     if tap == Some(Tap::Confirm(edit.fact)) {
-        close(&ctx, mem, Some(edit.change_button));
+        close(&ctx, Some(edit.change_button), edit.input);
         return None;
     }
 
@@ -138,9 +145,9 @@ pub(super) fn show(
     // While the editor is open, focused or not, Escape is its own: the hold keeps the Map from
     // closing. It is let go only to ask whether a popup, a dialog or another field has the key.
     let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-    placing(&ctx, false);
+    editor(&ctx, false);
     if cx.state.dialogs.open.is_none() && take(&ctx, Some(response.id)) {
-        close(&ctx, mem, Some(edit.change_button));
+        close(&ctx, Some(edit.change_button), Some(response.id));
         return None;
     }
     let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -151,7 +158,7 @@ pub(super) fn show(
     } else if response.lost_focus() || tap.is_some() {
         if let Ok(sent) = edit.draft(&spec) {
             // Enter stays on the card; a click or Tab already chose where the focus goes.
-            close(&ctx, mem, enter.then_some(edit.change_button));
+            close(&ctx, enter.then_some(edit.change_button), Some(response.id));
             return sent;
         }
         edit.invalid = true;
@@ -173,18 +180,35 @@ pub(super) fn show(
             Some(&message),
         );
     }
-    placing(&ctx, true);
+    edit.input = Some(response.id);
+    editor(&ctx, true);
     mem.number_edit = Some(edit);
     None
 }
 
 /// Ends the editor, which [`show`] has taken out of `mem`: Escape is the Map's again unless a
 /// camera is being placed, and the focus goes to `back` if given.
-fn close(ctx: &egui::Context, mem: &ViewState, back: Option<egui::Id>) {
-    placing(ctx, mem.placing.is_some());
+pub(super) fn close(ctx: &egui::Context, back: Option<egui::Id>, input: Option<egui::Id>) {
+    editor(ctx, false);
+    forget_text_owner(ctx, input);
     if let Some(back) = back {
         ctx.memory_mut(|m| m.request_focus(back));
     }
+    ctx.request_repaint();
+}
+
+pub(super) fn save_on_leave(
+    ctx: &egui::Context,
+    mem: &mut ViewState,
+    name: &str,
+    can_save: bool,
+) -> Option<SitemapMsg> {
+    let edit = mem.number_edit.take()?;
+    let saved = can_save
+        .then(|| edit.draft(&spec(edit.fact, name)).ok().flatten())
+        .flatten();
+    close(ctx, None, edit.input);
+    saved
 }
 
 /// The words, range and edit of the number of `fact` for the camera called `name`.

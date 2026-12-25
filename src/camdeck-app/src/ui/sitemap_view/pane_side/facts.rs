@@ -97,7 +97,7 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
     match effect {
         Some((Effect::Send(m), _)) => msgs.push(Msg::Sitemap(m)),
         Some((Effect::Edit(edit), button)) => {
-            camera_number::begin(mem, edit, button);
+            camera_number::begin(ui.ctx(), mem, edit, button);
         }
         Some((Effect::Move(v), _)) => mem.focus_camera = Some(v),
         Some((Effect::Aim(v), _)) => {

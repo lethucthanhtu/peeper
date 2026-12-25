@@ -111,14 +111,52 @@ pub struct ViewState {
 }
 
 impl ViewState {
+    pub(crate) fn number_edit_open(&self) -> bool {
+        self.number_edit.is_some()
+    }
+
     /// Ends every change of the map that is open, for a scan that runs. Nothing is saved or
-    /// undone. [`show`] ends the camera number editor itself.
-    pub(crate) fn stop_editing(&mut self) {
+    /// undone, including any camera number draft.
+    pub(crate) fn stop_editing(&mut self, ctx: &egui::Context) {
+        if self.number_edit.is_some() {
+            let input = self.number_edit.as_ref().and_then(|edit| edit.input);
+            camera_number::close(ctx, None, input);
+        }
+        self.number_edit = None;
         self.placing = None;
         self.drag = None;
         self.zone = None;
         self.correct = Default::default();
     }
+}
+
+/// Ends an editor when the Map is left, saving only a valid draft that is still editable.
+pub(crate) fn leave(ctx: &egui::Context, state: &AppState, mem: &mut ViewState) -> Vec<Msg> {
+    let Some(edit) = mem.number_edit.as_ref() else {
+        return Vec::new();
+    };
+    let name = crate::sitemap::device_of(state, &edit.view.camera)
+        .map(|id| state.display_name(&id))
+        .unwrap_or_default();
+    let can_save = if state.sitemap.editable() {
+        state
+            .sitemap
+            .site
+            .as_ref()
+            .and_then(|site| {
+                let pose = site.cameras.get(&edit.view)?;
+                Some(
+                    badge::linked(site, &edit.view.camera, pose)
+                        && !(edit.fact == camera_number::Fact::Reach
+                            && site.scale.label() == camdeck_geo::ConfidenceLabel::Low),
+                )
+            })
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    let saved = camera_number::save_on_leave(ctx, mem, &name, can_save);
+    saved.map_or_else(Vec::new, |msg| vec![Msg::Sitemap(msg)])
 }
 
 /// The top of the Map screen before any map is built: the empty-state notes, or the failure
@@ -187,6 +225,17 @@ fn live_cameras(state: &AppState) -> BTreeSet<CameraKey> {
 pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let kept = state.sitemap.site.is_some();
+    if state
+        .sitemap
+        .site
+        .as_ref()
+        .is_none_or(|site| site.cameras.is_empty())
+        && mem.number_edit.is_some()
+    {
+        let input = mem.number_edit.as_ref().and_then(|edit| edit.input);
+        camera_number::close(ui.ctx(), None, input);
+        mem.number_edit = None;
+    }
     if !kept && state.sitemap.sweep.is_active() {
         sweep::progress(ui, state, mem, &mut msgs);
         ui.ctx().request_repaint_after(BUILD_REPAINT);
@@ -211,7 +260,9 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
         return prebuild(ui, state, mem);
     };
     let scanning = state.sitemap.is_scanning();
-    if !state.sitemap.editable() {
+    if !state.sitemap.editable() && mem.number_edit.is_some() {
+        let input = mem.number_edit.as_ref().and_then(|edit| edit.input);
+        camera_number::close(ui.ctx(), None, input);
         mem.number_edit = None;
     }
     if !scanning && matches!(build, BuildState::Failed(_)) {

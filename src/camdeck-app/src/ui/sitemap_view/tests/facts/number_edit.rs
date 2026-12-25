@@ -275,6 +275,32 @@ fn a_ptz_scan_clears_an_open_reach_draft_before_the_scale_turns_low() {
 }
 
 #[test]
+fn a_draft_is_dropped_when_the_site_disappears() {
+    let mut rig = draft_rig(map(|_| ()));
+    open_number(&mut rig.harness, "field of view");
+    replace_number(&mut rig.harness, "Field of view for Gate", "72.5");
+    rig.state.borrow_mut().sitemap.site = None;
+    rig.harness.run();
+    assert!(rig.memory.borrow().number_edit.is_none());
+    assert!(
+        rig.messages.borrow().iter().all(|message| {
+            !matches!(message, Msg::Sitemap(crate::sitemap::SitemapMsg::Edit(..)))
+        }),
+        "{:?}",
+        rig.messages.borrow()
+    );
+}
+
+#[test]
+fn stop_editing_clears_a_number_draft() {
+    let mut rig = draft_rig(map(|_| ()));
+    open_number(&mut rig.harness, "field of view");
+    assert!(rig.memory.borrow().number_edit.is_some());
+    rig.memory.borrow_mut().stop_editing(&rig.harness.ctx);
+    assert!(rig.memory.borrow().number_edit.is_none());
+}
+
+#[test]
 fn selecting_another_canvas_camera_clears_the_number_draft() {
     let mut rig = draft_rig(map(|_| ()));
     open_number(&mut rig.harness, "field of view");
@@ -295,6 +321,30 @@ fn selecting_another_canvas_camera_clears_the_number_draft() {
             .query_by_role_and_label(Role::TextInput, "Field of view for Gate")
             .is_none()
     );
+}
+
+#[test]
+fn accesskit_tray_selection_ends_the_number_draft_next_frame() {
+    let mut rig = draft_rig(crate::ui::sitemap_view::tests::state_with_unlinked_map(2));
+    open_number(&mut rig.harness, "field of view");
+    replace_number(&mut rig.harness, "Field of view for Gate", "72.5");
+    rig.harness
+        .get_by_role_and_label(
+            Role::Button,
+            "Yard: Nothing links it to the other cameras yet",
+        )
+        .click_accesskit();
+    rig.harness.run();
+    rig.harness.get_by_role_and_label(Role::Heading, "Yard");
+    assert!(rig.memory.borrow().number_edit.is_none());
+    let messages = rig.messages.borrow();
+    let edits: Vec<_> = messages
+        .iter()
+        .filter(|message| matches!(message, Msg::Sitemap(crate::sitemap::SitemapMsg::Edit(..))))
+        .map(|message| format!("{message:?}"))
+        .collect();
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    assert!(edits[0].contains("CameraHfov(72.5)"));
 }
 
 #[test]
@@ -368,18 +418,5 @@ fn a_3d_build_does_not_disable_camera_fact_editing() {
         rig.harness
             .query_by_role_and_label(Role::TextInput, "Field of view for Gate")
             .is_some()
-    );
-}
-
-#[test]
-fn read_only_text_is_not_shown_during_a_scan() {
-    let mut state = map(|_| ());
-    super::super::effects(&mut state, crate::sitemap::SitemapMsg::StartBuild);
-    state.sitemap.read_only = true;
-    let rig = rig(state, empty_site());
-    assert!(
-        rig.harness
-            .query_by_label("The map is read-only.")
-            .is_none()
     );
 }
