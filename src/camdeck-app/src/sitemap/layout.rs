@@ -179,6 +179,7 @@ fn pose_of(a: &CameraAnalysis, placement: Option<Placement>, index: usize) -> Ca
         tilt_deg: a.tilt_deg,
         hfov_deg: a.hfov_deg,
         distortion: [0.0; 2],
+        reach_set_m: None,
     }
 }
 

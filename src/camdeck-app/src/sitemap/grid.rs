@@ -8,18 +8,24 @@ use camdeck_sitemap::pose::CameraPose;
 use camdeck_sitemap::{CameraKey, ViewKey};
 
 /// Shortest ground reach drawn for a camera, metres.
-const MIN_REACH_M: f32 = 3.0;
+pub(super) const MIN_REACH_M: f32 = 3.0;
 /// Longest ground reach drawn for a camera, metres.
-const MAX_REACH_M: f32 = 30.0;
+pub(super) const MAX_REACH_M: f32 = 30.0;
 /// Smallest angle below the horizon a ray is assumed to meet the ground at, degrees.
 const MIN_GROUND_ANGLE_DEG: f32 = 5.0;
 /// The picture is wider than tall: the vertical half angle is this share of the horizontal one.
 const VERTICAL_SHARE: f32 = 0.75;
 
-/// How far from the camera it sees the ground, metres: the ray along the top of the picture
-/// meets the ground at `height / tan(tilt - vertical half angle)`, kept between 3 and 30 m.
-/// A rough rule, shown as a cone, never as a number.
+/// How far from the camera it sees the ground, metres: the owner's own value when set. Else
+/// the ray along the top of the picture meets the ground at
+/// `height / tan(tilt - vertical half angle)`, kept between 3 and 30 m: a rough rule. The map
+/// draws it as a cone and the camera pane prints it.
 pub fn reach_m(pose: &CameraPose) -> f32 {
+    // A damaged file can hold any number, and the time to draw grows with the reach. `clamp`
+    // lets NaN through, so NaN counts as not set.
+    if let Some(set) = pose.reach_set_m.filter(|m| !m.is_nan()) {
+        return set.clamp(MIN_REACH_M, MAX_REACH_M);
+    }
     let half_v = pose.hfov_deg.value * 0.5 * VERTICAL_SHARE;
     let angle = (pose.tilt_deg.value - half_v).max(MIN_GROUND_ANGLE_DEG);
     let reach = pose.height_m.value / angle.to_radians().tan();

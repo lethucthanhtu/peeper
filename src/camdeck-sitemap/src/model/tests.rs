@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use camdeck_geo::grid::{BlindSpot, PackedGrid};
 use camdeck_geo::{Estimate, Method, Source};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::*;
@@ -32,6 +33,7 @@ pub(super) fn pose_at(x: f32, y: f32, height: f32) -> CameraPose {
         tilt_deg: est(30.0, Source::Default),
         hfov_deg: est(100.0, Source::Default),
         distortion: [0.0, 0.0],
+        reach_set_m: None,
     }
 }
 
@@ -384,4 +386,92 @@ fn rekey_keeps_the_entry_that_already_has_the_new_key() {
     site.rekey(&old, &new);
     assert_eq!(site.cameras.len(), 1);
     assert_eq!(site.cameras[&home("new")].xy.value, [7.0, 7.0]);
+}
+
+/// The owner's field of view and reach of camera `name`, as the map holds them.
+fn owner_view(site: &SiteFile, name: &str) -> (f32, Source, Option<f32>) {
+    let pose = &site.cameras[&home(name)];
+    (pose.hfov_deg.value, pose.hfov_deg.source, pose.reach_set_m)
+}
+
+/// Camera `name` with an owner-set field of view of 72 degrees and reach of 14 metres.
+fn set_view(site: &mut SiteFile, name: &str) {
+    site.set_edit(home(name), OwnerEdit::CameraHfov(72.0));
+    site.set_edit(home(name), OwnerEdit::CameraReach(14.0));
+}
+
+const OWNER_VIEW: (f32, Source, Option<f32>) = (72.0, Source::OwnerSet, Some(14.0));
+
+#[test]
+fn the_owners_view_survives_the_file_and_a_rebuild() {
+    let mut old = site();
+    set_view(&mut old, "a");
+    let opened = SiteFile::from_bytes(&old.to_bytes().expect("encodes")).expect("opens");
+    assert!(!opened.read_only);
+    assert_eq!(opened.file, old);
+    assert_eq!(owner_view(&opened.file, "a"), OWNER_VIEW);
+
+    let rebuilt = opened.file.rebuilt(site());
+    assert_eq!(owner_view(&rebuilt, "a"), OWNER_VIEW);
+    assert_eq!(owner_view(&rebuilt, "b"), (100.0, Source::Default, None));
+}
+
+#[test]
+fn the_owners_view_follows_a_rekey_and_the_next_rebuild() {
+    let cameras = [("new", 1.0, 1.0, 3.0), ("b", 10.0, 0.0, 2.5)];
+    let mut site = site_with(&[("old", 1.0, 1.0, 3.0), cameras[1]], vec![]);
+    set_view(&mut site, "old");
+    site.rekey(&cam("old"), &cam("new"));
+    assert_eq!(owner_view(&site, "new"), OWNER_VIEW);
+    let rebuilt = site.rebuilt(site_with(&cameras, vec![]));
+    assert_eq!(owner_view(&rebuilt, "new"), OWNER_VIEW);
+}
+
+#[test]
+fn a_file_without_an_owner_view_reads_and_writes_as_before() {
+    let bytes = site().to_bytes().expect("encodes");
+    assert!(!String::from_utf8_lossy(&bytes).contains("reach_set_m"));
+    let opened = SiteFile::from_bytes(&bytes).expect("opens").file;
+    assert_eq!(owner_view(&opened, "a"), (100.0, Source::Default, None));
+}
+
+/// The owner's edits as builds up to 0.5.60 know them.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+enum OldEdit {
+    #[serde(rename = "CameraHeight")]
+    Height(f32),
+    #[serde(rename = "CameraPosition")]
+    Position([f32; 2]),
+    #[serde(rename = "CameraYaw")]
+    Yaw(f32),
+}
+
+/// The part of the site file that holds [`OldEdit`]s, at the version those builds write.
+#[derive(Debug, Serialize, Deserialize)]
+struct OldSite {
+    #[serde(default, with = "file::pairs")]
+    edits: BTreeMap<ViewKey, Vec<OldEdit>>,
+}
+
+impl file::Versioned for OldSite {
+    const VERSION: u32 = 1;
+}
+
+/// An error here is what makes the app lock the map and leave the file alone, so an older build
+/// never writes over an answer it cannot read. That is why the version did not change.
+#[test]
+fn an_older_build_does_not_open_a_file_with_an_owner_view() {
+    let read = |edit: OwnerEdit| {
+        let mut site = site();
+        site.set_edit(home("a"), edit);
+        file::decode::<OldSite>(&site.to_bytes().expect("encodes"))
+    };
+    let known = read(OwnerEdit::CameraHeight(3.0)).expect("an edit it knows");
+    assert_eq!(known.file.edits[&home("a")], [OldEdit::Height(3.0)]);
+    for edit in [OwnerEdit::CameraHfov(72.0), OwnerEdit::CameraReach(14.0)] {
+        assert!(
+            matches!(read(edit), Err(FileError::Malformed(_))),
+            "{edit:?}"
+        );
+    }
 }

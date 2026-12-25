@@ -25,6 +25,10 @@ pub struct CameraPose {
     pub hfov_deg: Estimate<f32>,
     /// Radial lens distortion `[k1, k2]`.
     pub distortion: [f32; 2],
+    /// How far the camera sees the ground, metres, when the owner set it. `None` leaves it to be
+    /// worked out from the height, the tilt and the field of view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach_set_m: Option<f32>,
 }
 
 /// Whether the pose of a camera can be trusted right now.

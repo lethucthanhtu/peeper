@@ -25,6 +25,13 @@ impl SitemapState {
     pub(crate) fn is_scanning(&self) -> bool {
         self.build.is_busy() || self.sweep.is_active()
     }
+
+    /// Whether the owner may change the map now: it may be written, and no scan or 2D build is
+    /// about to replace it. A 3D build does not count: an edit made during one is kept and the
+    /// 3D result is dropped ([`crate::build3d::flow`]).
+    pub(crate) fn editable(&self) -> bool {
+        !self.read_only && !self.is_scanning()
+    }
 }
 
 /// The canonical key of the physical camera `id` belongs to (ADR-0060).
@@ -170,13 +177,14 @@ fn step(state: &mut AppState, m: SitemapMsg, now: Now) -> Vec<Effect> {
         }
         SitemapMsg::Solved(site) => solved(&mut state.sitemap, *site),
         SitemapMsg::Failed(why) => forward(&mut state.sitemap, BuildMsg::Failed(why)),
-        // The map stays on screen during a scan, for viewing only.
+        // A read-only map, and any map during a scan or a 2D build, stays on screen for viewing
+        // only.
         SitemapMsg::Edit(..)
         | SitemapMsg::UndoHeading(_)
         | SitemapMsg::RenameBlindSpot { .. }
         | SitemapMsg::SetMountFact { .. }
         | SitemapMsg::SetKnownDistance { .. }
-            if state.sitemap.is_scanning() =>
+            if !state.sitemap.editable() =>
         {
             Vec::new()
         }
@@ -212,6 +220,10 @@ fn step(state: &mut AppState, m: SitemapMsg, now: Now) -> Vec<Effect> {
         }
         SitemapMsg::Panned(id, pan) => {
             super::facing::on_pan(state, &id, pan);
+            Vec::new()
+        }
+        // The scan or 2D build is about to replace the map a 3D build would start from.
+        SitemapMsg::Build3d(crate::build3d::Build3dMsg::Start) if state.sitemap.is_scanning() => {
             Vec::new()
         }
         SitemapMsg::Build3d(m) => build3d(&mut state.sitemap, m),

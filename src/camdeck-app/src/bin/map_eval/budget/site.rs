@@ -128,6 +128,7 @@ fn pose_of(lens: &camdeck_geo::PinholeCamera, xy: [f32; 2], heading_rad: f32) ->
         tilt_deg: exact(lens.tilt_rad.to_degrees(), 9.0),
         hfov_deg: exact(hfov, 16.0),
         distortion: [lens.k1, lens.k2],
+        reach_set_m: None,
     }
 }
 

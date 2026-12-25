@@ -33,7 +33,7 @@ mod tests;
 pub use file::{FileError, Opened};
 pub use learned::{HeightAgg, LEARNED_VERSION, LearnedFile, SinkCounts};
 pub use range::{DEFAULT_DEG_PER_UNIT, MIN_UNITS, PanRange, RangeSource, deg_per_unit};
-pub use reach::PanReach;
+pub use reach::{FRAME_HFOV_DEG, PanReach};
 pub use site::{BlindSpotEntry, Origin, OwnerEdit, SITE_VERSION, SiteFile};
 pub use spatial::{
     GroundSample, HeightRange, Mount, MountEstimate, NearestWall, Placement, PoseBasis, Provenance,
