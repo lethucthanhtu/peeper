@@ -49,21 +49,9 @@ pub(crate) fn placing(ctx: &egui::Context, on: bool) {
     hold(ctx, placing_key(), on);
 }
 
-/// The number editor owns Escape while open, without sharing placement's longer hold.
+/// The number editor gets the first Escape, even while its field is unfocused.
 pub(crate) fn editor(ctx: &egui::Context, on: bool) {
-    ctx.data_mut(|d| d.insert_temp(editor_key(), on));
-}
-
-pub(crate) fn editor_blocks_map(
-    ctx: &egui::Context,
-    own: Option<egui::Id>,
-    editor_open: bool,
-) -> bool {
-    if !editor_open {
-        return false;
-    }
-    let owner = ctx.data(|d| d.get_temp::<Option<egui::Id>>(owner_key()).flatten());
-    own.is_none_or(|own| owner != Some(own))
+    hold(ctx, editor_key(), on);
 }
 
 pub(crate) fn forget_text_owner(ctx: &egui::Context, field: Option<egui::Id>) {
@@ -138,9 +126,37 @@ pub(crate) fn take(ctx: &egui::Context, own: Option<egui::Id>) -> bool {
     if owner.is_some() && owner != own {
         return false;
     }
-    let editor_open = ctx.data(|d| d.get_temp::<bool>(editor_key()).unwrap_or(false));
-    if editor_open && owner != own {
+    if held(ctx, editor_key()) && own.is_none_or(|id| owner != Some(id)) {
         return false;
     }
     ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unfocused_editor_keeps_escape_when_the_zone_bar_has_no_field() {
+        let ctx = egui::Context::default();
+        let mut took_escape = false;
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: Some(egui::Key::Escape),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        crate::ui::theme::run_headless(&ctx, input, |ui| {
+            editor(ui.ctx(), true);
+            took_escape = take(ui.ctx(), None);
+        });
+        assert!(
+            !took_escape,
+            "the number editor owns Escape with no field owner"
+        );
+    }
 }

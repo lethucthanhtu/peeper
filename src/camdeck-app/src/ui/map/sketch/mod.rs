@@ -76,7 +76,6 @@ pub(crate) fn begin(
     ui: &mut egui::Ui,
     state: &AppState,
     mem: &mut Map2dState,
-    number_editor_open: bool,
     msgs: &mut Vec<Msg>,
 ) -> bool {
     if let Some(target) = mem.next_focus.take() {
@@ -86,9 +85,7 @@ pub(crate) fn begin(
     // Escape cancels the new area draft, or closes the map when idle. A focused field other than
     // the draft's own name field, or an open popup, keeps its Escape.
     let own = mem.creating_area.as_ref().and_then(|d| d.field);
-    let editor_blocks_map = super::escape::editor_blocks_map(ui.ctx(), own, number_editor_open);
-    let escape =
-        state.dialogs.open.is_none() && !editor_blocks_map && super::escape::take(ui.ctx(), own);
+    let escape = state.dialogs.open.is_none() && super::escape::take(ui.ctx(), own);
     if escape {
         if mem.creating_area.take().is_some() {
             mem.focus_target = Some(MapFocus::NewAreaButton);

@@ -51,14 +51,11 @@ pub(crate) fn show(
     if state.sitemap.is_scanning() {
         site_mem.stop_editing(ui.ctx());
     }
+    if state.sitemap.site.is_none() {
+        site_mem.stop_editing(ui.ctx());
+    }
     zone_bar::escape(ui.ctx(), state, &mut site_mem.zone);
-    if !sketch::begin(
-        ui,
-        state,
-        sketch_mem,
-        site_mem.number_edit_open(),
-        &mut msgs,
-    ) {
+    if !sketch::begin(ui, state, sketch_mem, &mut msgs) {
         // Escape closed the map: draw nothing under it that could still react this frame.
         msgs.extend(sitemap_view::leave(ui.ctx(), state, site_mem));
         site_mem.stop_editing(ui.ctx());
@@ -69,13 +66,7 @@ pub(crate) fn show(
     if header::has_tools(map) {
         sketch::below(ui, state, found, sketch_mem, &mut msgs);
     }
-    let leaving = msgs.iter().any(|m| {
-        matches!(
-            m,
-            Msg::CloseMap | Msg::OpenPlayback { .. } | Msg::OpenPlaybackAt(..)
-        )
-    });
-    if leaving {
+    if msgs.iter().any(|m| matches!(m, Msg::CloseMap)) {
         msgs.extend(sitemap_view::leave(ui.ctx(), state, site_mem));
         site_mem.stop_editing(ui.ctx());
         return msgs;
