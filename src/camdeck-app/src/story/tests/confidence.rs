@@ -58,6 +58,17 @@ fn world_three() -> (AppState, [DeviceId; 3]) {
     (state_with(&ids, vehicles_only()), ids)
 }
 
+fn world_five() -> (AppState, [DeviceId; 5]) {
+    let ids = [
+        DeviceId::lan("gate"),
+        DeviceId::lan("yard"),
+        DeviceId::lan("side"),
+        DeviceId::lan("back"),
+        DeviceId::lan("porch"),
+    ];
+    (state_with(&ids, vehicles_only()), ids)
+}
+
 fn tick_three(
     hub: &mut Hub,
     state: &AppState,
@@ -104,6 +115,68 @@ fn transit_three(
     let t = ticks_three(hub, state, ids, None, 32, t);
     let t = ticks_three(hub, state, ids, Some(target), 8, t);
     ticks_three(hub, state, ids, None, 160, t)
+}
+
+fn tick_five(
+    hub: &mut Hub,
+    state: &AppState,
+    ids: &[DeviceId; 5],
+    at: Option<usize>,
+    x: f32,
+    t: Instant,
+) {
+    let person = person_at(x);
+    for (index, id) in ids.iter().enumerate() {
+        let seen = if at == Some(index) {
+            vec![person]
+        } else {
+            Vec::new()
+        };
+        hub.feed(state, id, feed_of(&seen), t);
+    }
+}
+
+fn ticks_five(
+    hub: &mut Hub,
+    state: &AppState,
+    ids: &[DeviceId; 5],
+    at: Option<usize>,
+    n: u8,
+    t0: Instant,
+) -> Instant {
+    let mut t = t0;
+    for i in 0..n {
+        tick_five(hub, state, ids, at, 0.1 * f32::from(i), t);
+        t += FAST;
+    }
+    t
+}
+
+fn transit_five(
+    hub: &mut Hub,
+    state: &AppState,
+    ids: &[DeviceId; 5],
+    target: usize,
+    t0: Instant,
+) -> Instant {
+    let mut t = t0;
+    for i in 0..8u8 {
+        tick_five(hub, state, ids, Some(0), 0.1 * f32::from(i), t);
+        t += FAST;
+    }
+    for _ in 0..32 {
+        tick_five(hub, state, ids, None, 0.0, t);
+        t += FAST;
+    }
+    for i in 0..8u8 {
+        tick_five(hub, state, ids, Some(target), 0.1 * f32::from(i), t);
+        t += FAST;
+    }
+    for _ in 0..160 {
+        tick_five(hub, state, ids, None, 0.0, t);
+        t += FAST;
+    }
+    t
 }
 
 fn site_of(hub: &Hub, state: &AppState) -> Site {
@@ -348,6 +421,53 @@ fn prediction_output_shows_a_learning_pair_when_no_route_is_ready() {
         chip.geometry,
         crate::story::Geometry::Chord(ref chord) if chord.learning && chord.widths_m.is_none()
     ));
+}
+
+#[test]
+fn prediction_learning_routes_sort_by_count_and_zone_and_fill_only_three_slots() {
+    let _turn = serial();
+    let (state, ids) = world_five();
+    let keys: Vec<_> = ids.iter().map(|id| key_of(&state, id)).collect();
+    let mut hub = Hub::default();
+    let mut now = Instant::now();
+    for (target, count) in [(1, 2), (2, 1), (3, 4), (4, 3)] {
+        for _ in 0..count {
+            now = transit_five(&mut hub, &state, &ids, target, now);
+        }
+    }
+    now = ticks_five(&mut hub, &state, &ids, Some(0), 8, now);
+    now = ticks_five(&mut hub, &state, &ids, None, 20, now);
+    hub.tick(&state, now + Duration::from_secs(1));
+
+    let crate::story::PredictionState::On(model) = hub.prediction(&state, now, |_, _| true) else {
+        panic!("prediction is enabled");
+    };
+    let story = model
+        .stories
+        .iter()
+        .find(|story| story.from == keys[0])
+        .unwrap_or_else(|| panic!("new exit not found among {:?}", model.stories));
+    let targets: Vec<_> = story
+        .chips
+        .iter()
+        .map(|chip| match &chip.target {
+            crate::story::Target::Camera { camera, .. } => camera.clone(),
+            target => panic!("expected a camera target, got {target:?}"),
+        })
+        .collect();
+    assert_eq!(targets, [keys[3].clone(), keys[4].clone(), keys[1].clone()]);
+    assert_eq!(
+        story
+            .chips
+            .iter()
+            .map(|chip| chip.assessment)
+            .collect::<Vec<_>>(),
+        [
+            crate::story::Assessment::Learning { k: 4, n: 20 },
+            crate::story::Assessment::Learning { k: 3, n: 20 },
+            crate::story::Assessment::Learning { k: 2, n: 20 },
+        ]
+    );
 }
 
 #[test]
