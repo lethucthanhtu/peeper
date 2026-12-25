@@ -101,8 +101,9 @@ to pick "Good" poses with; a camera without a calibration counts as no predictio
 knows the true lens and is fitted on poles and people of the same yard (height, tilt and roll), so the row does not show the cost of a
 wrong field of view. 364625 track points (19%) have no truth, mostly because the camera no longer
 saw the walker 2 s later; they count neither as scored nor as abstained, so the row judges 79% of
-the points. A motion measured over less than 0.2 s, or faster than 12 m/s on the ground (a foot
-near the horizon), has no path and counts as no prediction: 3 points of this run.
+the points. A motion measured over less than 0.2 s, faster than 12 m/s on the ground, or with an end
+more than 50 m from the camera (a foot near the horizon), has no path and counts as no prediction:
+3 points of this run. The 50 m limit alone removes no further point here.
 
 Finding for S2: the time window covers 96% of the judged arrivals, so it is too wide for a nominal
 80%. Measured on the same arrivals, the learned p10-p90 window covers 88.8% at a mean width of
