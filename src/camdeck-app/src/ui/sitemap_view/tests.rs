@@ -285,6 +285,7 @@ fn story() -> camdeck_sitemap::Story {
         state: StoryState::Overdue,
         elapsed_s: 0.0,
         top: Vec::new(),
+        candidates: Vec::new(),
     }
 }
 

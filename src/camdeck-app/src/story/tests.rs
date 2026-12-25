@@ -266,6 +266,45 @@ fn a_changed_view_does_not_reuse_the_previous_frame_size_or_tracks() {
 }
 
 #[test]
+fn a_missing_size_keeps_the_matching_view_size_but_age_only_stales_paths() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let state = state_with(std::slice::from_ref(&id), vehicles_only());
+    let mut hub = Hub::default();
+    let now = Instant::now();
+    hub.feed(&state, &id, feed_of(&[]), now);
+    hub.feed(&state, &id, Feed::default(), now + FAST);
+
+    let camera = hub
+        .prediction_cameras(&state, now + Duration::from_secs(2))
+        .next()
+        .unwrap();
+    assert!(camera.fresh);
+    assert_eq!(camera.image_px, Some([SIDE as f32, SIDE as f32]));
+    let camera = hub
+        .prediction_cameras(&state, now + Duration::from_secs(4))
+        .next()
+        .unwrap();
+    assert!(!camera.fresh);
+    assert_eq!(camera.image_px, Some([SIDE as f32, SIDE as f32]));
+}
+
+#[test]
+fn removed_cameras_are_dropped_from_the_hub() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+    let mut hub = Hub::default();
+    let now = Instant::now();
+    hub.feed(&state, &id, feed_of(&[]), now);
+    assert_eq!(hub.camera_keys().count(), 1);
+    state.cameras.clear();
+    hub.tick(&state, now + FAST);
+    assert_eq!(hub.camera_keys().count(), 0);
+    assert!(hub.prediction_cameras(&state, now + FAST).next().is_none());
+}
+
+#[test]
 fn story_never_written_to_alarm_history() {
     let _turn = serial();
     let id = DeviceId::lan("gate");

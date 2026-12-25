@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use camdeck_sitemap::{Class, Node, Story, StoryId, StoryState, View, ZoneId};
 
+use super::super::*;
 use super::*;
 
 #[test]
@@ -20,9 +21,10 @@ fn sink_chips_do_not_borrow_a_camera_pairs_estimate() {
             share: 0.6,
             band: Likelihood::Likely,
         }],
+        candidates: Vec::new(),
     };
     assert_eq!(
-        assessment(
+        chips::assessment(
             &story,
             Node::LeftSite,
             Some(ZoneId(1)),
@@ -61,8 +63,9 @@ fn chips_keep_story_order_and_never_exceed_three() {
             },
         })
         .collect(),
+        candidates: Vec::new(),
     };
-    let chips = story_prediction(
+    let chips = chips::story_prediction(
         &story,
         &Hub::default(),
         &[],
@@ -83,8 +86,11 @@ fn chips_keep_story_order_and_never_exceed_three() {
 #[test]
 fn learning_candidates_sort_by_count_then_zone_and_fill_only_open_slots() {
     let routes = vec![(ZoneId(4), 7, 20), (ZoneId(2), 7, 20), (ZoneId(3), 9, 20)];
-    assert!(select_learning_routes(1, routes.clone(), &HashSet::new(), &Hub::default()).is_empty());
-    assert!(select_learning_routes(3, routes, &HashSet::new(), &Hub::default()).is_empty());
+    assert!(
+        chips::select_learning_routes(1, routes.clone(), &HashSet::new(), &Hub::default())
+            .is_empty()
+    );
+    assert!(chips::select_learning_routes(3, routes, &HashSet::new(), &Hub::default()).is_empty());
 }
 
 #[test]
@@ -115,10 +121,11 @@ fn prediction_off_and_tracking_off_are_distinct_states() {
         camdeck_config::model::Layout::default(),
     );
     let hub = Hub::default();
+    state.settings.detection.story_tracking = true;
     state.settings.map.prediction = false;
     assert!(matches!(
         hub.prediction(&state, Instant::now(), |_, _| true),
-        PredictionState::TrackingOff
+        PredictionState::Off
     ));
     state.settings.map.prediction = true;
     state.settings.detection.story_tracking = false;

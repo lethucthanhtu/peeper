@@ -76,8 +76,9 @@ fn paths(
         view,
         image_px,
         degraded,
+        fresh: true,
     };
-    track_paths(&camera, poses, &|_, _| is_placed)
+    paths::track_paths(&camera, poses, &|_, _| is_placed)
 }
 
 #[test]

@@ -151,6 +151,7 @@ fn likelihood_is_ordinal() {
             state,
             top,
             elapsed_s: _,
+            candidates: _,
         } = s;
         let _: (StoryId, Class, bool, CameraKey, Option<CameraKey>) =
             (id, class, linked, from, toward);

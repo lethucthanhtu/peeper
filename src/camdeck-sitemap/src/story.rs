@@ -142,6 +142,8 @@ pub struct Story {
     pub elapsed_s: f32,
     /// The most likely places, best first, at most three.
     pub top: Vec<RankedNode>,
+    /// Candidates above the posterior threshold before the visible cap.
+    pub candidates: Vec<RankedNode>,
 }
 
 /// Owns the zone, transit and appearance state and turns track events into stories.
@@ -308,6 +310,7 @@ impl StoryEngine {
                     None,
                     t.saturating_duration_since(o.opened).as_secs_f32(),
                     Vec::new(),
+                    Vec::new(),
                 ));
             } else {
                 out.push(self.describe(&o, t));
@@ -374,7 +377,7 @@ impl StoryEngine {
     fn describe(&self, o: &Open, t: Instant) -> Story {
         let elapsed = t.saturating_duration_since(o.opened).as_secs_f32();
         if self.paused.contains(&o.from.camera) {
-            return Self::story(o, StoryState::Paused, None, elapsed, Vec::new());
+            return Self::story(o, StoryState::Paused, None, elapsed, Vec::new(), Vec::new());
         }
         if let Some((_, cam)) = &o.arrived {
             return Self::story(
@@ -382,6 +385,7 @@ impl StoryEngine {
                 StoryState::Arrived,
                 Some(cam.clone()),
                 elapsed,
+                Vec::new(),
                 Vec::new(),
             );
         }
@@ -409,6 +413,7 @@ impl StoryEngine {
                 None,
                 elapsed,
                 Vec::new(),
+                Vec::new(),
             );
         };
         let routes: Vec<Route> = ready
@@ -420,7 +425,8 @@ impl StoryEngine {
             })
             .collect();
         let blind = self.blind.get(&o.exit).map_or(&[][..], Vec::as_slice);
-        let top = filter::rank(&filter::posterior(&routes, blind));
+        let candidates = filter::rank_all(&filter::posterior(&routes, blind));
+        let top = candidates.iter().copied().take(3).collect();
         let state = if elapsed > main.3 {
             StoryState::Overdue
         } else {
@@ -429,7 +435,7 @@ impl StoryEngine {
             }
         };
         let toward = self.zones.view_of(main.0).map(|v| v.camera.clone());
-        Self::story(o, state, toward, elapsed, top)
+        Self::story(o, state, toward, elapsed, top, candidates)
     }
 
     fn story(
@@ -438,6 +444,7 @@ impl StoryEngine {
         toward: Option<CameraKey>,
         elapsed_s: f32,
         top: Vec<RankedNode>,
+        candidates: Vec<RankedNode>,
     ) -> Story {
         Story {
             id: o.id,
@@ -448,6 +455,7 @@ impl StoryEngine {
             state,
             elapsed_s,
             top,
+            candidates,
         }
     }
 }

@@ -22,6 +22,7 @@ pub const LIKELY_AT: f32 = 0.5;
 /// A node below this mass is not shown.
 pub const POSSIBLE_AT: f32 = 0.15;
 /// Nodes shown at most.
+#[cfg(test)]
 const SHOWN: usize = 3;
 
 /// Posterior over nodes, summing to 1.
@@ -65,7 +66,7 @@ pub fn band(share: f32) -> Option<Likelihood> {
     })
 }
 
-pub(super) fn rank(post: &[(Node, f32)]) -> Vec<RankedNode> {
+pub(super) fn rank_all(post: &[(Node, f32)]) -> Vec<RankedNode> {
     let mut v = post.to_vec();
     v.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     v.into_iter()
@@ -76,8 +77,12 @@ pub(super) fn rank(post: &[(Node, f32)]) -> Vec<RankedNode> {
                 band: band(share)?,
             })
         })
-        .take(SHOWN)
         .collect()
+}
+
+#[cfg(test)]
+pub(super) fn rank(post: &[(Node, f32)]) -> Vec<RankedNode> {
+    rank_all(post).into_iter().take(SHOWN).collect()
 }
 
 #[cfg(test)]

@@ -52,6 +52,7 @@ fn story(state: StoryState, toward: Option<&str>, top: Vec<(Node, Likelihood)>) 
                 band,
             })
             .collect(),
+        candidates: Vec::new(),
     }
 }
 

@@ -41,6 +41,7 @@ pub(super) struct PredictionCamera<'a> {
     pub view: Option<View>,
     pub image_px: Option<[f32; 2]>,
     pub degraded: bool,
+    pub fresh: bool,
 }
 
 impl Cam {
@@ -132,7 +133,9 @@ impl Hub {
             cam.tracker = Tracker::new();
             cam.hists.clear();
         }
-        cam.image_px = feed.image_px;
+        if feed.image_px.is_some() {
+            cam.image_px = feed.image_px;
+        }
         let Some(view) = view.filter(|_| !cam.degraded()) else {
             cam.hists.clear();
             self.engine.pause_camera(&key);
@@ -216,11 +219,7 @@ impl Hub {
         now: Instant,
     ) -> impl Iterator<Item = PredictionCamera<'_>> {
         self.cams.iter().filter_map(move |(key, cam)| {
-            if state.camera(&cam.source).is_none()
-                || now.saturating_duration_since(cam.last) > camdeck_sitemap::tracker::MAX_AGE
-            {
-                return None;
-            }
+            state.camera(&cam.source)?;
             let current_view = view_of(state, &cam.source);
             let view = (current_view == cam.view).then_some(current_view).flatten();
             Some(PredictionCamera {
@@ -229,6 +228,7 @@ impl Hub {
                 view,
                 image_px: cam.image_px,
                 degraded: cam.degraded(),
+                fresh: now.saturating_duration_since(cam.last) <= camdeck_sitemap::tracker::MAX_AGE,
             })
         })
     }

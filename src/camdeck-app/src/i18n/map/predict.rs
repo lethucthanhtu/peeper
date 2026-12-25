@@ -101,8 +101,8 @@ pub fn window_sentence_in(lang: Lang, lo: u32, hi: u32) -> String {
         format!("{lo}-{hi}")
     };
     match lang {
-        Lang::En => format!("8 in 10 arrive within {range} s"),
-        Lang::Vi => format!("8 trong 10 người đến trong khoảng {range} giây"),
+        Lang::En => format!("At least 8 in 10 arrive within {range} s"),
+        Lang::Vi => format!("Ít nhất 8 trong 10 người đến trong khoảng {range} giây"),
     }
 }
 
@@ -159,11 +159,19 @@ mod tests {
     fn the_window_sentence_is_the_one_the_owner_is_asked_about() {
         assert_eq!(
             window_sentence_in(Lang::En, 12, 25),
-            "8 in 10 arrive within 12-25 s"
+            "At least 8 in 10 arrive within 12-25 s"
         );
         assert_eq!(
             window_sentence_in(Lang::Vi, 12, 25),
-            "8 trong 10 người đến trong khoảng 12-25 giây"
+            "Ít nhất 8 trong 10 người đến trong khoảng 12-25 giây"
+        );
+        assert_eq!(
+            window_sentence_in(Lang::En, 8, 8),
+            "At least 8 in 10 arrive within 8 s"
+        );
+        assert_eq!(
+            window_sentence_in(Lang::Vi, 8, 8),
+            "Ít nhất 8 trong 10 người đến trong khoảng 8 giây"
         );
     }
 }
