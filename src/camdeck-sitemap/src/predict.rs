@@ -49,6 +49,9 @@ pub fn predicted_path(
 /// size, the motion was measured over less than [`MIN_OVER_S`] or was faster than
 /// [`MAX_SPEED_MPS`], either end of it is at or above the horizon or farther than
 /// [`MAX_RANGE_M`], or a point is not finite.
+///
+/// Only the measured ends are checked against the range. The path itself may leave the picture:
+/// someone walking towards the camera passes under it and on behind it.
 pub fn ground_path(
     camera: &PinholeCamera,
     image_px: [f32; 2],
