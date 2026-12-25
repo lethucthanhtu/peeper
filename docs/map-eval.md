@@ -68,7 +68,7 @@ synthetic yards, I on the seeded image fixture.
 | G | Next camera top-1 | >= 70% | 1085 | 99.1% | 98.5% | 93.6% | yes | S2 |
 | G | Next camera, 80% time window covers, low side | >= 70% | 1085 | 96.3% | 94.7% | 93.6% | yes | S2 |
 | G | Next camera, 80% time window covers, high side | <= 90% | 1085 | 96.3% | 97.7% | 93.6% | no | S2 |
-| G | 2 s ahead ground error, median | <= 1.5 m, no prediction <= 30% | 1544053 | 0.33 m | 0.35 m | 2.3% | yes | S2 |
+| G | 2 s ahead ground error, median | <= 1.5 m, no prediction <= 30% | 1544050 | 0.33 m | 0.35 m | 2.3% | yes | S2 |
 
 The inside/outside rows judge the footprint-containment cue of the fixture below (`p_in`,
 decided at T2 = 0.80). Next to them the table prints the product's mount guess
@@ -89,16 +89,25 @@ no pair gets there. A story is judged on its last forecast before the walker arr
 that names the wrong camera or none is a miss, and so is a story that gave up before the arrival. The abstentions of the three next-camera rows are the
 arrivals whose pairs were still learning; the ADR sets no cap on them. Besides these, 9697 arrivals
 came before the story had opened and 146 before its first forecast. So the three rows judge 1085 of
-26906 true transits (4%); stderr prints the split.
+26906 true transits (4%); stderr prints the split by cause.
+
+The last column of the four rows shows, in place of a baseline, how many of all cases the row
+judged (of all true transits, or of all track points) and `enforced` or `NOT enforced`. It is there
+to be read with the verdict and does not change it: a `PASS` speaks for the judged share only, and
+a miss of a `NOT enforced` row does not fail the run.
 
 The 2 s row uses every calibrated camera, because the synthetic calibration has no confidence label
 to pick "Good" poses with; a camera without a calibration counts as no prediction. That calibration
 knows the true lens and is fitted on poles and people of the same yard (height, tilt and roll), so the row does not show the cost of a
 wrong field of view. 364625 track points (19%) have no truth, mostly because the camera no longer
-saw the walker 2 s later; they count neither as scored nor as abstained.
+saw the walker 2 s later; they count neither as scored nor as abstained, so the row judges 79% of
+the points. A motion measured over less than 0.2 s, or faster than 12 m/s on the ground (a foot
+near the horizon), has no path and counts as no prediction: 3 points of this run.
 
 Finding for S2: the time window covers 96% of the judged arrivals, so it is too wide for a nominal
-80%.
+80%. Measured on the same arrivals, the learned p10-p90 window covers 88.8% at a mean width of
+1.61 s; rounding its ends outward to whole seconds makes it 2.18 s wide and gives the 96.3%. Why
+the unrounded window covers more than 80% is open.
 
 ### Unenforced gates and their owners
 
