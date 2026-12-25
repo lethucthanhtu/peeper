@@ -98,6 +98,7 @@ fn begin(
     back: egui::Id,
     turn: Option<heading::Turn>,
 ) {
+    mem.end_number_edit(ctx);
     mem.selected = Some(view.clone());
     mem.placing = Some(Place {
         view: view.clone(),
@@ -118,6 +119,17 @@ fn begin(
     ctx.request_repaint();
 }
 
+/// Ends active placement before another editor takes Escape, keeping a completed heading's Undo.
+pub(super) fn end_for_number_editor(ctx: &egui::Context, mem: &mut ViewState) {
+    let Some(place) = mem.placing.take() else {
+        return;
+    };
+    placing(ctx, false);
+    if place.done.is_some() {
+        mem.placing = Some(place);
+    }
+}
+
 fn area(mem: &ViewState) -> Option<String> {
     mem.zone.as_ref().map(|z| z.area_id().to_owned())
 }
@@ -129,7 +141,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         return;
     };
     let ctx = ui.ctx().clone();
-    // Escape is the map's again unless placing is still on at the end of this frame.
+    // Release the placement hold while this frame decides whether Escape ends placement.
     placing(&ctx, false);
     let pass = ctx.cumulative_pass_nr();
     let hidden = pass > place.pass + 1;

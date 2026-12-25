@@ -11,7 +11,7 @@ use eframe::egui;
 use super::super::badge::{self, Badge};
 use super::super::camera_number::Tap;
 use super::super::markers::Ctx;
-use super::super::place::start_heading;
+use super::super::place::{self, start_heading};
 use super::super::words::num;
 use super::super::{ViewState, camera_number, edit, place_label, turn_range};
 use super::aim;
@@ -97,6 +97,7 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
     match effect {
         Some((Effect::Send(m), _)) => msgs.push(Msg::Sitemap(m)),
         Some((Effect::Edit(edit), button)) => {
+            place::end_for_number_editor(ui.ctx(), mem);
             camera_number::begin(ui.ctx(), mem, edit, button);
         }
         Some((Effect::Move(v), _)) => mem.focus_camera = Some(v),
