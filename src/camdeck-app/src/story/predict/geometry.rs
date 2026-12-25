@@ -6,6 +6,7 @@ pub(super) fn zone_geometry<F: Fn(&CameraKey, &CameraPose) -> bool>(
     entry: ZoneId,
     hub: &Hub,
     context: &GeometryContext<'_, F>,
+    window_s: Option<(u32, u32)>,
     learning: bool,
 ) -> Geometry {
     let zones = hub.engine().zones();
@@ -39,17 +40,26 @@ pub(super) fn zone_geometry<F: Fn(&CameraKey, &CameraPose) -> bool>(
         from: exit_point,
         to: entry_point,
         learning,
-        widths_m: None,
+        widths_m: (!learning)
+            .then(|| window_s.map(|window| chord_widths(exit_point, entry_point, window, context.elapsed_s)))
+            .flatten(),
     };
     if learning {
         chord.learning = true;
-    } else if let StoryState::Expected { window_s: (_, end) } = context.state {
-        let length = (chord.from[0] - chord.to[0]).hypot(chord.from[1] - chord.to[1]);
-        let end = (CHORD_END_PER_LENGTH * length * (context.elapsed_s / end as f32).min(1.0))
-            .clamp(CHORD_START_HALF_WIDTH_M, CHORD_MAX_HALF_WIDTH_M);
-        chord.widths_m = Some((CHORD_START_HALF_WIDTH_M, end));
     }
     Geometry::Chord(chord)
+}
+
+pub(super) fn chord_widths(
+    from: [f32; 2],
+    to: [f32; 2],
+    window_s: (u32, u32),
+    elapsed_s: f32,
+) -> (f32, f32) {
+    let length = (from[0] - to[0]).hypot(from[1] - to[1]);
+    let end = (CHORD_END_PER_LENGTH * length * (elapsed_s / window_s.1 as f32).min(1.0))
+        .clamp(CHORD_START_HALF_WIDTH_M, CHORD_MAX_HALF_WIDTH_M);
+    (CHORD_START_HALF_WIDTH_M, end)
 }
 
 fn zone_point<F: Fn(&CameraKey, &CameraPose) -> bool>(

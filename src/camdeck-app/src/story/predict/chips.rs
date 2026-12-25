@@ -97,10 +97,10 @@ pub(super) fn story_prediction(
                         cameras,
                         poses,
                         placed,
-                        state: story.state,
                         elapsed_s: story.elapsed_s,
                         from: &story.from,
                     },
+                    merged_window,
                     false,
                 )
             }
@@ -158,10 +158,10 @@ pub(super) fn story_prediction(
                     cameras,
                     poses,
                     placed,
-                    state: story.state,
                     elapsed_s: story.elapsed_s,
                     from: &story.from,
                 },
+                None,
                 true,
             );
             let occupied_target = match &target {

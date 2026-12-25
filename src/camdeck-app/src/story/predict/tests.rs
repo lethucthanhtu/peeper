@@ -47,6 +47,22 @@ fn exit_stage_failure_precedes_a_later_destination_failure() {
 }
 
 #[test]
+fn each_chip_window_sets_its_own_chord_width() {
+    let from: [f32; 2] = [0.0, 0.0];
+    let to: [f32; 2] = [20.0, 0.0];
+    let elapsed_s = 5.0;
+    let first = geometry::chord_widths(from, to, (1, 10), elapsed_s);
+    let second = geometry::chord_widths(from, to, (1, 20), elapsed_s);
+
+    let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+    let expected_first = 0.15 * length * (elapsed_s / 10.0);
+    let expected_second = 0.15 * length * (elapsed_s / 20.0);
+    assert_eq!(first, (0.5, expected_first));
+    assert_eq!(second, (0.5, expected_second));
+    assert_ne!(first, second);
+}
+
+#[test]
 fn chips_keep_story_order_and_never_exceed_three() {
     let story = Story {
         id: StoryId::new(4),

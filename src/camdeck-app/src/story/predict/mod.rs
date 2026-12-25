@@ -17,7 +17,6 @@ struct GeometryContext<'a, F> {
     cameras: &'a [PredictionCamera<'a>],
     poses: &'a std::collections::BTreeMap<ViewKey, PoseState>,
     placed: &'a F,
-    state: StoryState,
     elapsed_s: f32,
     from: &'a CameraKey,
 }
