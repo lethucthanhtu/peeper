@@ -25,6 +25,7 @@ use camdeck_core::traits::AlarmEvent;
 
 use super::theme::{self, Palette};
 use super::zoom::TileZoom;
+mod poll;
 use crate::detect::backend::Backend;
 use crate::detect::sentinel;
 use crate::detect::track::Tracks;
@@ -409,6 +410,12 @@ impl DetectUi {
         &mut self.story
     }
 
+    pub(crate) fn expire_pending_story(&self, now: Instant) -> Option<Duration> {
+        self.detector
+            .as_ref()
+            .and_then(|detector| detector.expire_pending_story(now))
+    }
+
     /// Whether the worker thread runs.
     pub fn running(&self) -> bool {
         self.detector.is_some()
@@ -599,89 +606,6 @@ impl DetectUi {
     #[cfg(test)]
     pub(crate) fn settle_moves(&self, id: &DeviceId) -> Option<u64> {
         self.moves.get(id).map(|s| s.moves)
-    }
-
-    /// Collects finished results once per frame. Stops the worker when nothing needs it.
-    /// Returns notification-centre entries when they are on.
-    pub fn poll(&mut self, state: &AppState) -> Vec<Msg> {
-        let cfg = &state.settings.detection;
-        let cameras = state.cameras.len();
-        let now = self.now();
-        self.eco = state.settings.eco;
-        self.note_settings(state);
-        if !active(cfg) {
-            // The worker stops by itself (it is not joined) and frees the model when it ends.
-            self.detector = None;
-            self.spawn_failed = false;
-            self.tracks.clear();
-            self.moves.clear();
-            self.progress = None;
-            self.last_poll = now;
-            let s = self.status(cfg, cameras);
-            self.log_status(s);
-            return Vec::new();
-        }
-        self.sync_device(cfg);
-        // Progress since the last poll, or a long gap in polling (nothing was drawn), restarts
-        // the wait for the next analysed frame.
-        let analysed = self.analysed();
-        if let Some((seen, at)) = &mut self.progress
-            && (*seen != analysed || now - self.last_poll > POLL_GAP)
-        {
-            *seen = analysed;
-            *at = now;
-        }
-        self.last_poll = now;
-        let s = self.status(cfg, cameras);
-        self.log_status(s);
-        let outcomes = self
-            .detector
-            .as_ref()
-            .map(Detector::take)
-            .unwrap_or_default();
-        // How often each camera is expected to be analysed, from the speed setting and how many
-        // cameras share the budget: it sets how long boxes are held and how fast they glide.
-        let on = state
-            .cameras
-            .iter()
-            .filter(|c| mode_of(cfg, &c.id) != DetectMode::Off)
-            .count();
-        let interval = self.limits(cfg).sample_interval(on);
-        let mut msgs = Vec::new();
-        for o in outcomes {
-            let cam = cfg.camera(&o.id);
-            // A result for a mode the camera has since left is stale.
-            if o.mode != cam.mode {
-                continue;
-            }
-            self.story.feed(state, &o.id, o.story, Instant::now());
-            if o.scene_jump {
-                msgs.push(Msg::SceneJumped(o.id.clone()));
-            }
-            let dets: Vec<_> = o
-                .detections
-                .into_iter()
-                .filter(|d| d.class.wanted(&cam))
-                .collect();
-            let started = self
-                .tracks
-                .entry(o.id.clone())
-                .or_default()
-                .update(&dets, now, interval);
-            if cfg.notify {
-                for class in started {
-                    if self.throttle.allow(&o.id, class, now) {
-                        msgs.push(self.alarm(&o.id, class, o.preview.clone()));
-                    }
-                }
-            }
-        }
-        self.tracks.retain(|id, t| {
-            t.prune(now);
-            mode_of(cfg, id) != DetectMode::Off && !t.is_empty()
-        });
-        self.moves.retain(|id, _| state.camera(id).is_some());
-        msgs
     }
 
     /// Warns once when detection is on but cannot work. Model and worker start failures are
@@ -1287,7 +1211,7 @@ mod tests {
             0.5,
         );
         assert!(d.animating());
-        assert!(d.poll(&st).is_empty());
+        assert!(d.poll(&st, &eframe::egui::Context::default()).is_empty());
         assert!(!d.animating());
         assert!(!d.running());
         assert_eq!(d.model_state(), ModelState::Idle);
@@ -1612,7 +1536,7 @@ mod tests {
         let (mut d, st, _) = motion_ui(&clock);
         for t in 0..60 {
             clock.set(f64::from(t));
-            d.poll(&st);
+            d.poll(&st, &eframe::egui::Context::default());
         }
         assert_eq!(d.status(&st.settings.detection, 1), Status::Starting);
         assert_eq!(d.warnings, 0);
@@ -1627,12 +1551,12 @@ mod tests {
         let cfg = &st.settings.detection;
         d.offer(cfg, false, &id, test_frame());
         wait_analysed(&d, 1);
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert_eq!(d.status(cfg, 1), Status::Running);
         // One poll a second, as the UI does while detection runs.
         for t in 1..=10 {
             clock.set(f64::from(t));
-            d.poll(&st);
+            d.poll(&st, &eframe::egui::Context::default());
         }
         assert_eq!(
             d.status(cfg, 1),
@@ -1641,20 +1565,20 @@ mod tests {
         );
         assert_eq!(d.warnings, 0);
         clock.set(11.0);
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert_eq!(d.status(cfg, 1), Status::NoFrames);
         assert_eq!(d.warnings, 1);
         // Further polls stay silent.
         for t in 12..=20 {
             clock.set(f64::from(t));
-            d.poll(&st);
+            d.poll(&st, &eframe::egui::Context::default());
         }
         assert_eq!(d.warnings, 1, "warned once, not once per frame");
         // A new frame is progress again.
         d.offer(cfg, false, &id, test_frame());
         wait_analysed(&d, 2);
         clock.set(21.0);
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert_eq!(d.status(cfg, 1), Status::Running);
         assert_eq!(d.warnings, 1);
     }
@@ -1667,9 +1591,9 @@ mod tests {
         let cfg = &st.settings.detection;
         d.offer(cfg, false, &id, test_frame());
         wait_analysed(&d, 1);
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         clock.set(300.0);
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert_eq!(d.status(cfg, 1), Status::Running);
         assert_eq!(d.warnings, 0);
     }
@@ -1689,16 +1613,16 @@ mod tests {
     fn a_new_detection_device_restarts_the_worker_and_the_same_one_keeps_it() {
         let clock = Clock::default();
         let (mut d, mut st, id) = motion_ui(&clock);
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert!(d.running(), "the unchanged device keeps the worker");
         st.settings.detection.device = DetectDevice::Cpu;
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert!(!d.running(), "the worker was stopped for the new device");
         assert_eq!(d.progress, None);
         d.offer(&st.settings.detection, st.settings.eco, &id, test_frame());
         assert!(d.running(), "the next frame starts a worker");
         assert_eq!(d.device, DetectDevice::Cpu);
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert!(d.running());
     }
 
@@ -1709,12 +1633,12 @@ mod tests {
         let clock = Clock::default();
         let (mut d, mut st, id) = motion_ui(&clock);
         assert_eq!(st.settings.detection.device, DetectDevice::Auto);
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         d.offer(&st.settings.detection, st.settings.eco, &id, test_frame());
         assert!(d.running());
         assert_eq!(d.device, DetectDevice::Auto, "Eco off: Auto");
         st.settings.eco = true;
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert!(
             !d.running(),
             "Eco on stops the worker that may hold the GPU"
@@ -1722,7 +1646,7 @@ mod tests {
         d.offer(&st.settings.detection, st.settings.eco, &id, test_frame());
         assert!(d.running());
         assert_eq!(d.device, DetectDevice::Cpu, "Eco on: the CPU");
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert!(d.running(), "the same Eco state keeps the worker");
         assert_eq!(
             st.settings.detection.device,
@@ -1730,7 +1654,7 @@ mod tests {
             "the saved choice is kept"
         );
         st.settings.eco = false;
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert!(!d.running(), "Eco off restarts for the saved device");
         d.offer(&st.settings.detection, st.settings.eco, &id, test_frame());
         assert_eq!(d.device, DetectDevice::Auto);
@@ -1763,11 +1687,11 @@ mod tests {
         let marker = dir.path().join("detect-gpu-loading.marker");
         std::fs::write(&marker, b"x").unwrap();
         st.settings.detect_gpu_marker = marker.clone();
-        d.poll(&st);
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
+        d.poll(&st, &eframe::egui::Context::default());
         assert!(marker.exists(), "the same setting keeps the marker");
         st.settings.detection.device = DetectDevice::Gpu;
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert!(!marker.exists(), "picking a device asks for a new try");
     }
 
@@ -1805,7 +1729,7 @@ mod tests {
         let (mut d, mut st) = ui_in_a_slow_load(&clock, 600);
         let t = Instant::now();
         st.settings.detection.device = DetectDevice::Cpu;
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert!(!d.running());
         assert!(
             t.elapsed() < Duration::from_millis(150),
@@ -1816,7 +1740,7 @@ mod tests {
         let (mut d, mut st) = ui_in_a_slow_load(&clock, 600);
         let t = Instant::now();
         st.settings.detection.enabled = false;
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert!(!d.running());
         assert!(
             t.elapsed() < Duration::from_millis(150),
@@ -1947,7 +1871,7 @@ mod tests {
         let cfg = &st.settings.detection;
         for t in 0..30 {
             clock.set(f64::from(t));
-            d.poll(&st);
+            d.poll(&st, &eframe::egui::Context::default());
         }
         assert_eq!(d.status(cfg, 1), Status::Starting, "no stream yet");
         d.offer(cfg, false, &id, test_frame());
@@ -1961,30 +1885,30 @@ mod tests {
         let (mut st, id) = state_with(CameraDetection::default(), true);
         let mut d = DetectUi::default();
         assert_eq!(d.logged, Status::Off);
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert_eq!(d.status(&st.settings.detection, 1), Status::NoCamera);
         assert_eq!(d.logged, Status::NoCamera);
         assert_eq!(d.warnings, 1);
         // A second poll with nothing changed stays silent.
-        d.poll(&st);
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
+        d.poll(&st, &eframe::egui::Context::default());
         assert_eq!(d.warnings, 1, "once, not once per frame");
         // Switching a camera on clears the problem.
         st.settings.detection.set_camera(&id, objects());
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert_eq!(d.logged, Status::Starting);
         assert_eq!(d.status(&st.settings.detection, 1), Status::Starting);
         // Switching it off and on again logs afresh.
         st.settings
             .detection
             .set_camera(&id, CameraDetection::default());
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert_eq!(d.warnings, 2);
         st.settings.detection.enabled = false;
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert_eq!(d.logged, Status::Off);
         st.settings.detection.enabled = true;
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert_eq!(d.warnings, 3, "off then on logs again");
     }
 
@@ -1994,9 +1918,108 @@ mod tests {
         let (mut st, _) = state_with(CameraDetection::default(), true);
         st.cameras.clear();
         let mut d = DetectUi::default();
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert_eq!(d.status(&st.settings.detection, 0), Status::NoCameraAdded);
         assert_eq!(d.warnings, 0);
+    }
+
+    #[test]
+    fn poll_feeds_pending_story_at_worker_time_and_schedules_its_expiry() {
+        let _turn = crate::story::tests::serial();
+        let (mut state, id) = state_with(objects(), true);
+        state.settings.detection.story_tracking = true;
+        let mut detect = DetectUi::default();
+        let device = state.settings.detection.device_for(false);
+        detect.detector =
+            Some(Detector::spawn(file_loader(device, None)).expect("detector worker starts"));
+        detect.device = device;
+        let ctx = egui::Context::default();
+
+        let made_at = Instant::now() - camdeck_sitemap::RETENTION + Duration::from_secs(3);
+        detect
+            .detector
+            .as_ref()
+            .expect("poll starts the active detector")
+            .push_outcome_for_test(crate::detect::worker::Outcome {
+                id,
+                at: made_at,
+                mode: DetectMode::Objects,
+                detections: Vec::new(),
+                preview: None,
+                scene_jump: false,
+                story: Some(crate::story::Feed::default()),
+            });
+
+        let delays = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = std::sync::Arc::clone(&delays);
+        ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
+        crate::ui::story_tick::advance_story(&state, &mut detect, &ctx, Instant::now());
+        let pending_delay = delays
+            .lock()
+            .unwrap()
+            .first()
+            .copied()
+            .expect("advance_story schedules the pending outcome before poll drains it");
+        assert!(
+            pending_delay > Duration::from_millis(1) && pending_delay <= Duration::from_secs(3),
+            "pending outcome expiry is an independent wake-up: {pending_delay:?}"
+        );
+
+        detect.poll(&state, &ctx);
+
+        let delay = *delays
+            .lock()
+            .unwrap()
+            .last()
+            .expect("poll scheduled the fed item");
+        assert!(
+            delay > Duration::from_millis(1) && delay <= Duration::from_secs(3),
+            "worker timestamp determines the fed item's wake-up, not poll time: {delay:?}"
+        );
+        detect.shutdown();
+    }
+
+    #[test]
+    fn poll_does_not_rewind_hub_for_a_delayed_worker_outcome() {
+        let _turn = crate::story::tests::serial();
+        let (mut state, id) = state_with(objects(), true);
+        state.settings.detection.story_tracking = true;
+        let mut detect = DetectUi::default();
+        let device = state.settings.detection.device_for(false);
+        detect.detector =
+            Some(Detector::spawn(file_loader(device, None)).expect("detector worker starts"));
+        detect.device = device;
+        let newest = Instant::now();
+        detect
+            .story()
+            .feed(&state, &id, crate::story::Feed::default(), newest);
+        detect
+            .detector
+            .as_ref()
+            .expect("detector worker is installed")
+            .push_outcome_for_test(crate::detect::worker::Outcome {
+                id,
+                at: newest - camdeck_sitemap::RETENTION + Duration::from_secs(3),
+                mode: DetectMode::Objects,
+                detections: Vec::new(),
+                preview: None,
+                scene_jump: false,
+                story: Some(crate::story::Feed::default()),
+            });
+
+        detect.poll(&state, &egui::Context::default());
+
+        let now = Instant::now();
+        let delay = detect
+            .story()
+            .next_expiry(now)
+            .expect("the newer camera record remains retained");
+        assert!(
+            delay > camdeck_sitemap::RETENTION - Duration::from_secs(1)
+                && delay <= camdeck_sitemap::RETENTION,
+            "an older result cannot rewind or extend the newer camera lifetime: {delay:?}"
+        );
+        detect.shutdown();
     }
 
     #[test]
@@ -2290,7 +2313,7 @@ mod tests {
         assert_eq!(d.limits(cfg).fps, 10.0);
         // Eco on (learned from the state at the next `poll`): the Saver pair.
         st.settings.eco = true;
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         let l = d.limits(&st.settings.detection);
         assert_eq!((l.fps, l.budget_fps), (2.0, 8.0));
         assert_eq!(st.settings.detection.fps, 10.0, "the saved speed is kept");
@@ -2317,7 +2340,7 @@ mod tests {
         );
         // Eco off again: back to a redraw every frame.
         st.settings.eco = false;
-        d.poll(&st);
+        d.poll(&st, &eframe::egui::Context::default());
         assert!(repaint_delay(&ctx, &d, &st, &id) <= REPAINT_WHILE_MOVING);
     }
 

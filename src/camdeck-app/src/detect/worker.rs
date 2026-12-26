@@ -32,6 +32,9 @@ use super::motion::MotionDetector;
 use super::sentinel;
 use super::winml::WinMlModel;
 use super::{Bgra, Detection, preprocess, yolox};
+mod outcome;
+mod pending;
+pub use outcome::Outcome;
 
 /// Seconds after which a camera that stopped sending frames frees its analysis slot.
 pub const EVICT_AFTER: f64 = 3.0;
@@ -205,18 +208,6 @@ fn device_after_crash_marker(device: DetectDevice, marker: Option<&Path>) -> Det
         return DetectDevice::Cpu;
     }
     device
-}
-
-/// The result of analysing one frame.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Outcome {
-    pub id: DeviceId,
-    pub mode: DetectMode,
-    pub detections: Vec<Detection>,
-    /// A small copy of the analysed frame for the toast, only when something was found.
-    pub preview: Option<crate::notify_toast::Preview>,
-    pub scene_jump: bool,
-    pub story: crate::story::Feed,
 }
 
 /// Counters for the status line and the CPU measurement.
@@ -508,11 +499,12 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
         }
         out.push(Outcome {
             id,
+            at: Instant::now(),
             mode,
             detections,
             preview,
             scene_jump,
-            story,
+            story: Some(story),
         });
         drop(out);
         shared.analysed.fetch_add(1, Ordering::Relaxed);
