@@ -107,11 +107,7 @@ fn project_ground(camera: &PinholeCamera, image_px: [f32; 2], point: [f32; 2]) -
 
 /// The camera model of `pose`; `None` when it is not trusted or not usable.
 fn camera(pose: &CameraPose, image_px: [f32; 2]) -> Option<PinholeCamera> {
-    if pose.height_m.label() == ConfidenceLabel::Low
-        || !trusted_angle(pose.tilt_deg)
-        || !trusted_angle(pose.hfov_deg)
-        || !(0.0..180.0).contains(&pose.hfov_deg.value)
-    {
+    if !trusted_projection_pose(pose) {
         return None;
     }
     if !picture_size(image_px) {
@@ -128,6 +124,22 @@ fn camera(pose: &CameraPose, image_px: [f32; 2]) -> Option<PinholeCamera> {
         0.0,
     )
     .ok()
+}
+
+/// Whether projection inputs are finite, physically usable, and sufficiently trusted.
+pub fn trusted_projection_pose(pose: &CameraPose) -> bool {
+    pose.height_m.label() != ConfidenceLabel::Low
+        && pose.height_m.value.is_finite()
+        && pose.height_m.value > 0.0
+        && pose.height_m.cov.is_finite()
+        && pose.height_m.cov >= 0.0
+        && trusted_angle(pose.tilt_deg)
+        && pose.tilt_deg.value.abs() <= 90.0
+        && trusted_angle(pose.hfov_deg)
+        && pose.hfov_deg.value.is_finite()
+        && pose.hfov_deg.value > 0.0
+        && pose.hfov_deg.value < 180.0
+        && pose.distortion.iter().all(|value| value.is_finite())
 }
 
 /// Angle confidence must use an absolute sigma: relative error makes zero degrees look unknown.

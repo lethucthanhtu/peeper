@@ -4,7 +4,7 @@ use super::*;
 pub(super) fn track_paths(
     camera: &PredictionCamera<'_>,
     poses: &std::collections::BTreeMap<ViewKey, PoseState>,
-    placed: &impl Fn(&CameraKey, &CameraPose) -> bool,
+    placed: &impl Fn(&CameraKey) -> bool,
 ) -> Vec<TrackPath> {
     if camera.degraded || !camera.fresh {
         return Vec::new();
@@ -29,7 +29,7 @@ pub(super) fn track_paths(
     if *pose_view != view
         || !camdeck_sitemap::predict::trusted_angle(pose.yaw_deg)
         || !trusted_site_point(pose)
-        || !placed(camera.key, pose)
+        || !placed(camera.key)
     {
         return Vec::new();
     }

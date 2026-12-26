@@ -1,8 +1,7 @@
 use super::super::hub::PredictionCamera;
 use super::*;
-use camdeck_geo::estimate::ConfidenceLabel;
 use camdeck_sitemap::ZoneId;
-pub(super) fn zone_geometry<F: Fn(&CameraKey, &CameraPose) -> bool>(
+pub(super) fn zone_geometry<F: Fn(&CameraKey) -> bool>(
     exit: Option<ZoneId>,
     entry: ZoneId,
     hub: &Hub,
@@ -15,12 +14,12 @@ pub(super) fn zone_geometry<F: Fn(&CameraKey, &CameraPose) -> bool>(
         return Geometry::None;
     };
     let destination = entry_view.camera.clone();
-    let destination_point = zone_point(entry, Endpoint::Destination, hub, context);
-    if let Err(ZoneFailure::DestinationUnplaced) = destination_point {
+    if !(context.placed)(&destination) {
         return Geometry::Tray {
             camera: destination,
         };
     }
+    let destination_point = zone_point(entry, Endpoint::Destination, hub, context);
     let exit_point = exit
         .map(|exit| zone_point(exit, Endpoint::Exit, hub, context))
         .unwrap_or_else(|| Err(ZoneFailure::ExitUnplaced));
@@ -57,12 +56,17 @@ pub(super) fn chord_widths(
     elapsed_s: f32,
 ) -> (f32, f32) {
     let length = (from[0] - to[0]).hypot(from[1] - to[1]);
-    let end = (CHORD_END_PER_LENGTH * length * (elapsed_s / window_s.1 as f32).min(1.0))
+    let progress = if window_s.1 == 0 {
+        1.0
+    } else {
+        (elapsed_s / window_s.1 as f32).clamp(0.0, 1.0)
+    };
+    let end = (CHORD_END_PER_LENGTH * length * progress)
         .clamp(CHORD_START_HALF_WIDTH_M, CHORD_MAX_HALF_WIDTH_M);
     (CHORD_START_HALF_WIDTH_M, end)
 }
 
-fn zone_point<F: Fn(&CameraKey, &CameraPose) -> bool>(
+fn zone_point<F: Fn(&CameraKey) -> bool>(
     zone: ZoneId,
     endpoint: Endpoint,
     hub: &Hub,
@@ -74,10 +78,10 @@ fn zone_point<F: Fn(&CameraKey, &CameraPose) -> bool>(
         Endpoint::Exit => ZoneFailure::ExitUnplaced,
     };
     let view = zones.view_of(zone).ok_or(unplaced)?;
-    let (pose_state, pose) = pose_for_view(view, context.poses).ok_or(unplaced)?;
-    if !(context.placed)(&view.camera, pose) {
+    if !(context.placed)(&view.camera) {
         return Err(unplaced);
     }
+    let (pose_state, pose) = pose_for_view(view, context.poses).ok_or(ZoneFailure::PoseUntrusted)?;
     if !trusted_projection_pose(pose) {
         return Err(ZoneFailure::PoseUntrusted);
     }
@@ -101,11 +105,7 @@ fn failure_geometry<F>(
     context: &GeometryContext<'_, F>,
 ) -> Geometry {
     let reason = match failure {
-        ZoneFailure::DestinationUnplaced => {
-            return Geometry::Tray {
-                camera: destination,
-            };
-        }
+        ZoneFailure::DestinationUnplaced => unreachable!("destination placement is checked first"),
         ZoneFailure::ExitUnplaced => GeometryReason::ExitUnplaced,
         ZoneFailure::PoseUntrusted => GeometryReason::PoseUntrusted,
         ZoneFailure::NoPicture => GeometryReason::NoPicture,
@@ -154,10 +154,7 @@ pub(super) fn trusted_site_point(pose: &CameraPose) -> bool {
 pub(super) fn trusted_projection_pose(pose: &CameraPose) -> bool {
     camdeck_sitemap::predict::trusted_angle(pose.yaw_deg)
         && trusted_site_point(pose)
-        && pose.height_m.label() != ConfidenceLabel::Low
-        && camdeck_sitemap::predict::trusted_angle(pose.tilt_deg)
-        && camdeck_sitemap::predict::trusted_angle(pose.hfov_deg)
-        && (0.0..180.0).contains(&pose.hfov_deg.value)
+        && camdeck_sitemap::predict::trusted_projection_pose(pose)
 }
 
 pub(super) fn site_point(point: [f32; 2], pose: &CameraPose) -> Option<[f32; 2]> {

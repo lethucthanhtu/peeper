@@ -161,6 +161,8 @@ pub enum Geometry {
 /// Why a placed destination has no chord yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GeometryReason {
+    /// The usual arrival time has passed.
+    Overdue,
     /// The exit camera is not placed.
     ExitUnplaced,
     /// The exit or destination pose is not trusted.
@@ -190,7 +192,7 @@ impl Hub {
         &self,
         state: &AppState,
         now: Instant,
-        placed: impl for<'a, 'b> Fn(&'a CameraKey, &'b CameraPose) -> bool,
+        placed: impl Fn(&CameraKey) -> bool,
     ) -> PredictionState {
         build(self, state, now, placed)
     }
@@ -200,7 +202,7 @@ fn build(
     hub: &Hub,
     state: &AppState,
     now: Instant,
-    placed: impl Fn(&CameraKey, &CameraPose) -> bool,
+    placed: impl Fn(&CameraKey) -> bool,
 ) -> PredictionState {
     if !state.settings.detection.story_tracking {
         return PredictionState::TrackingOff;

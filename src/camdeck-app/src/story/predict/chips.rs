@@ -12,7 +12,7 @@ struct ZoneGroup {
     share: f32,
     strongest_share: f32,
     strongest_zone: ZoneId,
-    window: Option<(u32, u32)>,
+    window: (u32, u32),
 }
 
 struct ResolvedCandidate {
@@ -29,7 +29,7 @@ pub(super) fn story_prediction(
     hub: &Hub,
     cameras: &[PredictionCamera<'_>],
     poses: &std::collections::BTreeMap<ViewKey, PoseState>,
-    placed: &impl Fn(&CameraKey, &CameraPose) -> bool,
+    placed: &impl Fn(&CameraKey) -> bool,
 ) -> StoryPrediction {
     let exit = hub.engine().exit_zone(story.id);
     if matches!(
@@ -94,9 +94,18 @@ fn resolve_candidates(story: &Story, exit: Option<ZoneId>, hub: &Hub) -> Vec<Res
             continue;
         };
         if let (Node::Zone(zone), Target::Camera { camera, view }) = (top.node, &target) {
-            let Some(pair_state) = exit.map(|exit| hub.engine().transit().state(exit, zone)) else {
+            let Some(exit) = exit else {
+                resolved.push(ResolvedCandidate {
+                    order,
+                    node: top.node,
+                    share: top.share,
+                    band: top.band,
+                    target,
+                    window_s: None,
+                });
                 continue;
             };
+            let pair_state = hub.engine().transit().state(exit, zone);
             add_ready_candidate(
                 &mut zones,
                 order,
@@ -130,7 +139,7 @@ fn resolve_candidates(story: &Story, exit: Option<ZoneId>, hub: &Hub) -> Vec<Res
                 camera: group.camera,
                 view: group.view,
             },
-            window_s: group.window,
+            window_s: Some(group.window),
         });
     }
     rank_resolved(&mut resolved);
@@ -151,7 +160,7 @@ fn resolved_chip(
     story: &Story,
     exit: Option<ZoneId>,
     hub: &Hub,
-    context: &GeometryContext<'_, impl Fn(&CameraKey, &CameraPose) -> bool>,
+    context: &GeometryContext<'_, impl Fn(&CameraKey) -> bool>,
 ) -> Chip {
     let ResolvedCandidate {
         node,
@@ -166,10 +175,14 @@ fn resolved_chip(
         Node::Zone(entry)
             if matches!(
                 story.state,
-                StoryState::Expected { .. } | StoryState::Learning { .. }
+                StoryState::Expected { .. } | StoryState::Learning { .. } | StoryState::Overdue
             ) =>
         {
-            zone_geometry(exit, entry, hub, context, chord_window, false)
+            if story.state == StoryState::Overdue {
+                overdue_geometry(&target, context)
+            } else {
+                zone_geometry(exit, entry, hub, context, chord_window, false)
+            }
         }
         _ => Geometry::None,
     };
@@ -194,13 +207,33 @@ fn resolved_chip(
     }
 }
 
+fn overdue_geometry(
+    target: &Target,
+    context: &GeometryContext<'_, impl Fn(&CameraKey) -> bool>,
+) -> Geometry {
+    let Target::Camera { camera, .. } = target else {
+        return Geometry::None;
+    };
+    if !(context.placed)(camera) {
+        Geometry::Tray {
+            camera: camera.clone(),
+        }
+    } else {
+        Geometry::AtDestination {
+            camera: camera.clone(),
+            reason: GeometryReason::Overdue,
+            about: camera.clone(),
+        }
+    }
+}
+
 fn learning_chips(
     chip_count: usize,
     exit: Option<ZoneId>,
     occupied: &HashSet<(CameraKey, View)>,
     story: &Story,
     hub: &Hub,
-    context: &GeometryContext<'_, impl Fn(&CameraKey, &CameraPose) -> bool>,
+    context: &GeometryContext<'_, impl Fn(&CameraKey) -> bool>,
 ) -> Vec<Chip> {
     let learning = exit
         .into_iter()
@@ -247,9 +280,10 @@ fn add_ready_candidate(
             group.strongest_share = share;
             group.strongest_zone = zone;
         }
-        group.window = Some(group.window.map_or(window, |current| {
-            (current.0.min(window.0), current.1.max(window.1))
-        }));
+        group.window = (
+            group.window.0.min(window.0),
+            group.window.1.max(window.1),
+        );
     } else {
         groups.push(ZoneGroup {
             order,
@@ -258,7 +292,7 @@ fn add_ready_candidate(
             share,
             strongest_share: share,
             strongest_zone: zone,
-            window: Some(window),
+            window,
         });
     }
 }
@@ -452,6 +486,6 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert!((groups[0].share - 0.8).abs() < 1e-6);
         assert_eq!(groups[0].strongest_zone, ZoneId(3));
-        assert_eq!(groups[0].window, Some((8, 15)));
+        assert_eq!(groups[0].window, (8, 15));
     }
 }
