@@ -159,3 +159,44 @@ fn an_empty_hub_does_not_request_a_repaint() {
         None
     );
 }
+
+#[test]
+fn settings_sync_does_not_tick_and_feed_uses_its_frame_time() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+    state.settings.detection.story_appearance = true;
+    let mut hub = Hub::default();
+    let start = Instant::now() - RETENTION - Duration::from_secs(5);
+    let mut last_tracked = start;
+    for frame in 0..8 {
+        last_tracked = start + FAST * frame;
+        hub.feed(&state, &id, feed_of(&[person_at(0.2)]), last_tracked);
+    }
+    let original = hub
+        .prediction_cameras(&state, last_tracked)
+        .flat_map(|camera| camera.tracker.ids())
+        .next()
+        .expect("the fixture has a confirmed track");
+
+    assert!(hub.follow_settings(&state));
+    assert_eq!(
+        hub.prediction_cameras(&state, Instant::now())
+            .flat_map(|camera| camera.tracker.ids())
+            .next(),
+        Some(original),
+        "settings sync alone does not age the hub"
+    );
+
+    let frame_time = last_tracked + RETENTION;
+    hub.feed(&state, &id, feed_of(&[person_at(0.2)]), frame_time);
+    let updated = hub
+        .prediction_cameras(&state, frame_time)
+        .flat_map(|camera| camera.tracker.ids())
+        .next();
+    assert_ne!(
+        updated,
+        Some(original),
+        "the frame timestamp expires the old track"
+    );
+}
