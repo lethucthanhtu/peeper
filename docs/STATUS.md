@@ -19,7 +19,7 @@ Rules and acceptance sentences: [CRITICAL.md](CRITICAL.md).
 ## Current release
 
 - Latest release: tag `v0.5.50`.
-- `main` is at version 0.5.60. It is not released and not tagged. `origin/main` is at `816547b7`. The W25 commits are on local `main` only; each push needs its own owner OK.
+- `main` is at version 0.5.60. It is not released and not tagged. `origin/main` is at `ecb9b95f` (pushed 2026-12-26). Each push needs its own owner OK.
 - The next release drops the 3D map (owner, 2026-12-24). The line is in [CHANGELOG.md](../CHANGELOG.md) under Unreleased.
 
 ## Owner priorities (2026-12-14)
