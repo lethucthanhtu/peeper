@@ -58,10 +58,14 @@ fn the_switch_is_named_tracking_story_and_starts_off() {
 }
 
 #[test]
-fn the_hint_says_tracks_stay_in_memory_and_are_wiped_after_ten_minutes() {
+fn the_hint_explains_in_memory_storage_and_lazy_expiry() {
     let h = open(false);
     let hint = i18n::t(Key::SettingsStoryTrackingHint);
-    assert!(hint.contains("memory") && hint.contains("10 minutes"));
+    assert!(
+        hint.contains("memory only")
+            && hint.contains("10-minute expiry")
+            && hint.contains("camera updates")
+    );
     h.get_by_label(hint);
 }
 
