@@ -139,8 +139,8 @@ fn blind_spot_shares_mass_while_arrival_is_due() {
 
 #[test]
 fn likelihood_is_ordinal() {
-    // Adding a float field to Story or StoryState breaks this destructuring on purpose: the
-    // story carries words and whole seconds only.
+    // Adding a float field to StoryState breaks this destructuring on purpose: its state carries
+    // only words and whole seconds.
     fn check(s: Story) {
         let Story {
             id,

@@ -107,7 +107,7 @@ pub struct StoryPrediction {
 pub enum Target {
     /// A learned entry zone on a camera.
     Camera { camera: CameraKey, view: View },
-    /// One of the learned blind spots.
+    /// One of the learned blind spots; `near` names a camera but supplies no map position.
     BlindSpot { id: u32, near: CameraKey },
     /// A person may have left the site.
     LeftSite,
@@ -141,24 +141,24 @@ pub struct Chip {
     pub geometry: Geometry,
 }
 
-/// How a destination chip is located on the map.
+/// Where the map draws a destination chip, or why it has no camera geometry.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Geometry {
     /// Straight exit-to-entry geometry, in site metres.
     Chord(Chord),
     /// The destination camera is not placed, so show its chip in the tray.
     Tray { camera: CameraKey },
-    /// The destination is placed but a specific camera cannot supply geometry.
+    /// Drawn at `camera`, which is placed; `about` names the endpoint whose geometry failed.
     AtDestination {
         camera: CameraKey,
         reason: GeometryReason,
         about: CameraKey,
     },
-    /// Sinks and blind spots have no camera-to-camera geometry.
+    /// Sinks and blind spots have no map position or tray anchor.
     None,
 }
 
-/// Why a placed destination has no chord yet.
+/// Why a placed destination has no chord yet. `Overdue` uses the destination for `about`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GeometryReason {
     /// The usual arrival time has passed.
@@ -187,7 +187,9 @@ pub struct Chord {
 }
 
 impl Hub {
-    /// Build the prediction view-model once per map frame. `placed` is the map placement rule.
+    /// Build prediction output once per map frame. `placed` matches
+    /// `ui::sitemap_view::badge::drawn_at(site, camera).is_some()` and uses saved map placement,
+    /// independent of the current live pose.
     pub fn prediction(
         &self,
         state: &AppState,
