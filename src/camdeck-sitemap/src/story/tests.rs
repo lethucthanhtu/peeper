@@ -138,6 +138,34 @@ fn appearance_only_expiry_is_included_in_engine_wakeup() {
 }
 
 #[test]
+fn retention_continuation_does_not_create_an_arrival() {
+    let mut e = StoryEngine::new();
+    let t0 = Instant::now();
+    let candidate = e
+        .on_end(&vk("front"), &ended(EXIT, Class::Person), None, t0)
+        .expect("the exit opens a candidate story");
+    let continuation = TrackEvent::Started {
+        id: TrackId::fresh(),
+        at: ENTRY,
+        class: Class::Person,
+        retention_continuation: true,
+    };
+    let transit_before = e.transit().stats();
+
+    assert_eq!(
+        e.on_start(&vk("back"), &continuation, None, secs(t0, 1)),
+        None
+    );
+    assert!(e.zones().zones(&vk("back")).is_empty());
+    assert_eq!(e.transit().stats(), transit_before);
+    assert!(
+        e.tick(secs(t0, 1))
+            .iter()
+            .any(|story| story.id == candidate && !story.linked)
+    );
+}
+
+#[test]
 fn quiet_pair_drifts_to_sinks_not_blind_spot() {
     let mut e = StoryEngine::new();
     let (a, _, t0) = train(&mut e, Instant::now());

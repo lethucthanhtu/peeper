@@ -274,11 +274,17 @@ impl StoryEngine {
     ) -> Option<(StoryId, LinkReason)> {
         self.expire(t);
         let TrackEvent::Started {
-            id: track, class, ..
+            id: track,
+            class,
+            retention_continuation,
+            ..
         } = ev
         else {
             return None;
         };
+        if *retention_continuation {
+            return None;
+        }
         if self.paused.contains(&view.camera) {
             return None;
         }
