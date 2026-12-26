@@ -422,13 +422,12 @@ mod retention_tests {
             .and_then(|cam| cam.tracker.ids().next())
             .expect("the second frame confirms a track");
 
-        hub.feed(
-            &state,
-            &id,
-            feed_of(&[]),
-            captured + Duration::from_millis(250) + camdeck_sitemap::tracker::MAX_AGE
-                + Duration::from_millis(1),
-        );
+        let mut end_observation = captured + Duration::from_millis(750);
+        let end_after = captured + Duration::from_millis(3750);
+        while end_observation <= end_after {
+            hub.feed(&state, &id, feed_of(&[]), end_observation);
+            end_observation += Duration::from_millis(500);
+        }
         assert!(
             hub.engine.appearance_mut().get(track).is_some(),
             "ending a track transfers its last captured histogram"
