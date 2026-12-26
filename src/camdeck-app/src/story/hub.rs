@@ -109,6 +109,7 @@ impl Hub {
         if !self.follow_settings(state) {
             return;
         }
+        self.tick(state, t);
         let appearance = state.settings.detection.story_appearance;
         let key = key_of(state, id);
         let cam = self
@@ -242,8 +243,7 @@ impl Hub {
         })
     }
 
-    /// Follow the story settings; call it on every UI poll so a change reaches the worker even
-    /// when no frame arrives. `story_tracking` off wipes everything the hub holds; the
+    /// Follow the story settings. `story_tracking` off wipes everything the hub holds; the
     /// `story_appearance` setting decides whether histograms are taken and kept. Returns whether
     /// tracking is on.
     pub fn follow_settings(&mut self, state: &AppState) -> bool {
@@ -259,7 +259,6 @@ impl Hub {
             }
             return false;
         }
-        self.tick(state, Instant::now());
         let store = self.engine.appearance_mut();
         if store.enabled && !on {
             store.clear();

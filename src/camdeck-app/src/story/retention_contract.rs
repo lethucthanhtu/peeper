@@ -26,6 +26,10 @@ fn has_track(hub: &Hub, state: &AppState, now: Instant) -> bool {
         .any(|camera| camera.tracker.ids().next().is_some())
 }
 
+fn advance_story(state: &AppState, hub: &mut Hub, now: Instant) {
+    crate::ui::grid::advance_story(state, hub, now);
+}
+
 #[test]
 fn slow_frames_clear_history_but_do_not_extend_track_retention() {
     let _turn = serial();
@@ -40,16 +44,16 @@ fn slow_frames_clear_history_but_do_not_extend_track_retention() {
     assert_eq!(hub.held_hists(), 0, "a slow frame releases held history");
 
     let before_expiry = last_tracked + RETENTION - Duration::from_secs(1);
-    hub.tick(&state, before_expiry);
+    advance_story(&state, &mut hub, before_expiry);
     assert!(has_track(&hub, &state, before_expiry));
 
     let at_expiry = last_tracked + RETENTION;
-    hub.tick(&state, at_expiry);
+    advance_story(&state, &mut hub, at_expiry);
     assert!(!has_track(&hub, &state, at_expiry));
     assert_eq!(hub.held_hists(), 0);
 
     let after_expiry = at_expiry + Duration::from_secs(1);
-    hub.tick(&state, after_expiry);
+    advance_story(&state, &mut hub, after_expiry);
     assert!(!has_track(&hub, &state, after_expiry));
     assert_eq!(hub.held_hists(), 0);
 }
@@ -60,12 +64,12 @@ fn a_silent_camera_keeps_history_until_track_retention_expires() {
     let (state, _id, mut hub, last_tracked) = confirmed_track();
     let before_expiry = last_tracked + RETENTION - Duration::from_secs(1);
 
-    hub.tick(&state, before_expiry);
+    advance_story(&state, &mut hub, before_expiry);
     assert!(has_track(&hub, &state, before_expiry));
     assert!(hub.held_hists() > 0);
 
     let at_expiry = last_tracked + RETENTION;
-    hub.tick(&state, at_expiry);
+    advance_story(&state, &mut hub, at_expiry);
     assert!(!has_track(&hub, &state, at_expiry));
     assert_eq!(hub.held_hists(), 0);
 }
@@ -77,7 +81,7 @@ fn removing_a_camera_drops_its_track_on_the_next_tick() {
     assert!(has_track(&hub, &state, last_tracked));
 
     state.cameras.retain(|camera| camera.id != id);
-    hub.tick(&state, last_tracked + Duration::from_millis(1));
+    advance_story(&state, &mut hub, last_tracked + Duration::from_millis(1));
 
     assert!(!has_track(
         &hub,
@@ -85,4 +89,49 @@ fn removing_a_camera_drops_its_track_on_the_next_tick() {
         last_tracked + Duration::from_millis(1)
     ));
     assert_eq!(hub.held_hists(), 0);
+}
+
+#[test]
+fn story_expiry_advances_while_playback_owns_the_grid() {
+    let _turn = serial();
+    let (mut state, ids, mut hub, started) = trained_open_story();
+    state.settings.eco = true;
+    state.playback = Some(crate::state::PlaybackState {
+        device: ids[0].clone(),
+        day: (2026, 12, 26),
+        day_start_unix: 0,
+        status: crate::state::PlaybackStatus::Ready,
+        segments: Vec::new(),
+        playing: None,
+        request_id: 1,
+        cloud_segments: Vec::new(),
+        alarm_unix: None,
+        paused: None,
+        selection: None,
+        open_gen: 1,
+    });
+
+    let story_age = Duration::from_secs_f32(
+        hub.stories()
+            .first()
+            .expect("the fixture has an open story")
+            .elapsed_s,
+    );
+    let expires = started + RETENTION.saturating_sub(story_age);
+    let before_expiry = expires - Duration::from_secs(1);
+    advance_story(&state, &mut hub, before_expiry);
+    assert!(
+        hub.stories()
+            .iter()
+            .any(|story| story.state != camdeck_sitemap::StoryState::Ended)
+    );
+
+    state.cameras.clear();
+    let at_expiry = expires;
+    advance_story(&state, &mut hub, at_expiry);
+    assert!(
+        hub.stories()
+            .iter()
+            .all(|story| story.state == camdeck_sitemap::StoryState::Ended)
+    );
 }
