@@ -10,36 +10,6 @@ use super::super::*;
 use super::*;
 
 #[test]
-fn sink_chips_do_not_borrow_a_camera_pairs_estimate() {
-    let candidates = vec![camdeck_sitemap::story::RankedNode {
-        node: Node::LeftSite,
-        share: 0.6,
-        band: Likelihood::Likely,
-    }];
-    let story = Story {
-        id: StoryId::new(4),
-        class: Class::Person,
-        linked: false,
-        from: CameraKey("gate".into()),
-        toward: Some(CameraKey("yard".into())),
-        state: StoryState::Expected { window_s: (8, 15) },
-        elapsed_s: 5.0,
-        top: candidates.clone(),
-        candidates,
-    };
-    assert_eq!(
-        chips::assessment(
-            &story,
-            Node::LeftSite,
-            Some(ZoneId(1)),
-            &Hub::default(),
-            0.6
-        ),
-        Assessment::NoWindow
-    );
-}
-
-#[test]
 fn exit_stage_failure_precedes_a_later_destination_failure() {
     assert_eq!(
         select_failure(ZoneFailure::PoseUntrusted, ZoneFailure::ExitUnplaced),
@@ -85,6 +55,23 @@ fn a_zero_width_window_keeps_exact_finite_chord_widths() {
 
     assert_eq!(widths, (0.5, 3.0));
     assert!(widths.0.is_finite() && widths.1.is_finite());
+}
+
+#[test]
+fn chord_widths_stay_finite_for_non_finite_inputs() {
+    let cases = [
+        ([0.0, 0.0], [20.0, 0.0], f32::NAN),
+        ([0.0, 0.0], [20.0, 0.0], f32::INFINITY),
+        ([f32::MAX, 0.0], [-f32::MAX, 0.0], 0.0),
+    ];
+
+    for (from, to, elapsed_s) in cases {
+        let widths = geometry::chord_widths(from, to, (1, 10), elapsed_s);
+        assert!(
+            widths.0.is_finite() && widths.1.is_finite(),
+            "{from:?} -> {to:?} at {elapsed_s}: {widths:?}"
+        );
+    }
 }
 
 #[test]

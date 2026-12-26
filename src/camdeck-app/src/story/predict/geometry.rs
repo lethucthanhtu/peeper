@@ -56,6 +56,9 @@ pub(super) fn chord_widths(
     elapsed_s: f32,
 ) -> (f32, f32) {
     let length = (from[0] - to[0]).hypot(from[1] - to[1]);
+    if !length.is_finite() || !elapsed_s.is_finite() {
+        return (CHORD_START_HALF_WIDTH_M, CHORD_START_HALF_WIDTH_M);
+    }
     let progress = if window_s.1 == 0 {
         1.0
     } else {
