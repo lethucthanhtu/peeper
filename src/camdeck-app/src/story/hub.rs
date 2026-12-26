@@ -197,6 +197,22 @@ impl Hub {
         self.stories = self.engine.tick(t);
     }
 
+    /// Delay until the next retained item expires, if anything is still held.
+    pub fn next_expiry(&self, now: Instant) -> Option<Duration> {
+        self.cams
+            .values()
+            .flat_map(|cam| {
+                [
+                    expiry_in(now, cam.last),
+                    cam.last_tracked.and_then(|at| expiry_in(now, at)),
+                    cam.hists.next_expiry(now),
+                ]
+            })
+            .flatten()
+            .chain(self.engine.next_expiry(now))
+            .min()
+    }
+
     /// The stories as of the last feed or tick.
     pub fn stories(&self) -> &[Story] {
         &self.stories
@@ -275,6 +291,11 @@ impl Hub {
     pub(super) fn held_hists(&self) -> usize {
         self.cams.values().map(|c| c.hists.len()).sum()
     }
+}
+
+fn expiry_in(now: Instant, at: Instant) -> Option<Duration> {
+    let elapsed = now.saturating_duration_since(at);
+    (elapsed < RETENTION).then(|| RETENTION - elapsed)
 }
 
 /// The story key of camera `id`: its canonical device, shared with a linked twin (ADR-0060).

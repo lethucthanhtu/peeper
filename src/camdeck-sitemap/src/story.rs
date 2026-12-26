@@ -320,6 +320,23 @@ impl StoryEngine {
         out
     }
 
+    /// Delay until the next retained story or appearance entry expires.
+    pub fn next_expiry(&self, now: Instant) -> Option<Duration> {
+        let stories = self.open.iter().flat_map(|open| {
+            let retained = RETENTION.saturating_sub(now.saturating_duration_since(open.opened));
+            let arrived = open.arrived.as_ref().map(|(at, _)| {
+                ARRIVED_LINGER
+                    .saturating_add(Duration::from_nanos(1))
+                    .saturating_sub(now.saturating_duration_since(*at))
+            });
+            [Some(retained), arrived]
+                .into_iter()
+                .flatten()
+                .filter(|remaining| !remaining.is_zero())
+        });
+        stories.chain(self.appearance.next_expiry(now)).min()
+    }
+
     /// Stop producing expectations for `camera`: its stories show as paused and it learns
     /// nothing until resumed.
     pub fn pause_camera(&mut self, camera: &CameraKey) {

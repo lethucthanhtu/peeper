@@ -326,6 +326,7 @@ impl eframe::App for CamDeckApp {
         ui::grid::advance_story(
             &self.engine.state,
             self.ui.grid.detect.story(),
+            ctx,
             std::time::Instant::now(),
         );
         self.handle_close_request(ctx);

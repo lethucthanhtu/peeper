@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use crate::tracker::TrackId;
+use crate::{RETENTION, tracker::TrackId};
 
 /// Samples per axis when building a histogram.
 const SAMPLES: usize = 32;
@@ -117,6 +117,15 @@ impl AppearanceStore {
     pub fn wipe_older_than(&mut self, now: Instant, d: Duration) {
         self.entries
             .retain(|_, (_, at)| now.saturating_duration_since(*at) <= d);
+    }
+
+    /// Delay until the next histogram expires.
+    pub fn next_expiry(&self, now: Instant) -> Option<Duration> {
+        self.entries
+            .values()
+            .map(|(_, at)| RETENTION.saturating_sub(now.saturating_duration_since(*at)))
+            .filter(|remaining| !remaining.is_zero())
+            .min()
     }
 
     /// Drop everything.

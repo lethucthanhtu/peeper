@@ -52,6 +52,14 @@ impl TrackHists {
             .retain(|_, (_, at)| t.saturating_duration_since(*at) <= RETENTION);
     }
 
+    pub(super) fn next_expiry(&self, now: Instant) -> Option<std::time::Duration> {
+        self.map
+            .values()
+            .map(|(_, at)| RETENTION.saturating_sub(now.saturating_duration_since(*at)))
+            .filter(|remaining| !remaining.is_zero())
+            .min()
+    }
+
     /// Drop everything.
     pub(super) fn clear(&mut self) {
         self.map.clear();

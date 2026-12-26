@@ -1,3 +1,4 @@
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use camdeck_core::ids::DeviceId;
@@ -26,8 +27,13 @@ fn has_track(hub: &Hub, state: &AppState, now: Instant) -> bool {
         .any(|camera| camera.tracker.ids().next().is_some())
 }
 
-fn advance_story(state: &AppState, hub: &mut Hub, now: Instant) {
-    crate::ui::grid::advance_story(state, hub, now);
+fn advance_story(state: &AppState, hub: &mut Hub, now: Instant) -> Option<Duration> {
+    let ctx = eframe::egui::Context::default();
+    let delays = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&delays);
+    ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
+    crate::ui::grid::advance_story(state, hub, &ctx, now);
+    delays.lock().unwrap().first().copied()
 }
 
 #[test]
@@ -44,11 +50,16 @@ fn slow_frames_clear_history_but_do_not_extend_track_retention() {
     assert_eq!(hub.held_hists(), 0, "a slow frame releases held history");
 
     let before_expiry = last_tracked + RETENTION - Duration::from_secs(1);
-    advance_story(&state, &mut hub, before_expiry);
+    let wake = advance_story(&state, &mut hub, before_expiry);
+    assert!(wake.is_some_and(|delay| delay <= Duration::from_secs(1)));
     assert!(has_track(&hub, &state, before_expiry));
 
     let at_expiry = last_tracked + RETENTION;
-    advance_story(&state, &mut hub, at_expiry);
+    assert_eq!(
+        advance_story(&state, &mut hub, at_expiry),
+        Some(Duration::from_secs(3)),
+        "the slow frame still leaves a camera expiry pending"
+    );
     assert!(!has_track(&hub, &state, at_expiry));
     assert_eq!(hub.held_hists(), 0);
 
@@ -64,12 +75,13 @@ fn a_silent_camera_keeps_history_until_track_retention_expires() {
     let (state, _id, mut hub, last_tracked) = confirmed_track();
     let before_expiry = last_tracked + RETENTION - Duration::from_secs(1);
 
-    advance_story(&state, &mut hub, before_expiry);
+    let wake = advance_story(&state, &mut hub, before_expiry);
+    assert!(wake.is_some_and(|delay| delay <= Duration::from_secs(1)));
     assert!(has_track(&hub, &state, before_expiry));
     assert!(hub.held_hists() > 0);
 
     let at_expiry = last_tracked + RETENTION;
-    advance_story(&state, &mut hub, at_expiry);
+    assert_eq!(advance_story(&state, &mut hub, at_expiry), None);
     assert!(!has_track(&hub, &state, at_expiry));
     assert_eq!(hub.held_hists(), 0);
 }
@@ -119,7 +131,8 @@ fn story_expiry_advances_while_playback_owns_the_grid() {
     );
     let expires = started + RETENTION.saturating_sub(story_age);
     let before_expiry = expires - Duration::from_secs(1);
-    advance_story(&state, &mut hub, before_expiry);
+    let wake = advance_story(&state, &mut hub, before_expiry);
+    assert!(wake.is_some());
     assert!(
         hub.stories()
             .iter()
@@ -128,10 +141,21 @@ fn story_expiry_advances_while_playback_owns_the_grid() {
 
     state.cameras.clear();
     let at_expiry = expires;
-    advance_story(&state, &mut hub, at_expiry);
+    assert_eq!(advance_story(&state, &mut hub, at_expiry), None);
     assert!(
         hub.stories()
             .iter()
             .all(|story| story.state == camdeck_sitemap::StoryState::Ended)
+    );
+}
+
+#[test]
+fn an_empty_hub_does_not_request_a_repaint() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let state = state_with(std::slice::from_ref(&id), vehicles_only());
+    assert_eq!(
+        advance_story(&state, &mut Hub::default(), Instant::now()),
+        None
     );
 }
