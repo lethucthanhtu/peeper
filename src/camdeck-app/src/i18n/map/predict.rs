@@ -16,7 +16,7 @@ words!(
     tracking_off,
     tracking_off_in,
     "Story tracking is off",
-    "Theo dõi hành trình đang tắt"
+    "Theo dõi di chuyển đang tắt"
 );
 words!(
     /// Shown when the usual arrival time has passed.
@@ -95,28 +95,41 @@ pub fn share_and_window(percent: u32, lo: u32, hi: u32) -> String {
 
 /// Same as [`share_and_window`], in a chosen language.
 pub fn share_and_window_in(lang: Lang, percent: u32, lo: u32, hi: u32) -> String {
-    let range = if lo == hi {
-        lo.to_string()
-    } else {
-        format!("{lo}-{hi}")
-    };
+    let range = time_range(lo, hi);
     match lang {
         Lang::En => format!("{percent}% · {range} s"),
         Lang::Vi => format!("{percent}% · {range} giây"),
     }
 }
 
+/// Geometry reason in the current app language.
+pub fn geometry_reason(reason: crate::story::GeometryReason) -> &'static str {
+    geometry_reason_in(current(), reason)
+}
+
 pub fn geometry_reason_in(lang: Lang, reason: crate::story::GeometryReason) -> &'static str {
     use crate::story::GeometryReason;
     match (lang, reason) {
-        (Lang::En, GeometryReason::ExitUnplaced) => "The exit camera is not placed",
-        (Lang::Vi, GeometryReason::ExitUnplaced) => "Camera lối ra chưa được đặt",
-        (Lang::En, GeometryReason::PoseUntrusted) => "The camera pose is not trusted",
-        (Lang::Vi, GeometryReason::PoseUntrusted) => "Tư thế camera chưa đủ tin cậy",
+        (Lang::En, GeometryReason::ExitUnplaced) => {
+            "The camera where the person was last seen is not placed"
+        }
+        (Lang::Vi, GeometryReason::ExitUnplaced) => {
+            "Camera nơi người được nhìn thấy lần cuối chưa được đặt"
+        }
+        (Lang::En, GeometryReason::PoseUntrusted) => {
+            "The camera position and viewing direction are not trusted"
+        }
+        (Lang::Vi, GeometryReason::PoseUntrusted) => {
+            "Vị trí và hướng nhìn của camera chưa đủ tin cậy"
+        }
         (Lang::En, GeometryReason::NoPicture) => "The camera picture is not available",
         (Lang::Vi, GeometryReason::NoPicture) => "Chưa có ảnh từ camera",
-        (Lang::En, GeometryReason::ZoneOutOfRange) => "The zone is outside the trusted range",
-        (Lang::Vi, GeometryReason::ZoneOutOfRange) => "Vùng nằm ngoài phạm vi tin cậy",
+        (Lang::En, GeometryReason::ZoneOutOfRange) => {
+            "This area is outside the camera's reliable view"
+        }
+        (Lang::Vi, GeometryReason::ZoneOutOfRange) => {
+            "Khu vực này nằm ngoài phạm vi đáng tin cậy của camera"
+        }
         (Lang::En, GeometryReason::Overdue) => "The usual arrival time has passed",
         (Lang::Vi, GeometryReason::Overdue) => "Đã qua thời gian đến thường lệ",
     }
@@ -130,14 +143,18 @@ pub fn window_sentence(lo: u32, hi: u32) -> String {
 
 /// Same as [`window_sentence`], in a chosen language.
 pub fn window_sentence_in(lang: Lang, lo: u32, hi: u32) -> String {
-    let range = if lo == hi {
-        lo.to_string()
-    } else {
-        format!("{lo}-{hi}")
-    };
+    let range = time_range(lo, hi);
     match lang {
         Lang::En => format!("At least 8 in 10 arrive within {range} s"),
         Lang::Vi => format!("Ít nhất 8 trong 10 người đến trong khoảng {range} giây"),
+    }
+}
+
+fn time_range(lo: u32, hi: u32) -> String {
+    if lo == hi {
+        lo.to_string()
+    } else {
+        format!("{lo}-{hi}")
     }
 }
 
@@ -241,5 +258,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn changed_prediction_words_use_plain_language_and_settings_name() {
+        assert_eq!(
+            geometry_reason_in(Lang::En, GeometryReason::ExitUnplaced),
+            "The camera where the person was last seen is not placed"
+        );
+        assert_eq!(
+            geometry_reason_in(Lang::Vi, GeometryReason::ExitUnplaced),
+            "Camera nơi người được nhìn thấy lần cuối chưa được đặt"
+        );
+        assert_eq!(
+            geometry_reason_in(Lang::En, GeometryReason::PoseUntrusted),
+            "The camera position and viewing direction are not trusted"
+        );
+        assert_eq!(
+            geometry_reason_in(Lang::Vi, GeometryReason::PoseUntrusted),
+            "Vị trí và hướng nhìn của camera chưa đủ tin cậy"
+        );
+        assert_eq!(
+            geometry_reason_in(Lang::En, GeometryReason::ZoneOutOfRange),
+            "This area is outside the camera's reliable view"
+        );
+        assert_eq!(
+            geometry_reason_in(Lang::Vi, GeometryReason::ZoneOutOfRange),
+            "Khu vực này nằm ngoài phạm vi đáng tin cậy của camera"
+        );
+        assert_eq!(tracking_off_in(Lang::Vi), "Theo dõi di chuyển đang tắt");
+    }
+
+    #[test]
+    fn current_language_geometry_reason_matches_the_explicit_wrapper() {
+        let previous = current();
+        for reason in [
+            GeometryReason::ExitUnplaced,
+            GeometryReason::PoseUntrusted,
+            GeometryReason::NoPicture,
+            GeometryReason::ZoneOutOfRange,
+            GeometryReason::Overdue,
+        ] {
+            for lang in Lang::ALL {
+                crate::i18n::set_lang(*lang);
+                assert_eq!(geometry_reason(reason), geometry_reason_in(*lang, reason));
+            }
+        }
+        crate::i18n::set_lang(previous);
     }
 }
