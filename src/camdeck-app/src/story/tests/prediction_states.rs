@@ -7,6 +7,8 @@ use super::confidence::{ticks, transit, world};
 use super::prediction_paths::{pose, set_pose};
 use super::*;
 
+type PoseInvalidation = (&'static str, fn(&mut camdeck_sitemap::pose::CameraPose));
+
 fn on_prediction<R>(
     hub: &Hub,
     state: &AppState,
@@ -431,7 +433,7 @@ fn invalid_projection_inputs_are_reported_as_untrusted_pose() {
     let _turn = serial();
     let (state, ids, hub, now) = trained_open_story();
     let destination = key_of(&state, &ids[1]);
-    let invalidations: [(&str, fn(&mut camdeck_sitemap::pose::CameraPose)); 7] = [
+    let invalidations: [PoseInvalidation; 7] = [
         ("zero hfov", |pose| pose.hfov_deg.value = 0.0),
         ("zero height", |pose| pose.height_m.value = 0.0),
         ("negative height", |pose| pose.height_m.value = -1.0),

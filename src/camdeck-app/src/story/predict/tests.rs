@@ -213,7 +213,7 @@ fn terminal_story_states_have_no_chips_at_the_story_prediction_boundary() {
         chips::story_prediction(story, &hub, &[], &state.sitemap.poses, &|_| true).chips
     };
 
-    assert!(!prediction(&expected).is_empty());
+    assert!(!prediction(expected).is_empty());
     for state in [StoryState::Arrived, StoryState::Paused, StoryState::Ended] {
         let terminal = Story {
             state,
