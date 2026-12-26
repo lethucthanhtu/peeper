@@ -86,7 +86,8 @@ fn main() -> ExitCode {
 
     // 3. Logging (the level from config is read cheaply before the store is shared).
     let store = ConfigStore::new(dir.clone());
-    let story_defaults_error = store.enable_story_tracking_for_fresh_install().err();
+    // This must precede logging::init, which creates logs/ and ends first-install detection.
+    let story_defaults_error = store.seed_fresh_install_defaults().err();
     let loaded = store.load_config();
     i18n::sync_lang(loaded.value.ui.language);
     let _log = logging::init(&dir, loaded.value.log_level.as_deref());

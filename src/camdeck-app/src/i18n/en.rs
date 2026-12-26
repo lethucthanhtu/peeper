@@ -1737,7 +1737,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         // --- lane mapp0b ---
         Key::SettingsStoryTrackingHint => {
-            "Follows people across cameras. Tracks stay in memory only and are wiped after 10 minutes. The map keeps only counts of how people walk between cameras, on this PC, until you turn this off."
+            "Follows people across cameras. Peeper may also compare clothing colours to tell people apart. Tracks and colours stay in memory only and are wiped after 10 minutes. The map keeps only counts of how people walk between cameras, on this PC, until you turn this off."
         }
         Key::SettingsMapAutoScan => "Auto-turn to scan",
         Key::SettingsMapAutoScanHint => {

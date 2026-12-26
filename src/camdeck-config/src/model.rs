@@ -362,7 +362,7 @@ pub struct DetectionConfig {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub cameras: BTreeMap<String, CameraDetection>,
     /// Follow people across cameras and learn the walking times between them (ADR-0064). Off
-    /// by default and set in the config file only for now; turning it off wipes every track,
+    /// by default; a fresh install turns it on. Turning it off wipes every track,
     /// zone, transit time and appearance histogram the story holds in RAM.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub story_tracking: bool,
@@ -372,7 +372,8 @@ pub struct DetectionConfig {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub story_alerts: bool,
     /// Let the tracking story break ties with a colour histogram of the person's box. The
-    /// histogram stays in RAM for at most 10 minutes (ADR-0064). Off by default.
+    /// histogram stays in RAM for at most 10 minutes (ADR-0064). Off by default; a fresh
+    /// install turns it on.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub story_appearance: bool,
 }

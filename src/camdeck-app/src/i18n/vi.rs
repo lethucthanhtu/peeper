@@ -1715,7 +1715,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         // --- lane mapp0b ---
         Key::SettingsStoryTrackingHint => {
-            "Theo dõi người đi qua các camera. Đường đi của từng người chỉ nằm trong RAM và tự xóa sau 10 phút. Bản đồ chỉ giữ số lượt người đi giữa các camera, trên máy này, cho đến khi bạn tắt mục này."
+            "Theo dõi người đi qua các camera. Peeper có thể so màu quần áo để phân biệt người. Đường đi và màu sắc chỉ nằm trong RAM, tự xóa sau 10 phút. Bản đồ chỉ giữ số lượt người đi giữa các camera, trên máy này, cho đến khi bạn tắt mục này."
         }
         Key::SettingsMapAutoScan => "Tự xoay để quét",
         Key::SettingsMapAutoScanHint => {
