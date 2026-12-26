@@ -26,6 +26,7 @@ use camdeck_core::traits::AlarmEvent;
 use super::theme::{self, Palette};
 use super::zoom::TileZoom;
 mod poll;
+mod wakeup;
 use crate::detect::backend::Backend;
 use crate::detect::sentinel;
 use crate::detect::track::Tracks;
@@ -524,125 +525,10 @@ impl DetectUi {
         self.offer_in(cfg, eco, id, frame, DetectView::default());
     }
 
-    /// [`DetectUi::offer`] for a camera that looks where `view` says: only its area is analysed,
-    /// and for [`SETTLE_SECS`] after a move no frame is offered at all; the first frame after
-    /// that starts a new motion reference. Returns whether the worker took the frame.
-    pub fn offer_in(
-        &mut self,
-        cfg: &DetectionConfig,
-        eco: bool,
-        id: &DeviceId,
-        frame: DecodedFrame,
-        view: DetectView,
-    ) -> bool {
-        self.offer_in_inner(cfg, eco, id, frame, view, None)
-    }
-
-    pub(crate) fn offer_in_with_wakeup(
-        &mut self,
-        cfg: &DetectionConfig,
-        eco: bool,
-        id: &DeviceId,
-        frame: DecodedFrame,
-        view: DetectView,
-        ctx: &egui::Context,
-    ) -> bool {
-        self.offer_in_inner(cfg, eco, id, frame, view, Some(ctx))
-    }
-
-    fn offer_in_inner(
-        &mut self,
-        cfg: &DetectionConfig,
-        eco: bool,
-        id: &DeviceId,
-        frame: DecodedFrame,
-        view: DetectView,
-        wakeup_ctx: Option<&egui::Context>,
-    ) -> bool {
-        self.eco = eco;
-        let mode = mode_of(cfg, id);
-        if mode == DetectMode::Off || !active(cfg) {
-            return false;
-        }
-        let now = self.now();
-        let settle = self.moves.entry(id.clone()).or_insert(Settle {
-            moves: view.moves,
-            until: f64::NEG_INFINITY,
-            fresh: false,
-        });
-        if settle.moves != view.moves {
-            *settle = Settle {
-                moves: view.moves,
-                until: now + SETTLE_SECS,
-                fresh: true,
-            };
-        }
-        if view.travelling {
-            // The camera is still turning to its preset: the first frame after it arrives
-            // starts the new reference, with the new area.
-            settle.fresh = true;
-            return false;
-        }
-        if view.arrived {
-            // Seen resting on the preset: the picture is still, so its area applies to this
-            // frame. Waiting out the settle time here would only delay the new area.
-            settle.until = settle.until.min(now);
-        }
-        if now < settle.until {
-            return false;
-        }
-        let fresh = settle.fresh;
-        self.sync_device(cfg);
-        if self.detector.is_none() && !self.spawn_failed {
-            let device = cfg.device_for(self.eco);
-            match Detector::spawn(file_loader(device, self.marker.clone())) {
-                Ok(d) => {
-                    self.device = device;
-                    self.detector = Some(d);
-                }
-                Err(e) => {
-                    tracing::warn!("detection worker did not start: {e}");
-                    self.spawn_failed = true;
-                }
-            }
-        }
-        let limits = self.limits(cfg);
-        if self.progress.is_none() && self.detector.is_some() {
-            // The wait for a first analysed frame starts when the first frame is offered, not
-            // when detection was switched on: a stream that is slow to open is not a stall.
-            self.progress = Some((self.analysed(), now));
-        }
-        let Some(d) = &mut self.detector else {
-            return false;
-        };
-        if let Some(ctx) = wakeup_ctx {
-            let ctx = ctx.clone();
-            d.set_wakeup(std::sync::Arc::new(move || ctx.request_repaint()));
-        }
-        d.set_story_tracking(cfg.story_tracking);
-        let scope = Scope {
-            area: view.area,
-            fresh,
-        };
-        let taken = d.offer_in(id, frame, mode, cfg.motion_sensitivity, &limits, now, scope);
-        if taken && let Some(s) = self.moves.get_mut(id) {
-            s.fresh = false;
-        }
-        taken
-    }
-
     /// The move count the camera's settle state last saw (tests only).
     #[cfg(test)]
     pub(crate) fn settle_moves(&self, id: &DeviceId) -> Option<u64> {
         self.moves.get(id).map(|s| s.moves)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn push_outcome_for_test(&self, outcome: crate::detect::worker::Outcome) {
-        self.detector
-            .as_ref()
-            .expect("test outcome needs an installed detector")
-            .push_outcome_for_test(outcome);
     }
 
     /// Warns once when detection is on but cannot work. Model and worker start failures are
@@ -1473,51 +1359,6 @@ mod tests {
         let mut d = clock.ui();
         d.detector = Some(Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap());
         (d, st, id)
-    }
-
-    #[test]
-    fn first_offered_frame_has_a_story_wakeup_before_worker_submission() {
-        let (mut st, id) = state_with(motion(), true);
-        st.settings.detection.story_tracking = true;
-        let clock = Clock::default();
-        let mut d = clock.ui();
-        let ctx = egui::Context::default();
-        let delays = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let recorded = std::sync::Arc::clone(&delays);
-        ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
-
-        assert!(d.offer_in_with_wakeup(
-            &st.settings.detection,
-            st.settings.eco,
-            &id,
-            test_frame(),
-            DetectView::default(),
-            &ctx,
-        ));
-        d.detector
-            .as_ref()
-            .expect("first offered frame starts the worker")
-            .push_outcome_for_test(crate::detect::worker::Outcome {
-                id,
-                at: Instant::now(),
-                mode: DetectMode::Motion,
-                detections: Vec::new(),
-                preview: None,
-                scene_jump: false,
-                story: Some(crate::story::tests::feed_of(&[
-                    crate::story::tests::person_at(0.2),
-                ])),
-            });
-
-        assert!(
-            delays
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|delay| *delay <= Duration::from_millis(1)),
-            "a queued story wakes the UI without waiting for another poll"
-        );
-        d.shutdown();
     }
 
     #[test]

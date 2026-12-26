@@ -4,6 +4,47 @@ use super::*;
 use crate::detect::worker::{Detector, file_loader};
 
 #[test]
+fn first_offered_frame_has_a_story_wakeup_before_worker_submission() {
+    let (mut state, id) = state_with(motion(), true);
+    state.settings.detection.story_tracking = true;
+    let mut detect = DetectUi::default();
+    let ctx = egui::Context::default();
+    let delays = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = std::sync::Arc::clone(&delays);
+    ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
+
+    assert!(detect.offer_in_with_wakeup(
+        &state.settings.detection,
+        state.settings.eco,
+        &id,
+        test_frame(),
+        DetectView::default(),
+        &ctx,
+    ));
+    detect.push_outcome_for_test(crate::detect::worker::Outcome {
+        id,
+        at: Instant::now(),
+        mode: DetectMode::Motion,
+        detections: Vec::new(),
+        preview: None,
+        scene_jump: false,
+        story: Some(crate::story::tests::feed_of(&[
+            crate::story::tests::person_at(0.2),
+        ])),
+    });
+
+    assert!(
+        delays
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|delay| *delay <= Duration::from_millis(1)),
+        "a queued story wakes the UI without waiting for another poll"
+    );
+    detect.shutdown();
+}
+
+#[test]
 fn poll_feeds_pending_story_at_worker_time_and_schedules_its_expiry() {
     let _turn = crate::story::tests::serial();
     let (mut state, id) = state_with(objects(), true);
