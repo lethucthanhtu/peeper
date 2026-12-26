@@ -48,16 +48,16 @@ fn held_histograms_are_bounded_and_the_oldest_goes_first() {
 }
 
 #[test]
-fn histograms_older_than_retention_are_dropped() {
+fn histograms_expire_at_the_retention_boundary() {
     let t0 = Instant::now();
     let ids = ids(2);
     let mut s = TrackHists::default();
     s.insert(ids[0], hist(), t0);
     s.insert(ids[1], hist(), t0 + Duration::from_secs(1));
-    s.expire(t0 + RETENTION + Duration::from_millis(500));
+    s.expire(t0 + RETENTION);
     assert!(s.get(&ids[0]).is_none());
-    assert!(s.get(&ids[1]).is_some(), "exactly at retention is kept");
-    s.expire(t0 + RETENTION + Duration::from_secs(2));
+    assert!(s.get(&ids[1]).is_some(), "the second histogram is newer");
+    s.expire(t0 + RETENTION + Duration::from_secs(1));
     assert_eq!(s.len(), 0);
 }
 

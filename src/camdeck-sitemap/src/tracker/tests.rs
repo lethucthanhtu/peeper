@@ -1,5 +1,7 @@
 use std::time::{Duration, Instant};
 
+use crate::RETENTION;
+
 use super::*;
 
 const FRAME: f32 = 0.5; // 2 fps
@@ -176,6 +178,48 @@ fn tracks_wiped_after_10_minutes() {
     assert_eq!(tr.len(), 1);
     tr.update(&[], t0 + Duration::from_secs(601));
     assert!(tr.is_empty(), "nothing older than 10 minutes is kept");
+}
+
+#[test]
+fn expire_uses_the_same_exact_retention_boundary_as_update() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    tr.update(&[det([0.2, 0.5])], t0);
+    let last_obs = t0 + Duration::from_millis(250);
+    tr.update(&[det([0.22, 0.5])], last_obs);
+    assert_eq!(tr.len(), 1);
+
+    tr.expire(last_obs + RETENTION - Duration::from_millis(1));
+    assert_eq!(tr.len(), 1);
+    tr.expire(last_obs + RETENTION);
+    assert!(tr.is_empty());
+}
+
+#[test]
+fn update_expires_at_exact_retention_since_last_observation() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    tr.update(&[det([0.2, 0.5])], t0);
+    let original = id_of(&tr, 0).expect("first frame starts a track");
+    tr.update(&[det([0.2, 0.5])], t0 + RETENTION);
+    assert_ne!(id_of(&tr, 0), Some(original));
+}
+
+#[test]
+fn recent_observation_outlives_the_track_birth_retention() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    tr.update(&[det([0.2, 0.5])], t0);
+    let original = id_of(&tr, 0).expect("first frame starts a track");
+    for second in 1..=599 {
+        tr.update(&[det([0.2, 0.5])], t0 + Duration::from_secs(second));
+    }
+    assert_eq!(id_of(&tr, 0), Some(original));
+
+    tr.expire(t0 + Duration::from_secs(1198) + Duration::from_millis(999));
+    assert_eq!(tr.len(), 1);
+    tr.expire(t0 + Duration::from_secs(1199));
+    assert!(tr.is_empty());
 }
 
 #[test]

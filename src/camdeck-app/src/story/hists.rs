@@ -49,7 +49,7 @@ impl TrackHists {
     /// Drop histograms taken more than [`RETENTION`] before `t`.
     pub(super) fn expire(&mut self, t: Instant) {
         self.map
-            .retain(|_, (_, at)| t.saturating_duration_since(*at) <= RETENTION);
+            .retain(|_, (_, at)| t.saturating_duration_since(*at) < RETENTION);
     }
 
     pub(super) fn next_expiry(&self, now: Instant) -> Option<std::time::Duration> {

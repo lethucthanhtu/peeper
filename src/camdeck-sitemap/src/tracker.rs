@@ -115,10 +115,7 @@ impl Tracker {
     /// tracks can end. Returns the track events this frame caused.
     pub fn update(&mut self, dets: &[Det], t: Instant) -> Vec<TrackEvent> {
         self.assignments.clear();
-        self.tracks.retain(|tr| {
-            t.saturating_duration_since(tr.born) <= RETENTION
-                && t.saturating_duration_since(tr.last_obs) <= RETENTION
-        });
+        self.expire(t);
         for tr in &mut self.tracks {
             tr.predict(t);
         }
@@ -203,6 +200,22 @@ impl Tracker {
             }
         }
         events
+    }
+
+    /// Drop tracks whose last observation is at least [`RETENTION`] old.
+    pub fn expire(&mut self, t: Instant) {
+        self.tracks
+            .retain(|track| t.saturating_duration_since(track.last_obs) < RETENTION);
+        self.assignments.clear();
+    }
+
+    /// Delay until the next track reaches its retention boundary.
+    pub fn next_expiry(&self, now: Instant) -> Option<Duration> {
+        self.tracks
+            .iter()
+            .map(|track| RETENTION.saturating_sub(now.saturating_duration_since(track.last_obs)))
+            .filter(|remaining| !remaining.is_zero())
+            .min()
     }
 
     /// Apply matches: update the tracks and remember the detection-to-track assignments.

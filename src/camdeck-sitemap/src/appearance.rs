@@ -116,7 +116,7 @@ impl AppearanceStore {
     /// Drop everything stored more than `d` before `now`.
     pub fn wipe_older_than(&mut self, now: Instant, d: Duration) {
         self.entries
-            .retain(|_, (_, at)| now.saturating_duration_since(*at) <= d);
+            .retain(|_, (_, at)| now.saturating_duration_since(*at) < d);
     }
 
     /// Delay until the next histogram expires.
@@ -179,7 +179,7 @@ mod tests {
         s.put(id, hist(200, 10, 10), t0);
         s.wipe_older_than(t0 + Duration::from_secs(599), RETENTION);
         assert!(s.get(id).is_some());
-        s.wipe_older_than(t0 + Duration::from_secs(601), RETENTION);
+        s.wipe_older_than(t0 + RETENTION, RETENTION);
         assert!(s.get(id).is_none());
         assert!(s.is_empty());
     }
