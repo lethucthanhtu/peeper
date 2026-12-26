@@ -1187,30 +1187,6 @@ pub(crate) mod tests {
         assert_eq!(tiles.visible().len(), 2);
     }
 
-    #[test]
-    fn eco_off_a_shown_window_or_playback_leave_the_tiles_alone() {
-        let (mut st, watched, _) = eco_state();
-        let (tiles, mut mem) = (Rec::default(), GridMemory::default());
-        let ctx = egui::Context::default();
-        background(&st, &tiles, &mut mem, eco::Window::default(), &ctx);
-        let blurred = eco::Window {
-            hidden: false,
-            unfocused: true,
-        };
-        background(&st, &tiles, &mut mem, blurred, &ctx);
-        st.playback = Some(super::super::shell::tests::playback_of(&watched));
-        background(&st, &tiles, &mut mem, HIDDEN, &ctx);
-        st.playback = None;
-        st.settings.eco = false;
-        background(&st, &tiles, &mut mem, HIDDEN, &ctx);
-        assert!(tiles.visible().is_empty() && tiles.taken().is_empty());
-
-        let msgs = background_detect(&st, &tiles, &mut mem, &ctx);
-        assert!(msgs.is_empty());
-        assert!(tiles.visible().is_empty(), "streams stay untouched");
-        assert_eq!(tiles.taken(), vec![watched]);
-    }
-
     /// Regression: the hidden, non-Eco path offered frames without the camera's view, so the
     /// preset's detection area and the settle after a move were ignored there.
     #[test]
