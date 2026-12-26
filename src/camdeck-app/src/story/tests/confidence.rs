@@ -7,14 +7,20 @@ use crate::story::site::{Learned, Site};
 use crate::ui::story_card::text;
 
 /// One tick of both cameras at 4 fps, as the app feeds them: `a` and `b` are what each one sees.
-fn tick(hub: &mut Hub, state: &AppState, ids: &[DeviceId; 2], seen: [&[Detection]; 2], t: Instant) {
+pub(super) fn tick(
+    hub: &mut Hub,
+    state: &AppState,
+    ids: &[DeviceId; 2],
+    seen: [&[Detection]; 2],
+    t: Instant,
+) {
     hub.feed(state, &ids[0], feed_of(seen[0]), t);
     hub.feed(state, &ids[1], feed_of(seen[1]), t);
 }
 
 /// `n` ticks in which `who` walks across the camera `at` (0 or 1) and the other sees nothing,
 /// or in which nobody is seen at all. Returns the time after them.
-fn ticks(
+pub(super) fn ticks(
     hub: &mut Hub,
     state: &AppState,
     ids: &[DeviceId; 2],
@@ -37,19 +43,24 @@ fn ticks(
 
 /// One person leaves `gate` and shows up at `yard` about eight seconds later, with the cameras
 /// running the whole time. Returns the time after a quiet stretch that closes the walk-through.
-fn transit(hub: &mut Hub, state: &AppState, ids: &[DeviceId; 2], t0: Instant) -> Instant {
+pub(super) fn transit(
+    hub: &mut Hub,
+    state: &AppState,
+    ids: &[DeviceId; 2],
+    t0: Instant,
+) -> Instant {
     let t = ticks(hub, state, ids, Some(0), 8, t0);
     let t = ticks(hub, state, ids, None, 32, t);
     let t = ticks(hub, state, ids, Some(1), 8, t);
     ticks(hub, state, ids, None, 160, t)
 }
 
-fn world() -> (AppState, [DeviceId; 2]) {
+pub(super) fn world() -> (AppState, [DeviceId; 2]) {
     let ids = [DeviceId::lan("gate"), DeviceId::lan("yard")];
     (state_with(&ids, vehicles_only()), ids)
 }
 
-fn world_three() -> (AppState, [DeviceId; 3]) {
+pub(super) fn world_three() -> (AppState, [DeviceId; 3]) {
     let ids = [
         DeviceId::lan("gate"),
         DeviceId::lan("yard"),
@@ -58,7 +69,7 @@ fn world_three() -> (AppState, [DeviceId; 3]) {
     (state_with(&ids, vehicles_only()), ids)
 }
 
-fn world_five() -> (AppState, [DeviceId; 5]) {
+pub(super) fn world_five() -> (AppState, [DeviceId; 5]) {
     let ids = [
         DeviceId::lan("gate"),
         DeviceId::lan("yard"),
@@ -87,7 +98,7 @@ fn tick_three(
     }
 }
 
-fn ticks_three(
+pub(super) fn ticks_three(
     hub: &mut Hub,
     state: &AppState,
     ids: &[DeviceId; 3],
@@ -104,7 +115,7 @@ fn ticks_three(
     t
 }
 
-fn transit_three(
+pub(super) fn transit_three(
     hub: &mut Hub,
     state: &AppState,
     ids: &[DeviceId; 3],
@@ -136,7 +147,7 @@ fn tick_five(
     }
 }
 
-fn ticks_five(
+pub(super) fn ticks_five(
     hub: &mut Hub,
     state: &AppState,
     ids: &[DeviceId; 5],
@@ -152,7 +163,7 @@ fn ticks_five(
     t
 }
 
-fn transit_five(
+pub(super) fn transit_five(
     hub: &mut Hub,
     state: &AppState,
     ids: &[DeviceId; 5],
@@ -183,7 +194,7 @@ fn site_of(hub: &Hub, state: &AppState) -> Site {
     hub.site(|key| crate::story::site::camera_name(state, key))
 }
 
-fn place_three(state: &mut AppState, ids: &[DeviceId; 3]) {
+pub(super) fn place_three(state: &mut AppState, ids: &[DeviceId; 3]) {
     use camdeck_sitemap::pose::{CameraPose, PoseState};
 
     for (index, id) in ids.iter().enumerate() {
