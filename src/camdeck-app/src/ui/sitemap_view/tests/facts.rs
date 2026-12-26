@@ -2,6 +2,8 @@
 //! value, how sure the map is, where that came from when the map knows, and only the taps that
 //! do something. Synthetic cameras only.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Instant;
 
 use eframe::egui::{self, accesskit::Role};
@@ -13,7 +15,46 @@ use camdeck_sitemap::{View, ViewKey};
 
 use super::{empty_site, key, rig, sent, state_with_map, swept};
 use crate::i18n::{self, Lang};
-use crate::state::AppState;
+use crate::state::{AppState, Msg};
+use crate::ui::sitemap_view::ViewState;
+use crate::ui::theme;
+
+mod number_edit;
+
+struct DraftRig {
+    harness: egui_kittest::Harness<'static>,
+    state: Rc<RefCell<AppState>>,
+    memory: Rc<RefCell<ViewState>>,
+    messages: Rc<RefCell<Vec<Msg>>>,
+}
+
+fn draft_rig(initial: AppState) -> DraftRig {
+    i18n::set_lang(Lang::En);
+    let state = Rc::new(RefCell::new(initial));
+    let memory = Rc::new(RefCell::new(ViewState::default()));
+    let messages = Rc::new(RefCell::new(Vec::new()));
+    let (state_ui, memory_ui, messages_ui) =
+        (Rc::clone(&state), Rc::clone(&memory), Rc::clone(&messages));
+    let site = empty_site();
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(900.0, 640.0))
+        .with_context_setup(|ctx| {
+            i18n::install_fonts(ctx);
+            theme::install(ctx);
+        })
+        .build_ui(move |ui| {
+            let sent =
+                super::super::show(ui, &state_ui.borrow(), &mut memory_ui.borrow_mut(), &site);
+            messages_ui.borrow_mut().extend(sent);
+        });
+    harness.run();
+    DraftRig {
+        harness,
+        state,
+        memory,
+        messages,
+    }
+}
 
 fn gate() -> ViewKey {
     ViewKey {
@@ -189,6 +230,48 @@ fn confirming_a_heading_keeps_it_as_the_owner_s() {
 }
 
 #[test]
+fn confirming_field_of_view_and_reach_sends_the_values_on_the_card() {
+    let mut fov = rig(
+        map(|p| {
+            p.hfov_deg.value = 76.4;
+            p.hfov_deg.source = Source::Default;
+        }),
+        empty_site(),
+    );
+    let confirm_fov = "Confirm field of view of Gate";
+    fov.harness
+        .get_by_role_and_label(Role::Button, confirm_fov)
+        .click();
+    fov.harness.run();
+    assert!(
+        sent(&fov).iter().any(|m| m.contains("CameraHfov(76.4)")),
+        "{:?}",
+        sent(&fov)
+    );
+
+    let state = map(|p| {
+        p.hfov_deg.value = 76.0;
+        p.hfov_deg.cov = 1.0;
+    });
+    let expected =
+        crate::sitemap::reach_m(&state.sitemap.site.as_ref().expect("a map").cameras[&gate()]);
+    let mut reach = rig(state, empty_site());
+    let confirm_reach = "Confirm reach of Gate";
+    reach
+        .harness
+        .get_by_role_and_label(Role::Button, confirm_reach)
+        .click();
+    reach.harness.run();
+    assert!(
+        sent(&reach)
+            .iter()
+            .any(|m| m.contains(&format!("CameraReach({expected:.1})"))),
+        "{:?}",
+        sent(&reach)
+    );
+}
+
+#[test]
 fn the_field_of_view_row_is_never_good_without_the_owner() {
     row(
         || {
@@ -200,6 +283,38 @@ fn the_field_of_view_row_is_never_good_without_the_owner() {
         },
         "Field of view: 76° · Fair · Default",
         "Góc nhìn: 76° · Vừa · Mặc định",
+    );
+}
+
+#[test]
+fn owner_set_field_of_view_and_reach_are_good_and_need_no_confirmation() {
+    let state = || {
+        map(|p| {
+            p.hfov_deg.value = 76.0;
+            p.hfov_deg.source = Source::OwnerSet;
+            p.reach_set_m = Some(14.0);
+        })
+    };
+    row(
+        state,
+        "Field of view: 76° · 100% · Owner",
+        "Góc nhìn: 76° · 100% · Chủ nhà",
+    );
+    row(
+        state,
+        "Reach: 14 m · 100% · Owner",
+        "Tầm nhìn: 14 m · 100% · Chủ nhà",
+    );
+    let rig = rig(state(), empty_site());
+    assert!(
+        rig.harness
+            .query_by_label_contains("Confirm field of view")
+            .is_none()
+    );
+    assert!(
+        rig.harness
+            .query_by_label_contains("Confirm reach")
+            .is_none()
     );
 }
 
@@ -221,6 +336,43 @@ fn the_reach_row_says_the_app_worked_it_out() {
         &format!("Reach: {en} m · Fair · Auto"),
         &format!("Tầm nhìn: {} m · Vừa · Tự động", en.replace('.', ",")),
     );
+}
+
+#[test]
+fn low_scale_hides_reach_value_and_actions() {
+    let rig = rig(state_with_map(2), empty_site());
+    rig.harness.get_by_label("Reach: Unsure · Low · Auto");
+    assert!(
+        rig.harness
+            .query_by_label_contains("Confirm reach")
+            .is_none()
+    );
+    assert!(
+        rig.harness
+            .query_by_label_contains("Change reach")
+            .is_none()
+    );
+}
+
+#[test]
+fn read_only_map_hides_field_of_view_and_reach_actions() {
+    let mut state = map(|_| {});
+    state.sitemap.read_only = true;
+    let rig = rig(state, empty_site());
+    for label in [
+        "Confirm field of view of Gate",
+        "Change field of view of Gate",
+        "Confirm reach of Gate",
+        "Change reach of Gate",
+    ] {
+        assert!(
+            rig.harness
+                .get_by_role_and_label(Role::Button, label)
+                .accesskit_node()
+                .is_disabled(),
+            "{label} should be disabled"
+        );
+    }
 }
 
 #[test]

@@ -10,7 +10,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use camdeck_sitemap::model::Mount;
 
 use super::iso::{YARD_AT, mount, spatial_map, yard};
-use super::{Rig, camera_name, empty_site, show};
+use super::place::scanning::STARTS;
+use super::{Rig, camera_name, empty_site, live, show};
 use crate::i18n::{self, Lang, map::map2d_edit as say};
 use crate::sitemap::update;
 use crate::state::{AppState, Msg};
@@ -30,9 +31,13 @@ pub(super) fn yard_outdoor() -> AppState {
 
 /// A rig that applies what the view sends, as the app does, over a view in `mem`.
 pub(super) fn rig_with(state: AppState, mem: ViewState) -> Rig {
+    rig_on(&Rc::new(RefCell::new(state)), mem)
+}
+
+/// Like [`rig_with`], over a state the test can change between two frames.
+pub(super) fn rig_on(state: &Rc<RefCell<AppState>>, mut mem: ViewState) -> Rig {
     let msgs = Rc::new(RefCell::new(Vec::new()));
-    let out = Rc::clone(&msgs);
-    let (mut state, mut mem) = (state, mem);
+    let (app, out) = (Rc::clone(state), Rc::clone(&msgs));
     let site = empty_site();
     let mut harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(900.0, 640.0))
@@ -41,6 +46,7 @@ pub(super) fn rig_with(state: AppState, mem: ViewState) -> Rig {
             theme::install(ctx);
         })
         .build_ui(move |ui| {
+            let mut state = app.borrow_mut();
             let sent: Vec<Msg> = show(ui, &state, &mut mem, &site);
             for m in &sent {
                 if let Msg::Sitemap(m) = m {
@@ -75,6 +81,65 @@ fn correcting(state: AppState) -> Rig {
     let mut rig = rig_with(state, mem);
     rig.harness.run();
     rig
+}
+
+#[test]
+fn an_open_correction_and_its_undo_are_inert_while_read_only() {
+    let mut state = yard_outdoor();
+    state.sitemap.read_only = true;
+    let mut mem = ViewState::default();
+    mem.correct.open(yard(), Mount::Indoor, None);
+    mem.correct.arm(yard(), Mount::Indoor, Mount::Outdoor);
+    let rig = rig_with(state, mem);
+
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::Button, say::confirm())
+            .is_none()
+    );
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::Button, say::undo())
+            .is_none()
+    );
+    assert!(facts(&rig).is_empty());
+}
+
+/// The view alone: the whole Map screen also drops an open correction when a scan starts.
+#[test]
+fn a_scan_takes_away_an_open_correction_and_its_undo() {
+    i18n::set_lang(i18n::Lang::En);
+    for (what, start) in STARTS {
+        for (answered, label) in [(false, say::confirm()), (true, say::undo())] {
+            let mut state = yard_outdoor();
+            live(&mut state, 0);
+            let state = Rc::new(RefCell::new(state));
+            let mut mem = ViewState::default();
+            mem.correct.open(yard(), Mount::Indoor, None);
+            let mut rig = rig_on(&state, mem);
+            rig.harness.run();
+            if answered {
+                rig.harness
+                    .get_by_role_and_label(Role::Button, say::confirm())
+                    .click();
+                rig.harness.run();
+            }
+            let up = |rig: &Rig| {
+                let button = rig.harness.query_by_role_and_label(Role::Button, label);
+                button.is_some()
+            };
+            assert!(up(&rig), "{what}: {label}");
+            let before = facts(&rig);
+            start(&mut state.borrow_mut());
+            rig.harness.run();
+            assert!(!up(&rig), "{what}: {label}");
+            rig.harness.key_press(Key::Enter);
+            rig.harness
+                .key_press_modifiers(egui::Modifiers::COMMAND, Key::Z);
+            rig.harness.run();
+            assert_eq!(facts(&rig), before, "{what}: {label}");
+        }
+    }
 }
 
 /// The map just after the owner set Yard indoors, with its Undo toast up.

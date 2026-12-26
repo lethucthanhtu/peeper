@@ -85,6 +85,29 @@ pub(super) fn effects(state: &mut AppState, m: SitemapMsg) -> Vec<SitemapEffect>
         .collect()
 }
 
+#[test]
+fn stop_editing_releases_the_placing_escape_hold() {
+    let ctx = egui::Context::default();
+    let mut mem = ViewState::default();
+    crate::ui::map::placing(&ctx, true);
+    mem.stop_editing(&ctx);
+    let input = egui::RawInput {
+        events: vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: Some(egui::Key::Escape),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        ..egui::RawInput::default()
+    };
+    let mut took = false;
+    crate::ui::theme::run_headless(&ctx, input, |ui| {
+        took = crate::ui::map::take(ui.ctx(), None);
+    });
+    assert!(took);
+}
+
 /// Runs a build of `n` cameras up to the solver and returns the solved site.
 fn solved(state: &mut AppState, n: usize) -> SiteFile {
     effects(state, SitemapMsg::StartBuild);

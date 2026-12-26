@@ -49,9 +49,11 @@ impl Bar {
 
     /// Whether the map still holds the heading this undoes.
     fn stands(&mut self, ctx: &egui::Context, cx: &Ctx) -> bool {
-        if cx.state.sitemap.read_only {
+        if !cx.editable() {
             return false;
         }
+        // An editable map is not enough: a later change may have replaced the heading. The first
+        // frames are let through because the map may not hold it yet.
         let applies = self.undo.applies(cx.site);
         self.seen |= applies;
         applies || !self.seen && ctx.cumulative_pass_nr() <= self.since + GRACE_PASSES

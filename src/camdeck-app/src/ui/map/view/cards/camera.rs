@@ -61,9 +61,10 @@ pub(crate) fn show(
     name: &str,
     facts: &[Fact],
     enabled: bool,
-    more: impl FnOnce(&mut egui::Ui),
-) -> Option<(usize, usize)> {
+    more: impl FnOnce(&mut egui::Ui, Option<(usize, usize)>),
+) -> Option<(usize, usize, egui::Id)> {
     let mut tapped = None;
+    let mut tapped_id = None;
     card(ui, |ui| {
         let head = ui.label(
             RichText::new(name)
@@ -74,25 +75,29 @@ pub(crate) fn show(
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = space::XXS;
             for (f, fact) in facts.iter().enumerate() {
-                if let Some(a) = fact_row(ui, fact, enabled) {
+                if let Some((a, id)) = fact_row(ui, fact, enabled) {
                     tapped = Some((f, a));
+                    tapped_id = Some(id);
                 }
             }
         });
-        more(ui);
+        more(ui, tapped);
     });
     tapped
+        .zip(tapped_id)
+        .map(|((fact, action), id)| (fact, action, id))
 }
 
 /// One fact under a divider: the label and value, then the pills and, at the right, the links.
 /// Returns the link tapped.
-fn fact_row(ui: &mut egui::Ui, fact: &Fact, enabled: bool) -> Option<usize> {
+fn fact_row(ui: &mut egui::Ui, fact: &Fact, enabled: bool) -> Option<(usize, egui::Id)> {
     ui.separator();
     top_line(ui, fact);
     if fact.badge.is_none() && fact.actions.is_empty() {
         return None;
     }
     let mut tapped = None;
+    let mut tapped_id = None;
     // The row's height is set before it starts, so the pills sit level with the taller links.
     let height = if fact.actions.is_empty() {
         LINE_H
@@ -130,14 +135,22 @@ fn fact_row(ui: &mut egui::Ui, fact: &Fact, enabled: bool) -> Option<usize> {
             if ui.available_size_before_wrap().x < width {
                 ui.end_row();
             }
-            let resp = link(ui, &action.text, enabled);
+            // Named by what it does, not by its place in the row: Change keeps its id, and so
+            // the focus, when Confirm before it goes away.
+            let id = egui::Id::unique(("map.camera-card.link", &action.a11y));
+            let resp = ui
+                .scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
+                    link(ui, &action.text, enabled)
+                })
+                .inner;
             set_a11y(ui, &resp, Role::Button, &action.a11y, None);
             if resp.clicked() {
                 tapped = Some(a);
+                tapped_id = Some(resp.id);
             }
         }
     });
-    tapped
+    tapped.zip(tapped_id)
 }
 
 /// A quiet accent link of the card's small text size, at least [`size::MIN_HIT`] high.

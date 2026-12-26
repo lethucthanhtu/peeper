@@ -75,7 +75,7 @@ impl Ctx<'_> {
 
     /// Whether the owner can change the map now: not a read-only one, nor during a scan.
     pub fn editable(&self) -> bool {
-        !self.state.sitemap.read_only && !self.state.sitemap.is_scanning()
+        self.state.sitemap.editable()
     }
 
     /// Whether the pose of `view` still applies (a missing entry counts as known).

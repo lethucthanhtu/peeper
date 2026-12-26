@@ -8,9 +8,9 @@ use eframe::egui::{self, RichText};
 
 use super::super::super::markers::{Ctx, set_a11y};
 use super::super::super::{ViewState, place};
-use crate::i18n::map::map2d_place as say;
+use crate::i18n::map::{map2d_place as say, map2d_sweep};
 use crate::sitemap::{SitemapMsg, all_offline};
-use crate::state::{AppState, Msg};
+use crate::state::Msg;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{self, ButtonKind, size, space, text};
 
@@ -45,14 +45,14 @@ pub(super) fn show(
         icon: Some(Icon::Camera),
         label: say::more_photos(),
         help: &say::more_photos_help(minutes()),
-        off: photos_off(cx.state),
+        off: photos_off(cx),
     };
     let by_hand = Help {
         kind: ButtonKind::Secondary,
         icon: None,
         label: say::by_hand(),
         help: say::by_hand_help(),
-        off: cx.state.sitemap.read_only.then(say::read_only),
+        off: locked(cx),
     };
     let room = ui.available_width();
     let needs = [&photos, &by_hand].map(|it| needed(ui, it));
@@ -74,7 +74,7 @@ pub(super) fn show(
             }
             let resp = button(ui, &by_hand, widths[1]);
             if resp.clicked() {
-                place::start(ui.ctx(), cx, mem, view, resp.id);
+                place::start(ui.ctx(), cx, mem, view, resp.id, msgs);
             }
         },
     );
@@ -133,14 +133,18 @@ fn button(ui: &mut egui::Ui, it: &Help, width: f32) -> egui::Response {
 }
 
 /// Why no new pictures can be taken now; `None` when they can.
-fn photos_off(state: &AppState) -> Option<&'static str> {
-    let map = &state.sitemap;
-    if map.read_only {
-        Some(say::read_only())
-    } else if all_offline(state) {
-        Some(say::all_offline())
-    } else {
+fn photos_off(cx: &Ctx) -> Option<&'static str> {
+    locked(cx).or_else(|| all_offline(cx.state).then(say::all_offline))
+}
+
+/// Why the map cannot be changed now; `None` when it can.
+fn locked(cx: &Ctx) -> Option<&'static str> {
+    if cx.editable() {
         None
+    } else if cx.state.sitemap.read_only {
+        Some(say::read_only())
+    } else {
+        Some(map2d_sweep::kept_while_scanning())
     }
 }
 

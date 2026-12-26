@@ -11,7 +11,9 @@ use egui_kittest::kittest::Queryable;
 use camdeck_core::ids::DeviceId;
 use camdeck_sitemap::model::{PanRange, RangeSource};
 
-use super::{dev, empty_site, key, state_with_map};
+use super::help::side_pane;
+use super::place::scanning::STARTS;
+use super::{dev, empty_site, key, live, state_with_map};
 use crate::i18n::{self, map::pan_range as words};
 use crate::pan_measure::{Failure, Phase};
 use crate::state::pan_measure::{MeasureMsg, Outcome, Refusal, Running};
@@ -110,6 +112,49 @@ fn the_question_warns_and_measure_starts() {
         sent,
         vec![format!("{:?}", Msg::PanMeasure(MeasureMsg::Start(dev(0))))]
     );
+}
+
+#[test]
+fn a_question_cannot_start_while_the_map_is_read_only() {
+    let mut state = state_with_map(1);
+    state.sitemap.read_only = true;
+    state.pan_measure.asking = Some(dev(0));
+    let rig = rig(state);
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::Button, words::measure_yes())
+            .is_none()
+    );
+    assert!(rig.sent().is_empty());
+}
+
+#[test]
+fn a_scan_takes_away_the_question_and_the_button() {
+    i18n::set_lang(i18n::Lang::En);
+    for (what, start) in STARTS {
+        for (asking, label) in [
+            (Some(dev(0)), words::measure_yes()),
+            (None, words::measure_button()),
+        ] {
+            let mut state = state_with_map(1);
+            live(&mut state, 0);
+            state.pan_measure.asking = asking;
+            let state = Rc::new(RefCell::new(state));
+            let mem = ViewState {
+                ptz: vec![dev(0)],
+                ..ViewState::default()
+            };
+            let mut rig = side_pane(&state, mem);
+            let up = |rig: &super::Rig| {
+                let button = rig.harness.query_by_role_and_label(Role::Button, label);
+                button.is_some()
+            };
+            assert!(up(&rig), "{what}: {label}");
+            start(&mut state.borrow_mut());
+            rig.harness.run();
+            assert!(!up(&rig), "{what}: {label}");
+        }
+    }
 }
 
 #[test]

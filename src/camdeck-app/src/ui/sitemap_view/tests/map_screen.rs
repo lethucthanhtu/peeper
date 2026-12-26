@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use eframe::egui;
+use eframe::egui::{self, Key, Modifiers};
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -39,6 +39,8 @@ mod forget;
 /// The faults found on the rendered frames of the automatic scan.
 mod frame_check;
 
+mod editor_switch;
+
 /// No live video in these tests.
 struct NoTiles;
 
@@ -59,6 +61,7 @@ impl TileSource for NoTiles {
 struct Rig {
     harness: egui_kittest::Harness<'static>,
     msgs: Rc<RefCell<Vec<Msg>>>,
+    memory: Rc<RefCell<ViewState>>,
 }
 
 impl Rig {
@@ -98,7 +101,8 @@ fn rig_around(state: AppState, mut around: impl FnMut(&mut egui::Ui, MapCall) + 
     let msgs = Rc::new(RefCell::new(Vec::new()));
     let out = Rc::clone(&msgs);
     let mut sketch = Map2dState::default();
-    let mut site = ViewState::default();
+    let memory = Rc::new(RefCell::new(ViewState::default()));
+    let view = Rc::clone(&memory);
     let mut grid = GridMemory::default();
     let harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(1100.0, 820.0))
@@ -108,6 +112,7 @@ fn rig_around(state: AppState, mut around: impl FnMut(&mut egui::Ui, MapCall) + 
             crate::ui::map::install(ctx);
         })
         .build_ui(move |ui| {
+            let mut site = view.borrow_mut();
             let mut map = |ui: &mut egui::Ui| {
                 let sent =
                     crate::ui::map::show(ui, &state, &NoTiles, &mut sketch, &mut site, &mut grid);
@@ -115,7 +120,11 @@ fn rig_around(state: AppState, mut around: impl FnMut(&mut egui::Ui, MapCall) + 
             };
             around(ui, &mut map);
         });
-    Rig { harness, msgs }
+    Rig {
+        harness,
+        msgs,
+        memory,
+    }
 }
 
 /// A built map of three cameras at `at` (Gate, Yard, Shed), every pose known.
@@ -244,6 +253,235 @@ fn escape_closes_the_zone_bar_before_the_map() {
     );
     let sent = rig.sent();
     assert!(!sent.iter().any(|m| m.contains("CloseMap")), "{sent:?}");
+}
+
+#[test]
+fn escape_cancels_the_camera_number_editor_without_closing_the_map() {
+    for invalid in [false, true] {
+        let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+        rig.harness
+            .get_by_role_and_label(Role::Button, "Change field of view of Gate")
+            .scroll_to_me();
+        rig.harness
+            .get_by_role_and_label(Role::Button, "Change field of view of Gate")
+            .click();
+        rig.harness.run();
+        let field = "Field of view for Gate";
+        let input = rig.harness.get_by_role_and_label(Role::TextInput, field);
+        assert!(input.is_focused());
+        if invalid {
+            input.focus();
+            rig.harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            rig.harness.run();
+            rig.harness.key_press(Key::Backspace);
+            rig.harness.run();
+            rig.harness
+                .get_by_role_and_label(Role::TextInput, field)
+                .type_text("abc");
+            rig.harness.run();
+            rig.harness.key_press(Key::Tab);
+            rig.harness.run();
+            rig.harness
+                .get_by_label("Enter a field of view from 20° to 130°.");
+            assert!(
+                !rig.harness
+                    .get_by_role_and_label(Role::TextInput, field)
+                    .is_focused(),
+                "the editor is open without the focus"
+            );
+        }
+        rig.harness.key_press(Key::Escape);
+        rig.harness.run();
+        assert!(
+            rig.harness
+                .query_by_role_and_label(Role::TextInput, field)
+                .is_none()
+        );
+        assert!(
+            rig.harness
+                .get_by_role_and_label(Role::Button, "Change field of view of Gate")
+                .is_focused(),
+            "focus returns to Change"
+        );
+        assert!(
+            !rig.sent().iter().any(|m| m.contains("CloseMap")),
+            "{:?}",
+            rig.sent()
+        );
+        assert!(
+            !rig.sent().iter().any(|m| m.contains("CameraHfov")),
+            "{:?}",
+            rig.sent()
+        );
+    }
+}
+
+/// The map with an invalid number for Gate that has lost the focus, its editor still open.
+fn unfocused_invalid_number() -> Rig {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    let change = "Change field of view of Gate";
+    rig.harness
+        .get_by_role_and_label(Role::Button, change)
+        .scroll_to_me();
+    rig.harness
+        .get_by_role_and_label(Role::Button, change)
+        .click();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::TextInput, GATE_VIEW)
+        .type_text("abc");
+    rig.harness.run();
+    rig.harness.key_press(Key::Tab);
+    rig.harness.run();
+    rig
+}
+
+const GATE_VIEW: &str = "Field of view for Gate";
+
+/// Presses Escape and returns whether the number editor of Gate is still open and whether the
+/// map has been closed.
+fn escape(rig: &mut Rig) -> (bool, bool) {
+    rig.harness.key_press(Key::Escape);
+    rig.harness.step();
+    let field = rig
+        .harness
+        .query_by_role_and_label(Role::TextInput, GATE_VIEW);
+    let closed = rig.sent().iter().any(|m| m.contains("CloseMap"));
+    (field.is_some(), closed)
+}
+
+#[test]
+fn escape_closes_the_map_again_after_it_cancelled_the_number_editor() {
+    let mut rig = unfocused_invalid_number();
+    assert_eq!(escape(&mut rig), (false, false));
+    assert_eq!(escape(&mut rig), (false, true));
+}
+
+/// Corrects the number and presses Enter, then Escape in the very next frame. Returns whether
+/// that closed the map.
+fn enter_then_escape_at_once(rig: &mut Rig) -> bool {
+    let field = rig
+        .harness
+        .get_by_role_and_label(Role::TextInput, GATE_VIEW);
+    field.focus();
+    rig.harness.run();
+    rig.harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    rig.harness
+        .get_by_role_and_label(Role::TextInput, GATE_VIEW)
+        .type_text("72.5");
+    rig.harness.run();
+    rig.harness.key_down(Key::Enter);
+    rig.harness.step();
+    assert!(rig.sent().iter().any(|m| m.contains("CameraHfov(72.5)")));
+    rig.harness.key_down(Key::Escape);
+    rig.harness.step();
+    rig.sent().iter().any(|m| m.contains("CloseMap"))
+}
+
+#[test]
+fn escape_right_after_a_number_is_saved_is_the_map_s_again() {
+    let mut rig = unfocused_invalid_number();
+    assert!(enter_then_escape_at_once(&mut rig));
+}
+
+#[test]
+fn escape_in_the_frame_after_opening_the_number_editor_cancels_only_the_editor() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Change field of view of Gate")
+        .click();
+    rig.harness.step();
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::TextInput, GATE_VIEW)
+            .is_none(),
+        "the editor starts after its Change action's frame"
+    );
+    rig.harness.key_press(Key::Escape);
+    rig.harness.step();
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::TextInput, GATE_VIEW)
+            .is_none()
+    );
+    assert!(
+        !rig.sent().iter().any(|m| m.contains("CloseMap")),
+        "{:?}",
+        rig.sent()
+    );
+}
+
+#[test]
+fn back_saves_a_valid_number_draft_once_and_drops_an_invalid_one() {
+    for (text, saves) in [("abc", false), ("72.5", true)] {
+        let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+        rig.harness
+            .get_by_role_and_label(Role::Button, "Change field of view of Gate")
+            .click();
+        rig.harness.run();
+        let field = rig
+            .harness
+            .get_by_role_and_label(Role::TextInput, GATE_VIEW);
+        field.focus();
+        rig.harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        rig.harness.run();
+        rig.harness
+            .get_by_role_and_label(Role::TextInput, GATE_VIEW)
+            .type_text(text);
+        rig.harness.run();
+        rig.harness
+            .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::MapBackToGrid))
+            .click();
+        rig.harness.step();
+        let saved: Vec<_> = rig
+            .sent()
+            .into_iter()
+            .filter(|message| message.contains("CameraHfov"))
+            .collect();
+        assert_eq!(saved.len(), usize::from(saves), "{text}: {saved:?}");
+        assert!(
+            rig.memory.borrow().number_edit.is_none(),
+            "{text}: Back must clear the number editor"
+        );
+        assert!(
+            rig.sent()
+                .iter()
+                .any(|message| message.contains("CloseMap")),
+            "{:?}",
+            rig.sent()
+        );
+    }
+}
+
+#[test]
+fn escape_closes_an_open_picker_before_the_number_editor() {
+    let mut rig = unfocused_invalid_number();
+    let picker = i18n::t(i18n::Key::MapCameraArea);
+    rig.harness
+        .get_by_role_and_label(Role::ComboBox, picker)
+        .scroll_to_me();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::ComboBox, picker)
+        .click();
+    rig.harness.run();
+    assert!(egui::Popup::is_any_open(&rig.harness.ctx));
+    assert_eq!(escape(&mut rig), (true, false));
+    assert!(!egui::Popup::is_any_open(&rig.harness.ctx));
+    assert_eq!(escape(&mut rig), (false, false));
+}
+
+#[test]
+fn escape_in_another_field_leaves_the_number_editor_open() {
+    let mut rig = unfocused_invalid_number();
+    rig.harness
+        .query_all_by_role(Role::TextInput)
+        .find(|n| n.accesskit_node().label().as_deref() != Some(GATE_VIEW))
+        .expect("the known distance field")
+        .focus();
+    rig.harness.run();
+    assert_eq!(escape(&mut rig), (true, false));
+    assert_eq!(escape(&mut rig), (false, false));
 }
 
 #[test]
