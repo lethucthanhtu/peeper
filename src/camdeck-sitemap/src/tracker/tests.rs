@@ -300,7 +300,7 @@ fn retention_rebirth_is_marked_only_for_a_nearby_continuation() {
 fn next_expiry_uses_last_observation_when_its_boundary_is_earlier() {
     let t0 = Instant::now();
     let mut tr = Tracker::new();
-    tr.update(&[det([0.2, 0.5])], t0 + Duration::from_secs(1));
+    tr.update(&[det([0.2, 0.5])], t0 + Duration::from_secs(300));
     tr.update(&[det([0.2, 0.5])], t0);
 
     let delay = tr
@@ -309,6 +309,8 @@ fn next_expiry_uses_last_observation_when_its_boundary_is_earlier() {
     assert!(delay > Duration::from_millis(1) && delay <= Duration::from_secs(1));
     assert_eq!(delay, Duration::from_secs(1));
     assert_eq!(tr.next_expiry(t0 + RETENTION), None);
+    tr.expire(t0 + RETENTION);
+    assert!(tr.is_empty(), "last-observation expiry wins 300 seconds early");
 }
 
 #[test]
