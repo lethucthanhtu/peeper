@@ -220,14 +220,7 @@ fn terminal_story_states_have_no_chips_at_the_story_prediction_boundary() {
     };
     let hub = Hub::default();
     let prediction = |story: &Story| {
-        chips::story_prediction(
-            story,
-            &hub,
-            &[],
-            &Default::default(),
-            &|_, _| true,
-        )
-        .chips
+        chips::story_prediction(story, &hub, &[], &Default::default(), &|_, _| true).chips
     };
 
     assert!(!prediction(&expected).is_empty());
