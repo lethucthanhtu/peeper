@@ -22,6 +22,8 @@ use crate::ui::theme;
 const PHOTOS: &str = "Take more photos";
 const BY_HAND: &str = "Place by hand";
 const BY_HAND_HELP: &str = "Click the map to say where it is. You can change it later.";
+const FOV: &str = "Field of view for Gate";
+const CHANGE_FOV: &str = "Change field of view of Gate";
 
 /// The map with the card of Yard, a camera in the tray, open.
 pub(super) fn open_yard(rig: &mut Rig) {
@@ -157,6 +159,76 @@ fn a_camera_the_map_is_unsure_of_offers_both_and_they_work() {
     rig.harness.run();
     rig.harness
         .get_by_label_contains("Click the map where Gate is.");
+}
+
+#[test]
+fn accesskit_place_by_hand_saves_a_valid_number_draft_once() {
+    let mut rig = rig(state_with_map(2), empty_site());
+    rig.harness.get_by_role_and_label(Role::Heading, "Gate");
+    rig.harness
+        .get_by_role_and_label(Role::Button, CHANGE_FOV)
+        .click_accesskit();
+    rig.harness.run();
+    let field = rig.harness.get_by_role_and_label(Role::TextInput, FOV);
+    field.focus();
+    rig.harness
+        .key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::TextInput, FOV)
+        .type_text("72.5");
+    rig.harness.run();
+
+    rig.harness
+        .get_by_role_and_label(Role::Button, BY_HAND)
+        .click_accesskit();
+    rig.harness.run();
+
+    let edits = asked(&rig)
+        .into_iter()
+        .filter(|message| message.contains("CameraHfov(72.5)"))
+        .count();
+    assert_eq!(edits, 1);
+    assert!(
+        rig.harness
+            .query_by_label_contains("Click the map where Gate is.")
+            .is_some()
+    );
+}
+
+#[test]
+fn accesskit_place_by_hand_drops_an_invalid_number_draft() {
+    let mut rig = rig(state_with_map(2), empty_site());
+    rig.harness.get_by_role_and_label(Role::Heading, "Gate");
+    rig.harness
+        .get_by_role_and_label(Role::Button, CHANGE_FOV)
+        .click_accesskit();
+    rig.harness.run();
+    let field = rig.harness.get_by_role_and_label(Role::TextInput, FOV);
+    field.focus();
+    rig.harness
+        .key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::TextInput, FOV)
+        .type_text("abc");
+    rig.harness.run();
+
+    rig.harness
+        .get_by_role_and_label(Role::Button, BY_HAND)
+        .click_accesskit();
+    rig.harness.run();
+
+    assert!(
+        !asked(&rig)
+            .into_iter()
+            .any(|message| message.contains("Sitemap(Edit"))
+    );
+    assert!(
+        rig.harness
+            .query_by_label_contains("Click the map where Gate is.")
+            .is_some()
+    );
 }
 
 #[test]

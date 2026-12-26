@@ -10,6 +10,7 @@ use camdeck_sitemap::model::OwnerEdit;
 use eframe::egui::{self, Pos2, Rect, Role, Sense, Vec2};
 
 use super::ViewState;
+use super::camera_number::{self, Fact};
 use super::canvas::Frame;
 use super::markers::{Ctx, set_a11y, zoom};
 use crate::i18n::map::map2d_place as say;
@@ -86,8 +87,27 @@ pub(super) fn start(
     mem: &mut ViewState,
     view: &ViewKey,
     back: egui::Id,
+    msgs: &mut Vec<Msg>,
 ) {
+    save_number_draft(ctx, cx, mem, msgs);
     begin(ctx, cx, mem, view, back, None);
+}
+
+fn save_number_draft(ctx: &egui::Context, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<Msg>) {
+    let Some(edit) = mem.number_edit.as_ref() else {
+        return;
+    };
+    let can_save = cx
+        .site
+        .cameras
+        .get(&edit.view)
+        .is_some_and(|pose| cx.editable() && cx.on_map(&edit.view, pose))
+        && !(edit.fact == Fact::Reach
+            && cx.site.scale.label() == camdeck_geo::ConfidenceLabel::Low);
+    let name = cx.name(&edit.view.camera);
+    if let Some(msg) = camera_number::save_on_leave(ctx, mem, &name, can_save) {
+        msgs.push(Msg::Sitemap(msg));
+    }
 }
 
 fn begin(

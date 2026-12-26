@@ -74,7 +74,7 @@ pub(super) fn show(
             }
             let resp = button(ui, &by_hand, widths[1]);
             if resp.clicked() {
-                place::start(ui.ctx(), cx, mem, view, resp.id);
+                place::start(ui.ctx(), cx, mem, view, resp.id, msgs);
             }
         },
     );
