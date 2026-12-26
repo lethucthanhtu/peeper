@@ -206,7 +206,7 @@ fn update_expires_at_exact_retention_since_last_observation() {
 }
 
 #[test]
-fn continuously_observed_track_expires_at_its_birth_retention_boundary() {
+fn continuously_observed_track_is_forgotten_without_an_exit_at_birth_retention() {
     let t0 = Instant::now();
     let mut tr = Tracker::new();
     let mut events = tr.update(&[det([0.2, 0.5])], t0);
@@ -232,12 +232,8 @@ fn continuously_observed_track_expires_at_its_birth_retention_boundary() {
 
     tr.expire(t0 + RETENTION - Duration::from_millis(1));
     assert_eq!(tr.len(), 1);
-    let ended = tr.expire(t0 + RETENTION);
+    tr.expire(t0 + RETENTION);
     assert_eq!(tr.len(), 0);
-    assert!(matches!(
-        ended.as_slice(),
-        [TrackEvent::Ended { id, .. }] if *id == original
-    ));
 
     let restarted = tr.update(&[det([0.2, 0.5])], t0 + RETENTION);
     assert_ne!(
@@ -257,6 +253,21 @@ fn continuously_observed_track_expires_at_its_birth_retention_boundary() {
         restarted.is_empty(),
         "the first hit is an unconfirmed track"
     );
+}
+
+#[test]
+fn next_expiry_uses_last_observation_when_its_boundary_is_earlier() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    tr.update(&[det([0.2, 0.5])], t0 + Duration::from_secs(1));
+    tr.update(&[det([0.2, 0.5])], t0);
+
+    let delay = tr
+        .next_expiry(t0 + RETENTION - Duration::from_secs(1))
+        .expect("the regressed last-observation boundary is the earliest expiry");
+    assert!(delay > Duration::from_millis(1) && delay <= Duration::from_secs(1));
+    assert_eq!(delay, Duration::from_secs(1));
+    assert_eq!(tr.next_expiry(t0 + RETENTION), None);
 }
 
 #[test]

@@ -182,20 +182,9 @@ impl Hub {
         self.cams.retain(|_, cam| {
             state.camera(&cam.source).is_some() && t.saturating_duration_since(cam.last) < RETENTION
         });
-        for (key, cam) in &mut self.cams {
-            let events = cam.tracker.expire(t);
+        for cam in self.cams.values_mut() {
+            cam.tracker.expire(t);
             cam.hists.expire(t);
-            let Some(view) = cam.view else { continue };
-            let vk = camdeck_sitemap::ViewKey {
-                camera: key.clone(),
-                view,
-            };
-            for event in events {
-                if let TrackEvent::Ended { id, .. } = event {
-                    let h = cam.hists.remove(&id);
-                    self.engine.on_end(&vk, &event, h, t);
-                }
-            }
         }
         self.refresh_stories(t);
     }
@@ -219,6 +208,40 @@ impl Hub {
     /// The stories as of the last feed or tick.
     pub fn stories(&self) -> &[Story] {
         &self.stories
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_add_story(
+        &mut self,
+        state: &AppState,
+        source: &DeviceId,
+        at: Instant,
+    ) -> camdeck_sitemap::StoryId {
+        self.engine
+            .on_end(
+                &camdeck_sitemap::ViewKey {
+                    camera: key_of(state, source),
+                    view: View::Home,
+                },
+                &TrackEvent::Ended {
+                    id: TrackId::fresh(),
+                    at: [0.5, 0.5],
+                    heading: 0.0,
+                    speed: 0.0,
+                    class: camdeck_sitemap::Class::Person,
+                },
+                None,
+                at,
+            )
+            .expect("a camera exit opens a story")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_add_appearance(&mut self, at: Instant) {
+        let pixels = vec![128u8; 16 * 16 * 4];
+        let hist = Hist::from_bgra(&pixels, 16, 16, 64, [0.0, 0.0, 1.0, 1.0])
+            .expect("fixture has a valid histogram");
+        self.engine.appearance_mut().put(TrackId::fresh(), hist, at);
     }
 
     fn refresh_stories(&mut self, now: Instant) {
@@ -280,6 +303,7 @@ impl Hub {
         tap::set_appearance(on);
         self.saver.sync(&mut self.engine, state, Instant::now());
         if !tracking {
+            self.engine.appearance_mut().clear();
             if !self.cams.is_empty() || !self.stories.is_empty() {
                 let saver = std::mem::take(&mut self.saver);
                 *self = Hub::default();
@@ -437,14 +461,15 @@ mod retention_tests {
             .expect("visible person has a fresh identity after retention");
 
         assert_ne!(old_id, new_id);
-        assert_eq!(
-            hub.stories().len(),
-            1,
-            "the old identity ended into a story"
+        assert!(
+            hub.stories().is_empty(),
+            "retention expiry is not a camera exit and opens no story"
         );
-        assert_ne!(hub.stories()[0].state, camdeck_sitemap::StoryState::Ended);
         let appearances = hub.engine.appearance_mut();
-        assert!(appearances.get(old_id) == Some(&hist(0)));
+        assert!(
+            appearances.get(old_id).is_none(),
+            "the expired identity's appearance is not carried forward"
+        );
         assert!(appearances.get(new_id) == Some(&hist(255)));
 
         let newest = start + RETENTION + Duration::from_millis(250);
@@ -459,5 +484,28 @@ mod retention_tests {
             newest,
             "an older pending frame cannot rewind the camera clock"
         );
+    }
+
+    #[test]
+    fn turning_tracking_off_clears_orphaned_appearance_data() {
+        let _turn = serial();
+        let id = DeviceId::lan("gate");
+        let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+        state.settings.detection.story_appearance = true;
+        let mut hub = Hub::default();
+        let at = Instant::now();
+        let mut first = feed_of(&[person_at(0.2)]);
+        first.seen[0].hist = Some(hist(0));
+        hub.feed(&state, &id, first, at);
+        let mut second = feed_of(&[person_at(0.2)]);
+        second.seen[0].hist = Some(hist(255));
+        hub.feed(&state, &id, second, at + Duration::from_millis(250));
+        assert_eq!(hub.engine.appearance_mut().len(), 1);
+
+        hub.cams.clear();
+        hub.stories.clear();
+        state.settings.detection.story_tracking = false;
+        assert!(!hub.follow_settings(&state));
+        assert!(hub.engine.appearance_mut().is_empty());
     }
 }

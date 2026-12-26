@@ -115,7 +115,8 @@ impl Tracker {
     /// tracks can end. Returns the track events this frame caused.
     pub fn update(&mut self, dets: &[Det], t: Instant) -> Vec<TrackEvent> {
         self.assignments.clear();
-        let mut events = self.expire(t);
+        self.expire(t);
+        let mut events = Vec::new();
         for tr in &mut self.tracks {
             tr.predict(t);
         }
@@ -201,26 +202,14 @@ impl Tracker {
         events
     }
 
-    /// Drop tracks at their birth or latest-observation retention boundary, whichever arrives
-    /// first.
-    pub fn expire(&mut self, t: Instant) -> Vec<TrackEvent> {
-        let mut events = Vec::new();
+    /// Forget tracks at their birth or last-observation retention boundary, whichever comes
+    /// first. Retention is not evidence that a person left the view, so this emits no `Ended`.
+    pub fn expire(&mut self, t: Instant) {
         self.tracks.retain(|track| {
-            let keep = t.saturating_duration_since(track.born) < RETENTION
-                && t.saturating_duration_since(track.last_obs) < RETENTION;
-            if !keep && track.confirmed {
-                events.push(TrackEvent::Ended {
-                    id: track.id,
-                    at: track.last_foot(),
-                    heading: track.heading(),
-                    speed: track.speed(),
-                    class: track.class,
-                });
-            }
-            keep
+            t.saturating_duration_since(track.born) < RETENTION
+                && t.saturating_duration_since(track.last_obs) < RETENTION
         });
         self.assignments.clear();
-        events
     }
 
     /// Delay until the next track reaches its retention boundary.

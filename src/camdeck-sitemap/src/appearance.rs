@@ -185,6 +185,20 @@ mod tests {
     }
 
     #[test]
+    fn next_expiry_is_bounded_and_hits_the_exact_boundary() {
+        let t0 = Instant::now();
+        let mut s = AppearanceStore::new();
+        s.put(TrackId::fresh(), hist(200, 10, 10), t0);
+
+        let delay = s
+            .next_expiry(t0 + RETENTION - Duration::from_secs(1))
+            .expect("appearance has one retained entry");
+        assert!(delay > Duration::from_millis(1) && delay <= Duration::from_secs(1));
+        assert_eq!(delay, Duration::from_secs(1));
+        assert_eq!(s.next_expiry(t0 + RETENTION), None);
+    }
+
+    #[test]
     fn disabled_store_keeps_nothing() {
         let mut s = AppearanceStore::new();
         s.enabled = false;

@@ -30,7 +30,7 @@ mod retention_contract;
 const FAST: Duration = Duration::from_millis(250);
 const SLOW: Duration = Duration::from_secs(1);
 
-fn state_with(ids: &[DeviceId], cam: CameraDetection) -> AppState {
+pub(crate) fn state_with(ids: &[DeviceId], cam: CameraDetection) -> AppState {
     let dir = crate::test_home::data_dir();
     let mut cfg = Config::default();
     for id in ids {
@@ -97,7 +97,7 @@ pub(super) fn story_with_learning_route() -> (AppState, [DeviceId; 3], Hub, Inst
 }
 
 /// Objects mode where only vehicles raise alarms.
-fn vehicles_only() -> CameraDetection {
+pub(crate) fn vehicles_only() -> CameraDetection {
     CameraDetection {
         mode: camdeck_config::model::DetectMode::Objects,
         person: false,
@@ -106,7 +106,7 @@ fn vehicles_only() -> CameraDetection {
     }
 }
 
-fn person_at(x: f32) -> Detection {
+pub(crate) fn person_at(x: f32) -> Detection {
     Detection {
         rect: NormRect::new(x, 0.3, x + 0.1, 0.8),
         class: DetClass::Person,
@@ -117,7 +117,7 @@ fn person_at(x: f32) -> Detection {
 const SIDE: usize = 64;
 
 /// A grey 64x64 frame; the tap only reads pixels when appearance is on.
-fn feed_of(dets: &[Detection]) -> Feed {
+pub(crate) fn feed_of(dets: &[Detection]) -> Feed {
     let data = vec![128u8; SIDE * SIDE * 4];
     let frame = Bgra {
         width: SIDE,
@@ -129,7 +129,7 @@ fn feed_of(dets: &[Detection]) -> Feed {
 }
 
 /// A person walks across `id` at 4 fps and leaves; returns the time after they are gone.
-fn walk_through(hub: &mut Hub, state: &AppState, id: &DeviceId, t0: Instant) -> Instant {
+pub(crate) fn walk_through(hub: &mut Hub, state: &AppState, id: &DeviceId, t0: Instant) -> Instant {
     let mut t = t0;
     for i in 0..8u8 {
         hub.feed(state, id, feed_of(&[person_at(0.1 * f32::from(i))]), t);

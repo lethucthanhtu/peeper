@@ -105,6 +105,38 @@ fn untrained_story_is_learning() {
 }
 
 #[test]
+fn story_expiry_wakeup_has_bounds_and_exact_boundary() {
+    let mut e = StoryEngine::new();
+    let t0 = Instant::now();
+    e.on_end(&vk("front"), &ended(EXIT, Class::Person), None, t0)
+        .unwrap();
+
+    let delay = e
+        .next_expiry(secs(t0, 599))
+        .expect("the open story has a retention deadline");
+    assert!(delay > Duration::from_millis(1) && delay <= Duration::from_secs(1));
+    assert_eq!(delay, Duration::from_secs(1));
+    assert_eq!(e.next_expiry(secs(t0, 600)), None);
+}
+
+#[test]
+fn appearance_only_expiry_is_included_in_engine_wakeup() {
+    let mut e = StoryEngine::new();
+    let t0 = Instant::now();
+    let pixels = vec![128u8; 16 * 16 * 4];
+    let hist = Hist::from_bgra(&pixels, 16, 16, 64, [0.0, 0.0, 1.0, 1.0])
+        .expect("fixture has a valid histogram");
+    e.appearance_mut().put(TrackId::fresh(), hist, t0);
+
+    let delay = e
+        .next_expiry(secs(t0, 599))
+        .expect("appearance without an open story still needs a wake-up");
+    assert!(delay > Duration::from_millis(1) && delay <= Duration::from_secs(1));
+    assert_eq!(delay, Duration::from_secs(1));
+    assert_eq!(e.next_expiry(secs(t0, 600)), None);
+}
+
+#[test]
 fn quiet_pair_drifts_to_sinks_not_blind_spot() {
     let mut e = StoryEngine::new();
     let (a, _, t0) = train(&mut e, Instant::now());
@@ -208,6 +240,36 @@ fn single_candidate_links_by_time_and_direction_and_teaches() {
     assert!(
         e.tick(secs(t0, 60)).is_empty(),
         "arrived stories do not linger"
+    );
+}
+
+#[test]
+fn arrived_linger_wakeup_has_bounds_and_exact_boundary() {
+    let mut e = StoryEngine::new();
+    let t0 = Instant::now();
+    e.on_end(&vk("front"), &ended(EXIT, Class::Person), None, t0)
+        .unwrap();
+    e.on_start(
+        &vk("back"),
+        &started(ENTRY, Class::Person),
+        None,
+        secs(t0, 10),
+    )
+    .expect("the only open story links to the arrival");
+    let arrived = secs(t0, 10);
+
+    let delay = e
+        .next_expiry(arrived)
+        .expect("the arrived story has a linger deadline");
+    let expected = Duration::from_secs(30) + Duration::from_nanos(1);
+    assert!(delay > Duration::from_millis(1) && delay <= expected);
+    assert_eq!(delay, expected);
+    let after_linger = arrived + expected;
+    assert!(e.tick(after_linger).is_empty());
+    assert_eq!(
+        e.next_expiry(after_linger),
+        None,
+        "the arrived story leaves at the exact linger boundary"
     );
 }
 
