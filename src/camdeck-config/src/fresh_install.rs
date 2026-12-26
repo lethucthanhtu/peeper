@@ -42,7 +42,10 @@ mod tests {
 
     fn config_store() -> (tempfile::TempDir, ConfigStore) {
         let temp = tempfile::tempdir().unwrap();
-        let dir = DataDir::resolve(Some(temp.path().into()), Path::new("E:\\unused"));
+        let dir = DataDir::resolve(
+            Some(temp.path().join("data").into()),
+            Path::new("E:\\unused"),
+        );
         (temp, ConfigStore::new(dir))
     }
 
@@ -80,6 +83,7 @@ mod tests {
         assert_story_off(&store.load_config().value);
 
         let (_temp, store) = config_store();
+        std::fs::create_dir_all(store.data_dir().root()).unwrap();
         let bytes = "version = 2\n[detection]\nenabled = true\n";
         std::fs::write(store.data_dir().config(), bytes).unwrap();
         store.seed_fresh_install_defaults().unwrap();
@@ -91,8 +95,9 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_newer_and_unreadable_config_remain_off() {
+    fn corrupt_and_newer_config_remain_off() {
         let (_temp, store) = config_store();
+        std::fs::create_dir_all(store.data_dir().root()).unwrap();
         std::fs::write(store.data_dir().config(), "not = [toml").unwrap();
         store.seed_fresh_install_defaults().unwrap();
         assert_story_off(&store.load_config().value);
@@ -100,6 +105,7 @@ mod tests {
         assert_story_off(&store.load_config().value);
 
         let (_temp, store) = config_store();
+        std::fs::create_dir_all(store.data_dir().root()).unwrap();
         let newer = "version = 99\n";
         std::fs::write(store.data_dir().config(), newer).unwrap();
         store.seed_fresh_install_defaults().unwrap();
@@ -110,40 +116,75 @@ mod tests {
             std::fs::read_to_string(store.data_dir().config()).unwrap(),
             newer
         );
-        std::fs::remove_file(store.data_dir().config()).unwrap();
+    }
+
+    #[test]
+    fn config_directory_is_preserved_as_existing_data() {
+        let (_temp, store) = config_store();
+        std::fs::create_dir_all(store.data_dir().root()).unwrap();
         std::fs::create_dir(store.data_dir().config()).unwrap();
         store.seed_fresh_install_defaults().unwrap();
         assert!(store.load_config().read_only);
     }
 
     #[test]
-    fn prior_use_signs_leave_story_settings_off() {
+    fn a_regular_file_at_the_data_root_returns_an_error_without_changing_bytes() {
         let (_temp, store) = config_store();
-        for sign in [
-            store.data_dir().root().join("logs"),
-            store.data_dir().layout(),
-            store
-                .data_dir()
-                .root()
-                .join("config.toml.bak-20261226-000000"),
-            store.data_dir().root().join("unknown"),
-        ] {
-            std::fs::create_dir_all(sign.parent().unwrap()).unwrap();
-            if sign.extension().is_some() {
-                std::fs::write(&sign, "prior use").unwrap();
-            } else {
-                std::fs::create_dir_all(&sign).unwrap();
+        let root = store.data_dir().root();
+        let bytes = b"not a data directory";
+        std::fs::write(root, bytes).unwrap();
+
+        let error = is_fresh(store.data_dir()).unwrap_err();
+        assert_ne!(error.kind(), io::ErrorKind::NotFound);
+        assert!(store.seed_fresh_install_defaults().is_err());
+        assert_eq!(std::fs::read(root).unwrap(), bytes);
+    }
+
+    #[test]
+    fn prior_use_signs_leave_story_settings_off() {
+        enum EntryKind {
+            File,
+            Directory,
+        }
+
+        let cases = [
+            ("logs", EntryKind::Directory),
+            ("layout.toml", EntryKind::File),
+            ("config.toml.bak-20261226-000000", EntryKind::File),
+            ("unknown", EntryKind::File),
+        ];
+        for (name, kind) in cases {
+            let (_temp, store) = config_store();
+            std::fs::create_dir_all(store.data_dir().root()).unwrap();
+            let entry = store.data_dir().root().join(name);
+            match kind {
+                EntryKind::File => std::fs::write(&entry, "prior use").unwrap(),
+                EntryKind::Directory => std::fs::create_dir(&entry).unwrap(),
             }
             store.seed_fresh_install_defaults().unwrap();
             assert_story_off(&store.load_config().value);
-            std::fs::remove_dir_all(store.data_dir().root()).unwrap();
+            assert!(!store.data_dir().config().exists());
         }
-        let root = store.data_dir().root().to_path_buf();
-        if root.exists() {
-            std::fs::remove_dir_all(&root).unwrap();
-        }
+    }
+
+    #[test]
+    fn missing_data_root_enables_story_tracking_and_appearance() {
+        let (_temp, store) = config_store();
+        assert!(!store.data_dir().root().exists());
         store.seed_fresh_install_defaults().unwrap();
-        assert!(store.load_config().value.detection.story_tracking);
+        let loaded = store.load_config().value;
+        assert!(loaded.detection.story_tracking);
+        assert!(loaded.detection.story_appearance);
+    }
+
+    #[test]
+    fn existing_empty_data_root_enables_story_tracking_and_appearance() {
+        let (_temp, store) = config_store();
+        std::fs::create_dir_all(store.data_dir().root()).unwrap();
+        store.seed_fresh_install_defaults().unwrap();
+        let loaded = store.load_config().value;
+        assert!(loaded.detection.story_tracking);
+        assert!(loaded.detection.story_appearance);
     }
 
     #[test]

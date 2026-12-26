@@ -30,6 +30,8 @@ struct Run {
     s: String,
     rect: Rect,
     clip: Rect,
+    lines: usize,
+    elided: bool,
 }
 
 #[derive(Default)]
@@ -46,6 +48,8 @@ fn collect(shape: &egui::Shape, clip: Rect, out: &mut Frame, card: egui::Color32
             s: t.galley.text().to_owned(),
             rect: t.galley.rect.translate(t.pos.to_vec2()),
             clip,
+            lines: t.galley.rows.len(),
+            elided: t.galley.elided,
         }),
         egui::Shape::Rect(r) => {
             if r.fill == card && r.rect.width() > 150.0 {
@@ -266,6 +270,33 @@ fn the_startup_section_fits_the_narrowest_dialog() {
 #[test]
 fn the_detection_section_fits_the_narrowest_dialog() {
     check(SettingsSection::Detection, Status::Running);
+}
+
+#[test]
+fn the_story_tracking_hint_wraps_without_clipping_at_the_narrowest_dialog() {
+    let _restore = RestoreLang;
+    let s = setup(Status::Running);
+    for lang in [Lang::En, Lang::Vi] {
+        let f = render(&s, SettingsSection::Detection, MIN_W, lang, ThemeMode::Dark);
+        let hint = crate::i18n::t(Key::SettingsStoryTrackingHint);
+        let run = f
+            .texts
+            .iter()
+            .find(|run| run.s == hint)
+            .unwrap_or_else(|| panic!("{lang:?}: story tracking hint was not painted"));
+        assert!(
+            run.lines > 1,
+            "{lang:?}: story tracking hint did not wrap ({} lines)",
+            run.lines
+        );
+        assert!(!run.elided, "{lang:?}: story tracking hint was elided");
+        let layout_defects = defects(&f, MIN_W);
+        assert!(
+            layout_defects.is_empty(),
+            "{lang:?}: settings layout defects: {}",
+            layout_defects.join("\n")
+        );
+    }
 }
 
 #[test]
