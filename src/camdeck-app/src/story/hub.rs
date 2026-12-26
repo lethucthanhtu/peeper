@@ -178,8 +178,9 @@ impl Hub {
 
     /// Advance the stories to `t` without a new frame (overdue and expiry need time to pass).
     pub fn tick(&mut self, state: &AppState, t: Instant) {
-        self.cams
-            .retain(|_, cam| state.camera(&cam.source).is_some());
+        self.cams.retain(|_, cam| {
+            state.camera(&cam.source).is_some() && t.saturating_duration_since(cam.last) < RETENTION
+        });
         for cam in self.cams.values_mut() {
             cam.tracker.expire(t);
             cam.hists.expire(t);

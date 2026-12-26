@@ -200,3 +200,28 @@ fn settings_sync_does_not_tick_and_feed_uses_its_frame_time() {
         "the frame timestamp expires the old track"
     );
 }
+
+#[test]
+fn silent_camera_expires_and_its_next_frame_starts_fresh() {
+    let _turn = serial();
+    let (state, id, mut hub, last_tracked) = confirmed_track();
+    let key = key_of(&state, &id);
+    let before_expiry = last_tracked + RETENTION - Duration::from_secs(1);
+    advance_story(&state, &mut hub, before_expiry);
+    assert!(hub.camera_keys().any(|camera| camera == &key));
+
+    let at_expiry = last_tracked + RETENTION;
+    advance_story(&state, &mut hub, at_expiry);
+    assert!(!hub.camera_keys().any(|camera| camera == &key));
+
+    hub.feed(
+        &state,
+        &id,
+        feed_of(&[person_at(0.2)]),
+        at_expiry + Duration::from_millis(250),
+    );
+    assert!(
+        !hub.degraded(&key),
+        "the expired gap is not a frame interval"
+    );
+}
