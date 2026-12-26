@@ -2,9 +2,9 @@
 //! constant velocity on the ground, not in the picture, because perspective makes a steady walk
 //! speed up in pixels as it comes closer.
 //!
-//! Everything is in the camera frame (+y along the heading, +x to its right, metres). Placing
-//! the path on the map also needs the position and yaw of the pose; whoever does that has to
-//! check their confidence, which this module does not read.
+//! Everything is in the camera frame (+y along the heading, +x to its right, metres). Projection
+//! requires a trusted pose and calibration that `PinholeCamera::new` accepts. Placing the path on
+//! the map also needs the position and yaw of the pose.
 
 use camdeck_geo::PinholeCamera;
 use camdeck_geo::estimate::ConfidenceLabel;
@@ -128,18 +128,27 @@ fn camera(pose: &CameraPose, image_px: [f32; 2]) -> Option<PinholeCamera> {
 
 /// Whether projection inputs are finite, physically usable, and sufficiently trusted.
 pub fn trusted_projection_pose(pose: &CameraPose) -> bool {
+    let hfov_f_px = 0.5 / (pose.hfov_deg.value.to_radians() / 2.0).tan();
     pose.height_m.label() != ConfidenceLabel::Low
         && pose.height_m.value.is_finite()
         && pose.height_m.value > 0.0
         && pose.height_m.cov.is_finite()
         && pose.height_m.cov >= 0.0
         && trusted_angle(pose.tilt_deg)
-        && pose.tilt_deg.value.abs() <= 90.0
         && trusted_angle(pose.hfov_deg)
         && pose.hfov_deg.value.is_finite()
         && pose.hfov_deg.value > 0.0
         && pose.hfov_deg.value < 180.0
-        && pose.distortion.iter().all(|value| value.is_finite())
+        && pose.tilt_deg.value.to_radians().abs() < camdeck_geo::camera::MAX_TILT_RAD
+        && PinholeCamera::new(
+            hfov_f_px,
+            [0.0, 0.0],
+            pose.distortion,
+            pose.height_m.value,
+            pose.tilt_deg.value.to_radians(),
+            0.0,
+        )
+        .is_ok()
 }
 
 /// Angle confidence must use an absolute sigma: relative error makes zero degrees look unknown.

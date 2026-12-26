@@ -433,14 +433,20 @@ fn invalid_projection_inputs_are_reported_as_untrusted_pose() {
     let _turn = serial();
     let (state, ids, hub, now) = trained_open_story();
     let destination = key_of(&state, &ids[1]);
-    let invalidations: [PoseInvalidation; 7] = [
+    let invalidations: [PoseInvalidation; 11] = [
         ("zero hfov", |pose| pose.hfov_deg.value = 0.0),
+        ("tiny hfov", |pose| pose.hfov_deg.value = f32::MIN_POSITIVE),
         ("zero height", |pose| pose.height_m.value = 0.0),
         ("negative height", |pose| pose.height_m.value = -1.0),
         ("negative height covariance", |pose| {
             pose.height_m.cov = -1.0
         }),
         ("NaN height covariance", |pose| pose.height_m.cov = f32::NAN),
+        ("distortion past constructor limit", |pose| {
+            pose.distortion[0] = 10.01
+        }),
+        ("tilt at 90", |pose| pose.tilt_deg.value = 90.0),
+        ("tilt at -90", |pose| pose.tilt_deg.value = -90.0),
         ("tilt past 90", |pose| pose.tilt_deg.value = 90.001),
         ("NaN distortion", |pose| pose.distortion[0] = f32::NAN),
     ];
