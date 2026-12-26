@@ -127,7 +127,7 @@ fn chips_keep_share_order_and_never_exceed_three() {
         &Hub::default(),
         &[],
         &Default::default(),
-        &|_, _| true,
+        &|_| true,
     )
     .chips;
     assert_eq!(chips.len(), 3);
@@ -180,7 +180,7 @@ fn unresolved_first_candidate_does_not_consume_a_story_chip_slot() {
         &Hub::default(),
         &[],
         &Default::default(),
-        &|_, _| true,
+        &|_| true,
     )
     .chips;
     assert_eq!(chips.len(), 3);
@@ -220,7 +220,7 @@ fn terminal_story_states_have_no_chips_at_the_story_prediction_boundary() {
     };
     let hub = Hub::default();
     let prediction = |story: &Story| {
-        chips::story_prediction(story, &hub, &[], &Default::default(), &|_, _| true).chips
+        chips::story_prediction(story, &hub, &[], &Default::default(), &|_| true).chips
     };
 
     assert!(!prediction(&expected).is_empty());
@@ -277,13 +277,13 @@ fn prediction_off_and_tracking_off_are_distinct_states() {
     state.settings.detection.story_tracking = true;
     state.settings.map.prediction = false;
     assert!(matches!(
-        hub.prediction(&state, Instant::now(), |_, _| true),
+        hub.prediction(&state, Instant::now(), |_| true),
         PredictionState::Off
     ));
     state.settings.map.prediction = true;
     state.settings.detection.story_tracking = false;
     assert!(matches!(
-        hub.prediction(&state, Instant::now(), |_, _| true),
+        hub.prediction(&state, Instant::now(), |_| true),
         PredictionState::TrackingOff
     ));
 }

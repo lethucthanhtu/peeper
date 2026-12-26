@@ -48,7 +48,7 @@ pub(super) fn with_prediction<R>(
     now: Instant,
     f: impl FnOnce(&crate::story::Prediction) -> R,
 ) -> R {
-    match hub.prediction(state, now, |_, _| true) {
+    match hub.prediction(state, now, |_| true) {
         PredictionState::On(model) => f(&model),
         other => panic!("prediction should be on, got {other:?}"),
     }
@@ -301,7 +301,7 @@ fn hub_prediction_drops_removed_cameras_and_tracking_off_clears_picture_size() {
 
     state.settings.detection.story_tracking = false;
     assert!(matches!(
-        hub.prediction(&state, now + Duration::from_millis(500), |_, _| true),
+        hub.prediction(&state, now + Duration::from_millis(500), |_| true),
         PredictionState::TrackingOff
     ));
     assert!(!hub.follow_settings(&state));

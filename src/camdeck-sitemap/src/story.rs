@@ -123,7 +123,6 @@ pub fn rounded_window(window_s: (f32, f32)) -> (u32, u32) {
 }
 
 /// A person who left a camera's view and where they probably are now.
-///
 #[derive(Clone, PartialEq, Debug)]
 pub struct Story {
     /// Stable id.

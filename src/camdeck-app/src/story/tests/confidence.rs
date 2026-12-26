@@ -301,7 +301,7 @@ fn switching_prediction_off_hides_paths_but_keeps_learning_transits() {
         now = transit(&mut hub, &state, &ids, now);
     }
     assert!(matches!(
-        hub.prediction(&state, now, |_, _| true),
+        hub.prediction(&state, now, |_| true),
         crate::story::PredictionState::Off
     ));
     let count = |hub: &Hub| {
@@ -340,7 +340,7 @@ fn prediction_output_shows_ready_and_learning_pairs_from_one_exit() {
     now = ticks_three(&mut hub, &state, &ids, None, 20, now);
     hub.tick(&state, now + Duration::from_secs(1));
 
-    let crate::story::PredictionState::On(model) = hub.prediction(&state, now, |_, _| true) else {
+    let crate::story::PredictionState::On(model) = hub.prediction(&state, now, |_| true) else {
         panic!("prediction is enabled");
     };
     let id = hub
@@ -399,7 +399,7 @@ fn prediction_output_shows_a_learning_pair_when_no_route_is_ready() {
     let now = ticks_three(&mut hub, &state, &ids, None, 20, now);
     hub.tick(&state, now + Duration::from_secs(1));
 
-    let crate::story::PredictionState::On(model) = hub.prediction(&state, now, |_, _| true) else {
+    let crate::story::PredictionState::On(model) = hub.prediction(&state, now, |_| true) else {
         panic!("prediction is enabled");
     };
     let id = hub
@@ -450,7 +450,7 @@ fn prediction_learning_routes_sort_by_count_and_zone_and_fill_only_three_slots()
     now = ticks_five(&mut hub, &state, &ids, None, 20, now);
     hub.tick(&state, now + Duration::from_secs(1));
 
-    let crate::story::PredictionState::On(model) = hub.prediction(&state, now, |_, _| true) else {
+    let crate::story::PredictionState::On(model) = hub.prediction(&state, now, |_| true) else {
         panic!("prediction is enabled");
     };
     let story = model
@@ -530,7 +530,7 @@ fn an_unplaced_entry_camera_keeps_its_chip_in_the_tray_without_a_chord() {
     }
 
     let crate::story::PredictionState::On(model) =
-        hub.prediction(&state, now, |camera, _| camera == &from)
+        hub.prediction(&state, now, |camera| camera == &from)
     else {
         panic!("prediction is enabled");
     };
@@ -553,7 +553,7 @@ fn an_unplaced_entry_camera_keeps_its_chip_in_the_tray_without_a_chord() {
 
     for unplaced in [&from, &toward] {
         let crate::story::PredictionState::On(model) =
-            hub.prediction(&state, now, |camera, _| camera != unplaced)
+            hub.prediction(&state, now, |camera| camera != unplaced)
         else {
             panic!("prediction is enabled");
         };
@@ -578,7 +578,7 @@ fn an_unplaced_entry_camera_keeps_its_chip_in_the_tray_without_a_chord() {
         );
     }
 
-    let crate::story::PredictionState::On(model) = hub.prediction(&state, now, |_, _| true) else {
+    let crate::story::PredictionState::On(model) = hub.prediction(&state, now, |_| true) else {
         panic!("prediction is enabled");
     };
     let story = model

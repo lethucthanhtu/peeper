@@ -12,6 +12,20 @@ words!(
     "Dự đoán đang tắt"
 );
 words!(
+    /// Shown when story tracking is disabled in Settings.
+    tracking_off,
+    tracking_off_in,
+    "Story tracking is off",
+    "Theo dõi hành trình đang tắt"
+);
+words!(
+    /// Shown when the usual arrival time has passed.
+    overdue,
+    overdue_in,
+    "Overdue",
+    "Đã quá giờ"
+);
+words!(
     /// The band of the most probable places.
     likely,
     likely_in,
@@ -81,9 +95,26 @@ pub fn share_and_window(percent: u32, lo: u32, hi: u32) -> String {
 
 /// Same as [`share_and_window`], in a chosen language.
 pub fn share_and_window_in(lang: Lang, percent: u32, lo: u32, hi: u32) -> String {
+    let range = if lo == hi { lo.to_string() } else { format!("{lo}-{hi}") };
     match lang {
-        Lang::En => format!("{percent}% · {lo}-{hi} s"),
-        Lang::Vi => format!("{percent}% · {lo}-{hi} giây"),
+        Lang::En => format!("{percent}% · {range} s"),
+        Lang::Vi => format!("{percent}% · {range} giây"),
+    }
+}
+
+pub fn geometry_reason_in(lang: Lang, reason: crate::story::GeometryReason) -> &'static str {
+    use crate::story::GeometryReason;
+    match (lang, reason) {
+        (Lang::En, GeometryReason::ExitUnplaced) => "The exit camera is not placed",
+        (Lang::Vi, GeometryReason::ExitUnplaced) => "Camera lối ra chưa được đặt",
+        (Lang::En, GeometryReason::PoseUntrusted) => "The camera pose is not trusted",
+        (Lang::Vi, GeometryReason::PoseUntrusted) => "Tư thế camera chưa đủ tin cậy",
+        (Lang::En, GeometryReason::NoPicture) => "The camera picture is not available",
+        (Lang::Vi, GeometryReason::NoPicture) => "Chưa có ảnh từ camera",
+        (Lang::En, GeometryReason::ZoneOutOfRange) => "The zone is outside the trusted range",
+        (Lang::Vi, GeometryReason::ZoneOutOfRange) => "Vùng nằm ngoài phạm vi tin cậy",
+        (Lang::En, GeometryReason::Overdue) => "The usual arrival time has passed",
+        (Lang::Vi, GeometryReason::Overdue) => "Đã qua thời gian đến thường lệ",
     }
 }
 
@@ -153,6 +184,8 @@ mod tests {
             share_and_window_in(Lang::Vi, 65, 12, 25),
             "65% · 12-25 giây"
         );
+        assert_eq!(share_and_window_in(Lang::En, 65, 8, 8), "65% · 8 s");
+        assert_eq!(share_and_window_in(Lang::Vi, 65, 8, 8), "65% · 8 giây");
     }
 
     #[test]

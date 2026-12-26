@@ -1,6 +1,5 @@
 use std::time::{Duration, Instant};
 
-use camdeck_sitemap::pose::CameraPose;
 use camdeck_sitemap::{StoryState, View};
 
 use super::confidence::{ticks, transit, world};
@@ -11,7 +10,7 @@ fn on_prediction<R>(
     hub: &Hub,
     state: &AppState,
     now: Instant,
-    placed: impl Fn(&CameraKey, &CameraPose) -> bool,
+    placed: impl Fn(&CameraKey) -> bool,
     inspect: impl FnOnce(&crate::story::Prediction) -> R,
 ) -> R {
     match hub.prediction(state, now, placed) {
@@ -55,7 +54,7 @@ fn prediction_chords_have_exact_endpoints_widths_and_learning_state() {
         &hub,
         &state,
         now,
-        |_, _| true,
+        |_| true,
         |prediction| {
             let story = expected_story(prediction);
             let chip = camera_chip(story, &toward);
@@ -132,7 +131,7 @@ fn prediction_chords_have_exact_endpoints_widths_and_learning_state() {
         &learning_hub,
         &learning_state,
         learning_now,
-        |_, _| true,
+        |_| true,
         |prediction| {
             let story = prediction
                 .stories
@@ -177,7 +176,7 @@ fn zone_geometry_reports_each_failure_at_the_correct_endpoint() {
         &hub,
         &state,
         now + Duration::from_secs(45),
-        |camera, _| camera != &toward,
+        |camera| camera != &toward,
         |prediction| {
             assert!(matches!(
                 camera_chip(expected_story(prediction), &toward).geometry,
@@ -189,7 +188,7 @@ fn zone_geometry_reports_each_failure_at_the_correct_endpoint() {
         &hub,
         &state,
         now + Duration::from_secs(45),
-        |camera, _| camera != &from,
+        |camera| camera != &from,
         |prediction| {
             assert!(matches!(
                 camera_chip(expected_story(prediction), &toward).geometry,
@@ -218,7 +217,7 @@ fn zone_geometry_reports_each_failure_at_the_correct_endpoint() {
             &hub,
             &untrusted,
             now,
-            |_, _| true,
+            |_| true,
             |prediction| {
                 assert!(matches!(
                     camera_chip(expected_story(prediction), &toward).geometry,
@@ -244,7 +243,7 @@ fn zone_geometry_reports_each_failure_at_the_correct_endpoint() {
             &hub,
             &no_picture,
             now,
-            |_, _| true,
+            |_| true,
             |prediction| {
                 assert!(matches!(
                     camera_chip(expected_story(prediction), &toward).geometry,
@@ -275,7 +274,7 @@ fn zone_geometry_reports_each_failure_at_the_correct_endpoint() {
             &hub,
             &out_of_range,
             now,
-            |_, _| true,
+            |_| true,
             |prediction| {
                 assert!(matches!(
                     camera_chip(expected_story(prediction), &toward).geometry,
@@ -299,7 +298,7 @@ fn story_states_keep_only_their_allowed_chips_and_assessments() {
         &hub,
         &state,
         now + Duration::from_secs(45),
-        |_, _| true,
+        |_| true,
         |prediction| {
             let story = prediction
                 .stories
@@ -310,7 +309,17 @@ fn story_states_keep_only_their_allowed_chips_and_assessments() {
             assert!(story.chips.iter().all(|chip| {
                 chip.band.is_some()
                     && chip.assessment == crate::story::Assessment::NoWindow
-                    && chip.geometry == crate::story::Geometry::None
+                    && (!matches!(
+                        chip.target,
+                        crate::story::Target::Camera { .. }
+                    ) || matches!(
+                        chip.geometry,
+                        crate::story::Geometry::Tray { .. }
+                            | crate::story::Geometry::AtDestination {
+                                reason: crate::story::GeometryReason::Overdue,
+                                ..
+                            }
+                    ))
                     && !matches!(chip.assessment, crate::story::Assessment::Learning { .. })
             }));
             assert!(
@@ -364,7 +373,7 @@ fn story_states_keep_only_their_allowed_chips_and_assessments() {
         &arrived_hub,
         &arrived_state,
         arrived_now,
-        |_, _| true,
+        |_| true,
         |prediction| {
             let story = prediction
                 .stories
@@ -387,7 +396,7 @@ fn story_states_keep_only_their_allowed_chips_and_assessments() {
         &paused_hub,
         &paused_state,
         paused_now + Duration::from_millis(250),
-        |_, _| true,
+        |_| true,
         |prediction| {
             let story = prediction
                 .stories
@@ -404,7 +413,7 @@ fn story_states_keep_only_their_allowed_chips_and_assessments() {
         &ended_hub,
         &ended_state,
         ended_now + Duration::from_secs(601),
-        |_, _| true,
+        |_| true,
         |prediction| {
             let story = prediction
                 .stories
@@ -424,14 +433,14 @@ fn off_and_tracking_off_are_distinct_with_tracking_enabled_in_off_state() {
     state.settings.detection.story_tracking = true;
     state.settings.map.prediction = false;
     assert!(matches!(
-        hub.prediction(&state, Instant::now(), |_, _| true),
+        hub.prediction(&state, Instant::now(), |_| true),
         crate::story::PredictionState::Off
     ));
 
     state.settings.map.prediction = true;
     state.settings.detection.story_tracking = false;
     assert!(matches!(
-        hub.prediction(&state, Instant::now(), |_, _| true),
+        hub.prediction(&state, Instant::now(), |_| true),
         crate::story::PredictionState::TrackingOff
     ));
 }
