@@ -181,7 +181,7 @@ fn tracks_wiped_after_10_minutes() {
 }
 
 #[test]
-fn expire_uses_the_same_exact_retention_boundary_as_update() {
+fn expire_uses_the_birth_boundary_even_after_a_later_observation() {
     let t0 = Instant::now();
     let mut tr = Tracker::new();
     tr.update(&[det([0.2, 0.5])], t0);
@@ -189,9 +189,9 @@ fn expire_uses_the_same_exact_retention_boundary_as_update() {
     tr.update(&[det([0.22, 0.5])], last_obs);
     assert_eq!(tr.len(), 1);
 
-    tr.expire(last_obs + RETENTION - Duration::from_millis(1));
+    tr.expire(t0 + RETENTION - Duration::from_millis(1));
     assert_eq!(tr.len(), 1);
-    tr.expire(last_obs + RETENTION);
+    tr.expire(t0 + RETENTION);
     assert!(tr.is_empty());
 }
 
@@ -206,20 +206,72 @@ fn update_expires_at_exact_retention_since_last_observation() {
 }
 
 #[test]
-fn recent_observation_outlives_the_track_birth_retention() {
+fn continuously_observed_track_expires_at_its_birth_retention_boundary() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    let mut events = tr.update(&[det([0.2, 0.5])], t0);
+    let original = id_of(&tr, 0).expect("first frame starts a track");
+    for second in 1..=599 {
+        events.extend(tr.update(&[det([0.2, 0.5])], t0 + Duration::from_secs(second)));
+    }
+    assert_eq!(id_of(&tr, 0), Some(original));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, TrackEvent::Started { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, TrackEvent::Ended { .. }))
+            .count(),
+        0
+    );
+
+    tr.expire(t0 + RETENTION - Duration::from_millis(1));
+    assert_eq!(tr.len(), 1);
+    let ended = tr.expire(t0 + RETENTION);
+    assert_eq!(tr.len(), 0);
+    assert!(matches!(
+        ended.as_slice(),
+        [TrackEvent::Ended { id, .. }] if *id == original
+    ));
+
+    let restarted = tr.update(&[det([0.2, 0.5])], t0 + RETENTION);
+    assert_ne!(
+        id_of(&tr, 0),
+        Some(original),
+        "the still-visible person starts a new retained identity"
+    );
+    let confirmed = tr.update(
+        &[det([0.2, 0.5])],
+        t0 + RETENTION + Duration::from_millis(250),
+    );
+    assert!(matches!(
+        confirmed.as_slice(),
+        [TrackEvent::Started { id, .. }] if *id != original
+    ));
+    assert!(
+        restarted.is_empty(),
+        "the first hit is an unconfirmed track"
+    );
+}
+
+#[test]
+fn next_expiry_wakes_at_birth_retention() {
     let t0 = Instant::now();
     let mut tr = Tracker::new();
     tr.update(&[det([0.2, 0.5])], t0);
-    let original = id_of(&tr, 0).expect("first frame starts a track");
-    for second in 1..=599 {
-        tr.update(&[det([0.2, 0.5])], t0 + Duration::from_secs(second));
-    }
-    assert_eq!(id_of(&tr, 0), Some(original));
+    tr.update(&[det([0.2, 0.5])], t0 + Duration::from_millis(250));
 
-    tr.expire(t0 + Duration::from_secs(1198) + Duration::from_millis(999));
-    assert_eq!(tr.len(), 1);
-    tr.expire(t0 + Duration::from_secs(1199));
-    assert!(tr.is_empty());
+    let delay = tr
+        .next_expiry(t0 + RETENTION - Duration::from_secs(1))
+        .expect("the live track has an expiry");
+    assert!(delay > Duration::from_millis(1) && delay <= Duration::from_secs(1));
+    assert_eq!(delay, Duration::from_secs(1));
+    assert_eq!(tr.next_expiry(t0 + RETENTION), None);
 }
 
 #[test]

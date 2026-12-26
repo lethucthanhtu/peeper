@@ -120,6 +120,7 @@ impl Hub {
             }
             *cam = Cam::new(id.clone(), t);
         }
+        let t = t.max(cam.last);
         let dt = t.saturating_duration_since(cam.last);
         cam.interval = if cam.interval.is_zero() {
             dt
@@ -140,7 +141,7 @@ impl Hub {
         let Some(view) = view.filter(|_| !cam.degraded()) else {
             cam.hists.clear();
             self.engine.pause_camera(&key);
-            self.stories = self.engine.tick(t);
+            self.refresh_stories(t);
             return;
         };
         self.engine.resume_camera(&key);
@@ -173,7 +174,7 @@ impl Hub {
         // Tracks that died before they were confirmed end without an event.
         let live: HashSet<TrackId> = cam.tracker.ids().collect();
         cam.hists.retain_live(|id| live.contains(id));
-        self.stories = self.engine.tick(t);
+        self.refresh_stories(t);
     }
 
     /// Advance the stories to `t` without a new frame (overdue and expiry need time to pass).
@@ -181,11 +182,22 @@ impl Hub {
         self.cams.retain(|_, cam| {
             state.camera(&cam.source).is_some() && t.saturating_duration_since(cam.last) < RETENTION
         });
-        for cam in self.cams.values_mut() {
-            cam.tracker.expire(t);
+        for (key, cam) in &mut self.cams {
+            let events = cam.tracker.expire(t);
             cam.hists.expire(t);
+            let Some(view) = cam.view else { continue };
+            let vk = camdeck_sitemap::ViewKey {
+                camera: key.clone(),
+                view,
+            };
+            for event in events {
+                if let TrackEvent::Ended { id, .. } = event {
+                    let h = cam.hists.remove(&id);
+                    self.engine.on_end(&vk, &event, h, t);
+                }
+            }
         }
-        self.stories = self.engine.tick(t);
+        self.refresh_stories(t);
     }
 
     /// Delay until the next retained item expires, if anything is still held.
@@ -207,6 +219,15 @@ impl Hub {
     /// The stories as of the last feed or tick.
     pub fn stories(&self) -> &[Story] {
         &self.stories
+    }
+
+    fn refresh_stories(&mut self, now: Instant) {
+        self.stories = self
+            .engine
+            .tick(now)
+            .into_iter()
+            .filter(|story| story.state != camdeck_sitemap::StoryState::Ended)
+            .collect();
     }
 
     /// Whether camera `key` is analysed too slowly (under 2 fps) to be tracked.
@@ -316,4 +337,127 @@ pub(crate) fn preset_slot(id: &str) -> u8 {
             })
             .to_le_bytes()[0]
     })
+}
+
+#[cfg(test)]
+mod retention_tests {
+    use std::time::{Duration, Instant};
+
+    use camdeck_sitemap::{Hist, RETENTION, TrackId};
+
+    use super::*;
+    use crate::story::tests::{feed_of, person_at, serial, state_with, vehicles_only};
+
+    fn hist(gray: u8) -> Hist {
+        let data = vec![gray; 16 * 16 * 4];
+        Hist::from_bgra(&data, 16, 16, 64, [0.0, 0.0, 1.0, 1.0])
+            .expect("synthetic pixels have a histogram")
+    }
+
+    #[test]
+    fn tick_expires_histograms_even_while_the_camera_stays_live() {
+        let _turn = serial();
+        let id = DeviceId::lan("gate");
+        let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+        state.settings.detection.story_appearance = true;
+        let mut hub = Hub::default();
+        let at = Instant::now();
+        hub.feed(&state, &id, Feed::default(), at);
+        let key = key_of(&state, &id);
+        let expiry = at + RETENTION;
+        let track = TrackId::fresh();
+        let cam = hub.cams.get_mut(&key).expect("feed created the camera");
+        cam.last = expiry - Duration::from_secs(1);
+        cam.hists.insert(track, hist(128), at);
+
+        assert_eq!(
+            hub.next_expiry(at + Duration::from_secs(2)),
+            Some(RETENTION - Duration::from_secs(2)),
+            "the histogram is the earliest retained item"
+        );
+        hub.tick(&state, expiry);
+
+        assert!(hub.camera_keys().any(|camera| camera == &key));
+        assert_eq!(hub.held_hists(), 0);
+    }
+
+    #[test]
+    fn camera_last_frame_wakeup_has_lower_and_upper_bounds() {
+        let _turn = serial();
+        let id = DeviceId::lan("gate");
+        let state = state_with(std::slice::from_ref(&id), vehicles_only());
+        let mut hub = Hub::default();
+        let at = Instant::now();
+        hub.feed(&state, &id, Feed::default(), at);
+
+        let delay = hub
+            .next_expiry(at + RETENTION - Duration::from_secs(1))
+            .expect("camera has a retention deadline");
+        assert!(delay > Duration::from_millis(1) && delay <= Duration::from_secs(1));
+        assert_eq!(delay, Duration::from_secs(1));
+        assert_eq!(hub.next_expiry(at + RETENTION), None);
+    }
+
+    #[test]
+    fn birth_expiry_ends_one_track_and_keeps_new_track_appearance_separate() {
+        let _turn = serial();
+        let id = DeviceId::lan("gate");
+        let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+        state.settings.detection.story_appearance = true;
+        let mut hub = Hub::default();
+        let start = Instant::now();
+        hub.follow_settings(&state);
+        let mut feed = feed_of(&[person_at(0.2)]);
+        feed.seen[0].hist = Some(hist(0));
+        let mut old_id = None;
+        for frame in 0..=2401u64 {
+            let now = start + Duration::from_millis(frame * 250);
+            let mut current_feed = feed.clone();
+            if now >= start + RETENTION {
+                current_feed.seen[0].hist = Some(hist(255));
+            }
+            hub.feed(&state, &id, current_feed, now);
+            let current = hub
+                .prediction_cameras(&state, now)
+                .flat_map(|camera| camera.tracker.ids())
+                .next()
+                .expect("person remains visible");
+            if old_id.is_none() {
+                old_id = Some(current);
+            }
+            if now >= start + RETENTION {
+                assert_ne!(current, old_id.expect("original identity was captured"));
+            }
+        }
+        let old_id = old_id.expect("the first observation created a track");
+        let new_id = hub
+            .prediction_cameras(&state, start + RETENTION + Duration::from_millis(250))
+            .flat_map(|camera| camera.tracker.ids())
+            .next()
+            .expect("visible person has a fresh identity after retention");
+
+        assert_ne!(old_id, new_id);
+        assert_eq!(
+            hub.stories().len(),
+            1,
+            "the old identity ended into a story"
+        );
+        assert_ne!(hub.stories()[0].state, camdeck_sitemap::StoryState::Ended);
+        let appearances = hub.engine.appearance_mut();
+        assert!(appearances.get(old_id) == Some(&hist(0)));
+        assert!(appearances.get(new_id) == Some(&hist(255)));
+
+        let newest = start + RETENTION + Duration::from_millis(250);
+        hub.feed(
+            &state,
+            &id,
+            feed,
+            start + RETENTION - Duration::from_secs(1),
+        );
+        assert_eq!(
+            hub.cams.get(&key_of(&state, &id)).unwrap().last,
+            newest,
+            "an older pending frame cannot rewind the camera clock"
+        );
+    }
 }

@@ -21,6 +21,9 @@ pub(super) fn foot(rect: [f32; 4]) -> [f32; 2] {
 pub(super) struct Track {
     pub(super) id: TrackId,
     pub(super) class: Class,
+    /// Time this identity first appeared. A continuously observed person still expires after
+    /// the in-memory retention window.
+    pub(super) born: Instant,
     x: Axis,
     y: Axis,
     w: f32,
@@ -44,6 +47,7 @@ impl Track {
         Self {
             id: TrackId::fresh(),
             class: det.class,
+            born: t,
             x: Axis::new(f[0]),
             y: Axis::new(f[1]),
             w: det.rect[2] - det.rect[0],

@@ -115,11 +115,10 @@ impl Tracker {
     /// tracks can end. Returns the track events this frame caused.
     pub fn update(&mut self, dets: &[Det], t: Instant) -> Vec<TrackEvent> {
         self.assignments.clear();
-        self.expire(t);
+        let mut events = self.expire(t);
         for tr in &mut self.tracks {
             tr.predict(t);
         }
-        let mut events = Vec::new();
         let mut det_free: Vec<bool> = dets.iter().map(valid).collect();
         let mut matched = vec![false; self.tracks.len()];
 
@@ -202,18 +201,37 @@ impl Tracker {
         events
     }
 
-    /// Drop tracks whose last observation is at least [`RETENTION`] old.
-    pub fn expire(&mut self, t: Instant) {
-        self.tracks
-            .retain(|track| t.saturating_duration_since(track.last_obs) < RETENTION);
+    /// Drop tracks at their birth or latest-observation retention boundary, whichever arrives
+    /// first.
+    pub fn expire(&mut self, t: Instant) -> Vec<TrackEvent> {
+        let mut events = Vec::new();
+        self.tracks.retain(|track| {
+            let keep = t.saturating_duration_since(track.born) < RETENTION
+                && t.saturating_duration_since(track.last_obs) < RETENTION;
+            if !keep && track.confirmed {
+                events.push(TrackEvent::Ended {
+                    id: track.id,
+                    at: track.last_foot(),
+                    heading: track.heading(),
+                    speed: track.speed(),
+                    class: track.class,
+                });
+            }
+            keep
+        });
         self.assignments.clear();
+        events
     }
 
     /// Delay until the next track reaches its retention boundary.
     pub fn next_expiry(&self, now: Instant) -> Option<Duration> {
         self.tracks
             .iter()
-            .map(|track| RETENTION.saturating_sub(now.saturating_duration_since(track.last_obs)))
+            .map(|track| {
+                RETENTION
+                    .saturating_sub(now.saturating_duration_since(track.born))
+                    .min(RETENTION.saturating_sub(now.saturating_duration_since(track.last_obs)))
+            })
             .filter(|remaining| !remaining.is_zero())
             .min()
     }

@@ -596,18 +596,20 @@ fn story_states_keep_only_their_allowed_chips_and_assessments() {
 
     let (ended_state, _, mut ended_hub, ended_now) = trained_open_story();
     ended_hub.tick(&ended_state, ended_now + Duration::from_secs(601));
+    assert!(
+        ended_hub.stories().is_empty(),
+        "the hub drops its one-pass Ended story"
+    );
     on_prediction(
         &ended_hub,
         &ended_state,
         ended_now + Duration::from_secs(601),
         |_| true,
         |prediction| {
-            let story = prediction
-                .stories
-                .iter()
-                .find(|story| story.state == StoryState::Ended)
-                .expect("retention ends the story");
-            assert!(story.chips.is_empty());
+            assert!(
+                prediction.stories.is_empty(),
+                "ended stories are not retained by the hub or prediction view"
+            );
         },
     );
 }
