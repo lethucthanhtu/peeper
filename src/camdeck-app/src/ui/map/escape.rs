@@ -15,10 +15,6 @@ fn owner_key() -> egui::Id {
     egui::Id::unique("map.escape.text_owner")
 }
 
-fn owner_forget_key() -> egui::Id {
-    egui::Id::unique("map.escape.text_owner_forget")
-}
-
 fn popup_key() -> egui::Id {
     egui::Id::unique("map.escape.popup_open")
 }
@@ -66,11 +62,6 @@ pub(crate) fn forget_text_owner(ctx: &egui::Context, field: Option<egui::Id>) {
     if owner == Some(field) {
         ctx.data_mut(|d| d.insert_temp(owner_key(), None::<egui::Id>));
     }
-    ctx.data_mut(|d| d.insert_temp(owner_forget_key(), Some((ctx.cumulative_pass_nr(), field))));
-}
-
-pub(crate) fn forget_any_text_owner(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.insert_temp(owner_key(), None::<egui::Id>));
 }
 
 fn hold(ctx: &egui::Context, key: egui::Id, on: bool) {
@@ -103,15 +94,7 @@ impl egui::Plugin for Guard {
         let pass = ctx.cumulative_pass_nr();
         let shown = ctx.data(|d| d.get_temp::<u64>(shown_key())) == Some(pass);
         let focused = ctx.memory(egui::Memory::focused);
-        let forgotten = ctx
-            .data(|d| {
-                d.get_temp::<Option<(u64, egui::Id)>>(owner_forget_key())
-                    .flatten()
-            })
-            .is_some_and(|(forgotten_pass, field)| {
-                forgotten_pass == pass && Some(field) == focused
-            });
-        let owner = (!forgotten && shown && ctx.text_edit_focused())
+        let owner = (shown && ctx.text_edit_focused())
             .then_some(focused)
             .flatten();
         ctx.data_mut(|d| d.insert_temp(owner_key(), owner));
@@ -175,6 +158,21 @@ mod tests {
         assert!(
             !took_escape,
             "the number editor owns Escape with no field owner"
+        );
+    }
+
+    #[test]
+    fn forgetting_a_closed_editor_keeps_another_field_owner() {
+        let ctx = egui::Context::default();
+        let other = egui::Id::unique("other-field");
+        let closed = egui::Id::unique("closed-editor");
+        ctx.data_mut(|d| d.insert_temp(owner_key(), Some(other)));
+
+        forget_text_owner(&ctx, Some(closed));
+
+        assert_eq!(
+            ctx.data(|d| d.get_temp::<Option<egui::Id>>(owner_key()).flatten()),
+            Some(other)
         );
     }
 }

@@ -11,7 +11,7 @@ use super::markers::Ctx;
 use super::words::num;
 use crate::i18n::map::camera_facts as words;
 use crate::sitemap::SitemapMsg;
-use crate::ui::map::{editor, forget_any_text_owner, forget_text_owner, take};
+use crate::ui::map::{editor, forget_text_owner, take};
 use crate::ui::theme;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -199,11 +199,7 @@ pub(super) fn close(ctx: &egui::Context, back: Option<egui::Id>, input: Option<e
             }
         });
     }
-    if ctx.text_edit_focused() {
-        forget_text_owner(ctx, input);
-    } else {
-        forget_any_text_owner(ctx);
-    }
+    forget_text_owner(ctx, input);
     if let Some(back) = back {
         ctx.memory_mut(|m| m.request_focus(back));
     }
@@ -257,4 +253,20 @@ pub(super) fn limits_for(make_edit: fn(f32) -> OwnerEdit) -> (f32, f32) {
 /// Whether `value` can be confirmed without the reducer changing it.
 pub(super) fn confirmable(value: f32, range: (f32, f32)) -> bool {
     value.is_finite() && (range.0..=range.1).contains(&value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_an_editor_surrenders_its_focus() {
+        let ctx = egui::Context::default();
+        let input = egui::Id::unique("number-editor-input");
+        ctx.memory_mut(|memory| memory.request_focus(input));
+
+        close(&ctx, None, Some(input));
+
+        assert_ne!(ctx.memory(egui::Memory::focused), Some(input));
+    }
 }
