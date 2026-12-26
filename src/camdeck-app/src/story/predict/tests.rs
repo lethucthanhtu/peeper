@@ -58,6 +58,14 @@ fn a_zero_width_window_keeps_exact_finite_chord_widths() {
 }
 
 #[test]
+fn chord_widths_for_infinite_elapsed_time_keep_the_exact_fallback() {
+    assert_eq!(
+        geometry::chord_widths([0.0, 0.0], [20.0, 0.0], (1, 10), f32::INFINITY),
+        (0.5, 0.5)
+    );
+}
+
+#[test]
 fn chord_widths_stay_finite_for_non_finite_inputs() {
     let cases = [
         ([0.0, 0.0], [20.0, 0.0], f32::NAN),

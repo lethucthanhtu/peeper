@@ -578,4 +578,47 @@ mod tests {
         assert_eq!(groups[0].strongest_zone, ZoneId(3));
         assert_eq!(groups[0].window, None);
     }
+
+    #[test]
+    fn zones_of_different_views_on_one_camera_stay_separate() {
+        let camera = CameraKey("yard".into());
+        let mut groups = Vec::new();
+        add_ready_candidate(
+            &mut groups,
+            0,
+            camera.clone(),
+            View::Home,
+            ZoneId(2),
+            0.25,
+            PairState::Ready {
+                window_s: (8.0, 12.0),
+                overdue_after_s: 18.0,
+                share: 0.25,
+            },
+        );
+        add_ready_candidate(
+            &mut groups,
+            1,
+            camera.clone(),
+            View::Preset(3),
+            ZoneId(3),
+            0.45,
+            PairState::Ready {
+                window_s: (10.0, 15.0),
+                overdue_after_s: 18.0,
+                share: 0.45,
+            },
+        );
+
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].camera, camera);
+        assert_eq!(groups[0].view, View::Home);
+        assert_eq!(groups[0].share, 0.25);
+        assert_eq!(groups[0].strongest_zone, ZoneId(2));
+        assert_eq!(groups[0].window, Some((8, 12)));
+        assert_eq!(groups[1].view, View::Preset(3));
+        assert_eq!(groups[1].share, 0.45);
+        assert_eq!(groups[1].strongest_zone, ZoneId(3));
+        assert_eq!(groups[1].window, Some((10, 15)));
+    }
 }
