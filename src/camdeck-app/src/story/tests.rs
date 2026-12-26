@@ -24,6 +24,8 @@ pub(crate) fn serial() -> MutexGuard<'static, ()> {
 mod confidence;
 mod prediction_paths;
 mod prediction_states;
+#[path = "retention_contract.rs"]
+mod retention_contract;
 
 const FAST: Duration = Duration::from_millis(250);
 const SLOW: Duration = Duration::from_secs(1);

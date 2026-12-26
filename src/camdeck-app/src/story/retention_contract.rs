@@ -1,0 +1,71 @@
+use std::time::{Duration, Instant};
+
+use camdeck_core::ids::DeviceId;
+use camdeck_sitemap::RETENTION;
+
+use super::*;
+
+fn confirmed_track() -> (AppState, DeviceId, Hub, Instant) {
+    let id = DeviceId::lan("gate");
+    let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+    state.settings.detection.story_appearance = true;
+    let mut hub = Hub::default();
+    let start = Instant::now();
+    let mut last_tracked = start;
+    for i in 0..8 {
+        last_tracked = start + FAST * i;
+        hub.feed(&state, &id, feed_of(&[person_at(0.2)]), last_tracked);
+    }
+    assert!(has_track(&hub, &state, last_tracked));
+    assert!(hub.held_hists() > 0);
+    (state, id, hub, last_tracked)
+}
+
+fn has_track(hub: &Hub, state: &AppState, now: Instant) -> bool {
+    hub.prediction_cameras(state, now)
+        .any(|camera| camera.tracker.ids().next().is_some())
+}
+
+#[test]
+fn slow_frames_clear_history_but_do_not_extend_track_retention() {
+    let _turn = serial();
+    let (state, id, mut hub, last_tracked) = confirmed_track();
+
+    hub.feed(
+        &state,
+        &id,
+        feed_of(&[person_at(0.2)]),
+        last_tracked + Duration::from_secs(3),
+    );
+    assert_eq!(hub.held_hists(), 0, "a slow frame releases held history");
+
+    let before_expiry = last_tracked + RETENTION - Duration::from_secs(1);
+    hub.tick(&state, before_expiry);
+    assert!(has_track(&hub, &state, before_expiry));
+
+    let at_expiry = last_tracked + RETENTION;
+    hub.tick(&state, at_expiry);
+    assert!(!has_track(&hub, &state, at_expiry));
+    assert_eq!(hub.held_hists(), 0);
+
+    let after_expiry = at_expiry + Duration::from_secs(1);
+    hub.tick(&state, after_expiry);
+    assert!(!has_track(&hub, &state, after_expiry));
+    assert_eq!(hub.held_hists(), 0);
+}
+
+#[test]
+fn a_silent_camera_keeps_history_until_track_retention_expires() {
+    let _turn = serial();
+    let (state, _id, mut hub, last_tracked) = confirmed_track();
+    let before_expiry = last_tracked + RETENTION - Duration::from_secs(1);
+
+    hub.tick(&state, before_expiry);
+    assert!(has_track(&hub, &state, before_expiry));
+    assert!(hub.held_hists() > 0);
+
+    let at_expiry = last_tracked + RETENTION;
+    hub.tick(&state, at_expiry);
+    assert!(!has_track(&hub, &state, at_expiry));
+    assert_eq!(hub.held_hists(), 0);
+}
