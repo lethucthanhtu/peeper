@@ -106,7 +106,11 @@ fn failure_geometry<F>(
     context: &GeometryContext<'_, F>,
 ) -> Geometry {
     let reason = match failure {
-        ZoneFailure::DestinationUnplaced => unreachable!("destination placement is checked first"),
+        ZoneFailure::DestinationUnplaced => {
+            return Geometry::Tray {
+                camera: destination,
+            };
+        }
         ZoneFailure::ExitUnplaced => GeometryReason::ExitUnplaced,
         ZoneFailure::PoseUntrusted => GeometryReason::PoseUntrusted,
         ZoneFailure::NoPicture => GeometryReason::NoPicture,
