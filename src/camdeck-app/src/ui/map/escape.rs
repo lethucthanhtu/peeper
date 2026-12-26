@@ -31,6 +31,10 @@ fn placing_key() -> egui::Id {
     egui::Id::unique("map.escape.placing")
 }
 
+fn editor_key() -> egui::Id {
+    egui::Id::unique("map.escape.number_editor")
+}
+
 /// Says whether an inline question (the "Forget learned paths" one) is open on the Map. It answers
 /// Escape itself, as a cancel, so the map must not take it to close itself. Said again in each
 /// frame that draws the question: the pass is kept, so a question that is no longer drawn (a build
@@ -43,6 +47,21 @@ pub(crate) fn question(ctx: &egui::Context, open: bool) {
 /// The same for placing a camera by hand. It has its own key, as both can be on at once.
 pub(crate) fn placing(ctx: &egui::Context, on: bool) {
     hold(ctx, placing_key(), on);
+}
+
+/// The number editor gets the first Escape, even while its field is unfocused.
+pub(crate) fn editor(ctx: &egui::Context, on: bool) {
+    hold(ctx, editor_key(), on);
+}
+
+pub(crate) fn forget_text_owner(ctx: &egui::Context, field: Option<egui::Id>) {
+    let Some(field) = field else {
+        return;
+    };
+    let owner = ctx.data(|d| d.get_temp::<Option<egui::Id>>(owner_key()).flatten());
+    if owner == Some(field) {
+        ctx.data_mut(|d| d.insert_temp(owner_key(), None::<egui::Id>));
+    }
 }
 
 fn hold(ctx: &egui::Context, key: egui::Id, on: bool) {
@@ -74,8 +93,9 @@ impl egui::Plugin for Guard {
         let ctx = ui.ctx();
         let pass = ctx.cumulative_pass_nr();
         let shown = ctx.data(|d| d.get_temp::<u64>(shown_key())) == Some(pass);
+        let focused = ctx.memory(egui::Memory::focused);
         let owner = (shown && ctx.text_edit_focused())
-            .then(|| ctx.memory(egui::Memory::focused))
+            .then_some(focused)
             .flatten();
         ctx.data_mut(|d| d.insert_temp(owner_key(), owner));
     }
@@ -107,5 +127,52 @@ pub(crate) fn take(ctx: &egui::Context, own: Option<egui::Id>) -> bool {
     if owner.is_some() && owner != own {
         return false;
     }
+    if held(ctx, editor_key()) && own.is_none_or(|id| owner != Some(id)) {
+        return false;
+    }
     ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unfocused_editor_keeps_escape_when_the_zone_bar_has_no_field() {
+        let ctx = egui::Context::default();
+        let mut took_escape = false;
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: Some(egui::Key::Escape),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        crate::ui::theme::run_headless(&ctx, input, |ui| {
+            editor(ui.ctx(), true);
+            took_escape = take(ui.ctx(), None);
+        });
+        assert!(
+            !took_escape,
+            "the number editor owns Escape with no field owner"
+        );
+    }
+
+    #[test]
+    fn forgetting_a_closed_editor_keeps_another_field_owner() {
+        let ctx = egui::Context::default();
+        let other = egui::Id::unique("other-field");
+        let closed = egui::Id::unique("closed-editor");
+        ctx.data_mut(|d| d.insert_temp(owner_key(), Some(other)));
+
+        forget_text_owner(&ctx, Some(closed));
+
+        assert_eq!(
+            ctx.data(|d| d.get_temp::<Option<egui::Id>>(owner_key()).flatten()),
+            Some(other)
+        );
+    }
 }

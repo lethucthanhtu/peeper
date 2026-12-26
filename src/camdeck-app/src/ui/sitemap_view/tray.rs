@@ -31,5 +31,6 @@ pub fn show(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState) {
     let lines: Vec<String> = entries.iter().map(|(_, line)| line.clone()).collect();
     if let Some(i) = crate::ui::map::view::cards::tray::show(ui, &lines) {
         mem.selected = Some(entries[i].0.clone());
+        ui.ctx().request_repaint();
     }
 }

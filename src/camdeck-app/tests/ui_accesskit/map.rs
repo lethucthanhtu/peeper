@@ -21,6 +21,8 @@ use super::{Env, WindowHs, apply_msgs, setup_english_dark, state_for_areas, whol
 mod entries;
 #[path = "map_kept.rs"]
 mod kept;
+#[path = "map/number_editor_lifecycle.rs"]
+mod number_editor_lifecycle;
 
 #[test]
 fn the_map_is_one_entry_and_opens_on_the_sketch_with_no_build_button() {

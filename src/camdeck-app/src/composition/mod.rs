@@ -1926,6 +1926,10 @@ mod ptz_login_tests {
 
 #[cfg(test)]
 mod startup_update_tests {
+    mod msg_wait;
+
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -1936,6 +1940,7 @@ mod startup_update_tests {
     use camdeck_core::secret::{InMemorySecretStore, SecretStore, SecretString};
     use camdeck_lan::provider::LanProvider;
 
+    use self::msg_wait::{assert_no_msg, next_msg, wait_for_msg};
     use super::*;
     use crate::autostart::{self, MemoryRunKey, RunKey};
     use crate::update::{Http, HttpError};
@@ -1943,9 +1948,11 @@ mod startup_update_tests {
 
     struct Fixture {
         _home: tempfile::TempDir,
-        tokio: tokio::runtime::Runtime,
+        /// Kept alive: it runs the background work of `rt`.
+        _tokio: tokio::runtime::Runtime,
         rt: Runtime,
         state: AppState,
+        pending: RefCell<VecDeque<Msg>>,
     }
 
     fn fixture() -> Fixture {
@@ -1971,26 +1978,11 @@ mod startup_update_tests {
         );
         Fixture {
             _home: home,
-            tokio,
+            _tokio: tokio,
             rt,
             state,
+            pending: RefCell::new(VecDeque::new()),
         }
-    }
-
-    /// Waits for the next message from background work.
-    fn next_msg(f: &Fixture) -> Msg {
-        let _ = &f.tokio;
-        let mut msg = None;
-        camdeck_core::test_support::wait_until(
-            "no message",
-            Duration::from_secs(10),
-            Duration::from_millis(5),
-            || {
-                msg = f.rt.drain_msgs().into_iter().next();
-                msg.is_some()
-            },
-        );
-        msg.unwrap()
     }
 
     /// Runs `msg` through the real reducer and applies every effect it asks for.
@@ -2132,7 +2124,9 @@ mod startup_update_tests {
         real_sync_with(&mut f, mock.clone(), secrets);
         dispatch(&mut f, Msg::SetCloudOff(true));
         dispatch(&mut f, Msg::SetCloudOff(false));
-        match next_msg(&f) {
+        match wait_for_msg(&f, "SyncRestored after cloud sync was enabled", |msg| {
+            matches!(msg, Msg::SyncRestored { .. })
+        }) {
             Msg::SyncRestored {
                 available: true,
                 account: Some(a),
@@ -2143,6 +2137,14 @@ mod startup_update_tests {
             mock.refreshes() >= 1,
             "the stored session is renewed once sync is on"
         );
+        // The refresh that runs beside the restore ends with this message.
+        wait_for_msg(&f, "BridgeSignInsUnsynced", |m| {
+            matches!(m, Msg::BridgeSignInsUnsynced(_))
+        });
+        assert_no_msg(&f, "second restore or warning", |m| {
+            matches!(m, Msg::SyncRestored { .. })
+                || matches!(m, Msg::Banner(b) if b.kind == BannerKind::Warning)
+        });
     }
 
     #[test]
@@ -2240,7 +2242,9 @@ mod startup_update_tests {
 
         // Start-up: the app asks the service who is signed in. With nothing stored, no request.
         dispatch(&mut f, Msg::SyncStart);
-        let restored = next_msg(&f);
+        let restored = wait_for_msg(&f, "SyncRestored", |m| {
+            matches!(m, Msg::SyncRestored { .. })
+        });
         assert!(matches!(
             restored,
             Msg::SyncRestored {
@@ -2432,7 +2436,9 @@ mod startup_update_tests {
     fn the_default_runtime_has_the_disabled_sync_service() {
         let mut f = fixture();
         apply(Effect::SyncRestore, &f.state, &mut f.rt);
-        match next_msg(&f) {
+        match wait_for_msg(&f, "SyncRestored", |m| {
+            matches!(m, Msg::SyncRestored { .. })
+        }) {
             Msg::SyncRestored {
                 available: false,
                 account: None,
@@ -2496,7 +2502,8 @@ mod startup_update_tests {
             Msg::SyncPulled(Err(crate::sync_flow::SyncError::Unavailable))
         ));
         apply(Effect::SyncPushRecords, &f.state, &mut f.rt);
-        assert!(matches!(next_msg(&f), Msg::SyncFinished(Err(_))));
+        let finished = wait_for_msg(&f, "SyncFinished", |m| matches!(m, Msg::SyncFinished(_)));
+        assert!(matches!(finished, Msg::SyncFinished(Err(_))));
         apply(
             Effect::SyncSignOut { forget_data: false },
             &f.state,

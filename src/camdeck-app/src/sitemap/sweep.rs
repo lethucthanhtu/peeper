@@ -132,8 +132,7 @@ impl Sweep {
 
 /// A new sweep may begin: the map can be written and no build or sweep is going.
 pub(super) fn may_begin(state: &AppState) -> bool {
-    let s = &state.sitemap;
-    !(s.read_only || s.build.is_busy() || s.sweep.is_active())
+    state.sitemap.editable()
 }
 
 /// The owner asked to sweep `plans` (one per scannable PTZ camera) and then build.

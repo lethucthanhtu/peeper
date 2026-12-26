@@ -63,10 +63,9 @@ pub(super) fn lines(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut
             Some(range) => note(ui, &text::range(&name, range)),
             None => note(ui, &text::unknown(&name)),
         }
-        if state.pan_measure.asking.as_ref() == Some(id) {
+        if cx.editable() && state.pan_measure.asking.as_ref() == Some(id) {
             question(ui, mem, id, &name, msgs);
-        } else if may_ask(state)
-            && button(ui, ButtonKind::Secondary, text::measure_button()).clicked()
+        } else if may_ask(cx) && button(ui, ButtonKind::Secondary, text::measure_button()).clicked()
         {
             msgs.push(Msg::PanMeasure(MeasureMsg::Ask(id.clone())));
             ask = true;
@@ -105,8 +104,8 @@ fn last_result(ui: &mut egui::Ui, state: &AppState) {
 }
 
 /// The button shows only when nothing is measured and the map can be written.
-fn may_ask(state: &AppState) -> bool {
-    state.pan_measure.running.is_none() && !state.sitemap.read_only
+fn may_ask(cx: &Ctx) -> bool {
+    cx.state.pan_measure.running.is_none() && cx.editable()
 }
 
 /// The confirm question for camera `id`.

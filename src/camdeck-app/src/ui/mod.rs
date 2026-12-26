@@ -246,6 +246,8 @@ impl DialogsState {
 
 /// Typed UI view-model state owned by [`crate::app::CamDeckApp`].
 pub struct UiState {
+    /// Whether the Map was open in the previous UI frame.
+    map_was_open: bool,
     pub sidebar_open: bool,
     /// Set when the 2D area map closes while the sidebar list is hidden (or has no areas):
     /// returns focus to the visible sidebar toggle button in the rail.
@@ -275,6 +277,7 @@ pub struct UiState {
 impl Default for UiState {
     fn default() -> Self {
         UiState {
+            map_was_open: false,
             sidebar_open: true,
             focus_sidebar_toggle: false,
             list: shell::ListState::default(),
@@ -501,6 +504,11 @@ pub fn draw(
     // gate the shortcut dispatcher uses.
     let keys_open = crate::actions::dispatch::gate_open(&ctx, state);
     let stage = ui.available_rect_before_wrap();
+    if ui_state.map_was_open && !state.map_open {
+        msgs.extend(sitemap_view::leave(&ctx, state, &mut ui_state.sitemap_view));
+        ui_state.sitemap_view.stop_editing(&ctx);
+    }
+    ui_state.map_was_open = state.map_open;
     egui::CentralPanel::no_frame()
         .frame(
             egui::Frame::new()

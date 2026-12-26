@@ -1,16 +1,21 @@
 //! The card that says why "indoor or outdoor" matters: while the question is open, for a guess and
 //! for a side nobody knows; after the owner's answer; and gone at any other time. Synthetic fixture only.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use camdeck_sitemap::model::Mount;
 use camdeck_sitemap::{View, ViewKey};
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 
 use super::Rig;
-use super::correct::{rig_with, toast_up, yard_outdoor};
+use super::correct::{rig_on, rig_with, toast_up, yard_outdoor};
+use super::help::side_pane;
 use super::iso::{spatial_map, yard};
+use super::place::scanning::STARTS;
 use super::undo::wait;
-use super::{effects, key, state_with_unlinked_map};
+use super::{effects, key, live, state_with_unlinked_map};
 use crate::i18n::map::badge::{Word, t};
 use crate::i18n::map::{map2d_edit, map2d_why as say};
 use crate::sitemap::SitemapMsg;
@@ -112,6 +117,37 @@ fn what_changes_goes_away_with_the_note() {
     wait(&mut rig, STAY_S + 1.0);
     assert!(!toast_up(&rig));
     assert_eq!(cards(&rig), (false, false));
+}
+
+/// The question and the answer can no longer be given or undone, so neither card stays.
+#[test]
+fn both_cards_go_away_when_the_map_becomes_read_only() {
+    for answer in [false, true] {
+        let state = Rc::new(RefCell::new(yard_outdoor()));
+        let mut rig = rig_on(&state, yard_asked());
+        if answer {
+            press(&mut rig, map2d_edit::confirm());
+        }
+        assert_eq!(cards(&rig), (!answer, answer));
+        state.borrow_mut().sitemap.read_only = true;
+        rig.harness.run();
+        assert_eq!(cards(&rig), (false, false), "answered: {answer}");
+    }
+}
+
+/// The side pane alone: the Map screen swaps it for the scan card during a scan.
+#[test]
+fn a_scan_takes_the_question_s_card_away() {
+    for (what, start) in STARTS {
+        let mut state = yard_outdoor();
+        live(&mut state, 0);
+        let state = Rc::new(RefCell::new(state));
+        let mut rig = side_pane(&state, yard_asked());
+        assert_eq!(cards(&rig), (true, false), "{what}");
+        start(&mut state.borrow_mut());
+        rig.harness.run();
+        assert_eq!(cards(&rig), (false, false), "{what}");
+    }
 }
 
 #[test]

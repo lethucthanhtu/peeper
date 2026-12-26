@@ -18,10 +18,10 @@ const CHANGE: &str = "Change heading of Gate";
 const ARROW: &str = "Heading of Gate on the map";
 const UNDO: &str = "Undo";
 
-type Start = fn(&mut AppState);
+pub(in super::super) type Start = fn(&mut AppState);
 
 /// The two ways the map gets busy.
-const STARTS: [(&str, Start); 2] = [
+pub(in super::super) const STARTS: [(&str, Start); 2] = [
     ("a sweep", |state| sweep::start(state, dev(0))),
     ("a build", |state| {
         effects(state, SitemapMsg::StartBuild);
@@ -218,6 +218,24 @@ fn placing_ends_for_good_and_a_click_or_enter_places_nothing() {
     }
 }
 
+#[test]
+fn the_map_alone_ends_placing_and_says_it_failed() {
+    for (what, start) in STARTS {
+        let mut state = state_with_unlinked_map(3);
+        live(&mut state, 0);
+        let mut rig = Rig::map_alone(state);
+        rig.start_placing();
+        let at = rig.ghost();
+        begin(&mut rig, start);
+        assert!(!rig.is_placing(), "{what}");
+        assert!(rig.harness.query_by_label(GHOST).is_none(), "{what}");
+        assert!(rig.harness.query_by_label(FAILED).is_some(), "{what}");
+        rig.click(at);
+        rig.press(Key::Enter);
+        assert_eq!(rig.edits().len(), 0, "{what}");
+    }
+}
+
 /// The key and the scan come in the same frame.
 #[test]
 fn enter_in_the_frame_the_scan_starts_places_nothing() {
@@ -271,6 +289,23 @@ fn the_undo_bar_goes_and_the_saved_heading_stays() {
         let mut all = site.cameras.iter();
         let gate = all.find(|(v, _)| v.camera == key(0)).expect("Gate").1;
         assert_eq!(gate.yaw_deg.source, Source::OwnerSet, "{what}");
+    }
+}
+
+#[test]
+fn the_map_alone_takes_the_undo_bar_away() {
+    for (what, start) in STARTS {
+        let mut rig = Rig::map_alone(a_map());
+        rig.enter(CHANGE);
+        rig.press(Key::ArrowRight);
+        rig.press(Key::Enter);
+        assert!(rig.harness.query_by_label(UNDO).is_some(), "{what}");
+        rig.msgs.borrow_mut().clear();
+        begin(&mut rig, start);
+        assert!(rig.harness.query_by_label(UNDO).is_none(), "{what}");
+        rig.harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        rig.harness.run();
+        assert_eq!(changes(&rig), 0, "{what}");
     }
 }
 

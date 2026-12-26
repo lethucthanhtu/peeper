@@ -49,11 +49,16 @@ pub(crate) fn show(
         zones::suggestions(state, site, crate::i18n::map::suggest_near)
     });
     if state.sitemap.is_scanning() {
-        site_mem.stop_editing();
+        site_mem.stop_editing(ui.ctx());
+    }
+    if state.sitemap.site.is_none() {
+        site_mem.stop_editing(ui.ctx());
     }
     zone_bar::escape(ui.ctx(), state, &mut site_mem.zone);
     if !sketch::begin(ui, state, sketch_mem, &mut msgs) {
         // Escape closed the map: draw nothing under it that could still react this frame.
+        msgs.extend(sitemap_view::leave(ui.ctx(), state, site_mem));
+        site_mem.stop_editing(ui.ctx());
         return msgs;
     }
     let map = router::choose(Facts::read(state).with_correct(&site_mem.correct));
@@ -62,6 +67,8 @@ pub(crate) fn show(
         sketch::below(ui, state, found, sketch_mem, &mut msgs);
     }
     if msgs.iter().any(|m| matches!(m, Msg::CloseMap)) {
+        msgs.extend(sitemap_view::leave(ui.ctx(), state, site_mem));
+        site_mem.stop_editing(ui.ctx());
         return msgs;
     }
     msgs.extend(sitemap_view::auto_scan::tell(state, tiles, site_mem));

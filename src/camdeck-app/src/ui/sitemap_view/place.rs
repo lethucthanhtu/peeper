@@ -10,6 +10,7 @@ use camdeck_sitemap::model::OwnerEdit;
 use eframe::egui::{self, Pos2, Rect, Role, Sense, Vec2};
 
 use super::ViewState;
+use super::camera_number::{self, Fact};
 use super::canvas::Frame;
 use super::markers::{Ctx, set_a11y, zoom};
 use crate::i18n::map::map2d_place as say;
@@ -86,8 +87,27 @@ pub(super) fn start(
     mem: &mut ViewState,
     view: &ViewKey,
     back: egui::Id,
+    msgs: &mut Vec<Msg>,
 ) {
+    save_number_draft(ctx, cx, mem, msgs);
     begin(ctx, cx, mem, view, back, None);
+}
+
+fn save_number_draft(ctx: &egui::Context, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<Msg>) {
+    let Some(edit) = mem.number_edit.as_ref() else {
+        return;
+    };
+    let can_save = cx
+        .site
+        .cameras
+        .get(&edit.view)
+        .is_some_and(|pose| cx.editable() && cx.on_map(&edit.view, pose))
+        && !(edit.fact == Fact::Reach
+            && cx.site.scale.label() == camdeck_geo::ConfidenceLabel::Low);
+    let name = cx.name(&edit.view.camera);
+    if let Some(msg) = camera_number::save_on_leave(ctx, mem, &name, can_save) {
+        msgs.push(Msg::Sitemap(msg));
+    }
 }
 
 fn begin(
@@ -98,6 +118,7 @@ fn begin(
     back: egui::Id,
     turn: Option<heading::Turn>,
 ) {
+    mem.end_number_edit(ctx);
     mem.selected = Some(view.clone());
     mem.placing = Some(Place {
         view: view.clone(),
@@ -118,6 +139,17 @@ fn begin(
     ctx.request_repaint();
 }
 
+/// Ends active placement before another editor takes Escape, keeping a completed heading's Undo.
+pub(super) fn end_for_number_editor(ctx: &egui::Context, mem: &mut ViewState) {
+    let Some(place) = mem.placing.take() else {
+        return;
+    };
+    placing(ctx, false);
+    if place.done.is_some() {
+        mem.placing = Some(place);
+    }
+}
+
 fn area(mem: &ViewState) -> Option<String> {
     mem.zone.as_ref().map(|z| z.area_id().to_owned())
 }
@@ -129,7 +161,7 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         return;
     };
     let ctx = ui.ctx().clone();
-    // Escape is the map's again unless placing is still on at the end of this frame.
+    // Release the placement hold while this frame decides whether Escape ends placement.
     placing(&ctx, false);
     let pass = ctx.cumulative_pass_nr();
     let hidden = pass > place.pass + 1;
@@ -154,7 +186,8 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         return;
     }
     let now = ui.input(|i| i.time);
-    if cx.state.sitemap.read_only || !cx.site.cameras.contains_key(&place.view) {
+    // An editable map is not enough: a new map may no longer hold the camera being placed.
+    if !cx.editable() || !cx.site.cameras.contains_key(&place.view) {
         place.failed.get_or_insert(now);
     }
     if let Some(since) = place.failed {

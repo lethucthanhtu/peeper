@@ -26,7 +26,7 @@ use crate::ui::theme;
 
 mod heading;
 mod placing;
-mod scanning;
+pub(super) mod scanning;
 mod ways_out;
 
 const YARD: &str = "Yard: Nothing links it to the other cameras yet";
@@ -62,8 +62,26 @@ struct Rig {
     shown: Rc<Cell<bool>>,
 }
 
+/// What a [`Rig`] draws.
+type Draw =
+    fn(&mut egui::Ui, &AppState, &mut Map2dState, &mut ViewState, &mut GridMemory) -> Vec<Msg>;
+
 impl Rig {
     fn new(state: AppState) -> Self {
+        Self::drawing(state, |ui, app, sketch, site, grid| {
+            crate::ui::map::show(ui, app, &NoTiles, sketch, site, grid)
+        })
+    }
+
+    /// The built map without the Map screen around it, which ends every change itself when a scan
+    /// starts: only the guards of the map are left.
+    fn map_alone(state: AppState) -> Self {
+        Self::drawing(state, |ui, app, _, site, _| {
+            super::show(ui, app, site, &super::empty_site())
+        })
+    }
+
+    fn drawing(state: AppState, draw: Draw) -> Self {
         let state = Rc::new(RefCell::new(state));
         let msgs = Rc::new(RefCell::new(Vec::new()));
         let shown = Rc::new(Cell::new(true));
@@ -83,8 +101,7 @@ impl Rig {
                     return;
                 }
                 let mut app = app.borrow_mut();
-                let sent =
-                    crate::ui::map::show(ui, &app, &NoTiles, &mut sketch, &mut site, &mut grid);
+                let sent = draw(ui, &app, &mut sketch, &mut site, &mut grid);
                 for m in &sent {
                     if let Msg::Sitemap(m) = m
                         && !matches!(m, SitemapMsg::MapShown(_))
@@ -111,11 +128,15 @@ impl Rig {
     fn placing_in(mut state: AppState) -> Self {
         live(&mut state, 0);
         let mut rig = Self::new(state);
-        rig.enter(YARD);
-        rig.enter(BY_HAND);
-        assert!(rig.is_placing());
-        rig.msgs.borrow_mut().clear();
+        rig.start_placing();
         rig
+    }
+
+    fn start_placing(&mut self) {
+        self.enter(YARD);
+        self.enter(BY_HAND);
+        assert!(self.is_placing());
+        self.msgs.borrow_mut().clear();
     }
 
     /// Focuses a button and presses Enter.

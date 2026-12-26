@@ -102,15 +102,15 @@ drawn by `ui/map/view/frame.rs`.
 | empty | `ui/map/view/cards/empty.rs`, `ui/map/view/frame.rs` (ground, legend and caption); words in `i18n/map/map2d.rs` | The scale bar: nothing is measured yet, so "Scale unknown, scale bar hidden" stands there. The cards "Allow cameras to turn" and "Before you scan", the buttons "Start scan" and "Place by hand", and the mockup's line about 5-15 seconds (the build words it differently). No turning-range wedge: no camera is on the map. See "Departures from the mockup" |
 | scanning | `ui/map/view/cards/scanning.rs`; over a saved map, `sitemap_view.rs` with `sitemap_view/turn_range.rs` | The card "Pictures per camera" (counts per camera), the time left, the footnote about announcements at most every 5 seconds, the words "you can close this panel", the growing map and the predicted map (S2). This frame has no saved map, so its canvas is empty and has no scale and no legend; the saved map that stays while a scan runs is pinned by tests, not drawn by this frame. No selected camera card: the side column holds only the progress card. There is no PTZ consent: ADR-0078 section 4 dropped that step. See "Departures from the mockup" |
 | scanning-ptz | `ui/map/view/cards/scanning.rs` | The mockup has no frame of a PTZ camera turning; compare the card and **Stop scan** against `map2d-scanning.png`. The card names the turning camera and has no bar, no counts per camera and no time left. The scan runs over a saved map, so the frame shows that map, view only, with its scale, its legend and the two turning ranges; the progress card is alone in the side column |
-| placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs`, `pane_side/facts.rs`, `pane_side/aim.rs` | Confirm and Change of **Field of view** and **Reach**; both rows show their value, source and confidence. No slice names them: see "Departures from the mockup". The header tools "Blind spots" (S6) and "Prediction" (S2). Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
+| placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs`, `pane_side/facts.rs`, `pane_side/aim.rs`, `sitemap_view/edit.rs` (the number field of Change) | The header tools "Blind spots" (S6) and "Prediction" (S2). Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
 | blind | `sitemap_view/pane_canvas.rs` | Coverage bar with its three figures, area tabs, "maybe hidden" (S6); only the spots the owner named carry a pill; the ones the build found keep a faint tint |
 | predict, predict-en, p-off | none | No prediction view (S2) |
 | correct | `ui/map/view/popover.rs`, `popover/side.rs`, `cards/why.rs`; words in `i18n/map/map2d_why.rs` | The popover opens at the camera, on the side that covers no camera or area name (when no side is free, on one that keeps it on the map). The "Why it matters" card shows only while the question is open. It sits above the camera's facts, wholly in view at 1440x900. See "Departures from the mockup" |
 | correct-done | `ui/map/view/toast.rs`, `undo_icon.rs`, `cards/why.rs` | The "What changes" card shows after the answer, in the same place. The two-line toast has Undo with an icon. See "Departures from the mockup" |
 | e-scan | the site map view over the kept map; `ui/map/view/cards/failed.rs` (banner and cards) | The count "Kept 8 of 22 frames" with its bar, the camera named in the banner, the rows per camera in "What happened", the partial map of the failed run, and the "Retry" card with its consent (ADR-0078 section 4 dropped that step; **Retry** is the banner button only). The map shown is the last saved one, and the card says so. Gate shows its white ring, as the mockup does. See "Departures from the mockup" |
 | e-scan-nomap | `ui/map/view/cards/failed.rs` | The mockup has no frame without a map; compare the banner and the retry against `map2d-e-scan.png` |
-| e-low | `ui/map/view/frame.rs` (legend and caption), `cards/low.rs`, `sitemap_view/pane_side/help.rs` (the two buttons of a camera in the tray or that the map is unsure of), `sitemap_view/place.rs`; words in `i18n/map/map2d_canvas.rs` and `map2d_place.rs` | Confirm and Change of **Field of view** and **Reach**, as in placed. The scale text says "Scale unknown, scale bar hidden". See "Departures from the mockup" |
-| e-low-tray | as e-low, with `ui/map/view/cards/tray.rs` | The mockup has no frame with cameras in the tray; compare the low-confidence card and the two buttons against `map2d-e-low.png` |
+| e-low | `ui/map/view/frame.rs` (legend and caption), `cards/low.rs`, `sitemap_view/pane_side/help.rs` (the two buttons of a camera in the tray or that the map is unsure of), `sitemap_view/place.rs`; the camera's facts as in placed; words in `i18n/map/map2d_canvas.rs` and `map2d_place.rs` | Confirm and Change of **Reach**: at a low scale the row says "Unsure", with no metres and neither button. **Field of view** has both, as in placed. The scale text says "Scale unknown, scale bar hidden". See "Departures from the mockup" |
+| e-low-tray | as e-low, with `ui/map/view/cards/tray.rs` | The mockup has no frame with cameras in the tray; compare the low-confidence card and the two buttons against `map2d-e-low.png`. Garden is unplaced, so it has no fact rows at all; unlike `e-low`, no **Reach** row or Confirm/Change actions are shown |
 | e-off | none | No offline state; the result only counts cameras skipped offline (S1, S3) |
 | e-stale | none | No stale-map state: the Map screen never reads the age of the map (S3) |
 
@@ -162,12 +162,14 @@ The build says or draws these differently from the mockup on purpose.
 - **The summary stays above the camera in `e-low`, `correct` and `correct-done`.** The mockup
   leaves it out of these three. The counts are still true at a low scale and while a camera is
   corrected.
-- **Field of view and Reach have no Confirm or Change.** ADR-0078 (line 168) asks for both on every
-  fact, and so does M2D-04, which belongs to S1. The app stores no owner answer for either: the
-  field of view comes from the camera, a table or a default, and reach is computed from the other
-  facts. In the slice table, S3 covers the lens field of view, which is a better measured value and
-  not an owner's answer. The owner accepted this on 2026-12-24: Confirm and Change for these two
-  come in a later slice of their own.
+- **Reach has no Confirm or Change on a map of unknown scale.** Field of view has both on every
+  map, and so does Reach when the scale is known; Confirm goes away once the source is Owner. Confirm
+  stores the full-precision value behind the rounded value shown.
+  Change opens a labelled number field below the camera facts, before Area and Known distance:
+  20 to 130 degrees for Field of view, 3 to 30 metres for Reach. A value that is not a number or is
+  out of range stores nothing; the field says which range is allowed. At a low scale there are no
+  metres to confirm, so Reach says "Unsure"
+  and has neither button (`e-low`, `e-low-tray`).
 - **The Garden marker says "Fair" in `e-low`, not "Low".** The pill says how sure the place is, and
   the place is Fair in the mockup's own card too. The rough field of view and reach show in their
   rows and in the dashed cone.

@@ -68,8 +68,11 @@ pub(super) fn show(
 
 /// Above the facts of the open camera, so that it is in view: why inside or outside matters while
 /// that is asked, and what the owner's answer changed for as long as it can be undone. Nothing at
-/// any other time, nor for a camera in the tray.
+/// any other time, nor for a camera in the tray, nor while the map cannot be changed.
 fn why_card(ui: &mut egui::Ui, cx: &markers::Ctx<'_>, mem: &ViewState) {
+    if !cx.editable() {
+        return;
+    }
     let Some((view, pose)) = facts::open_camera(cx, mem) else {
         return;
     };

@@ -168,3 +168,33 @@ fn escape_is_the_map_s_again_and_keeps_the_heading() {
     assert_eq!(rig.closes(), 1);
     assert_eq!(held(&rig), set);
 }
+
+#[test]
+fn opening_a_number_editor_keeps_a_finished_heading_undo() {
+    let mut rig = saved_in(a_map());
+    let set = held(&rig);
+    assert!(line_up(&rig));
+
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Change field of view of Gate")
+        .scroll_to_me();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Change field of view of Gate")
+        .click();
+    rig.harness.run();
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::TextInput, "Field of view for Gate")
+            .is_some()
+    );
+    assert!(
+        line_up(&rig),
+        "the finished heading still has an Undo toast"
+    );
+
+    rig.enter(UNDO);
+    assert_eq!(heading_undos(&rig), 1);
+    assert_eq!(held(&rig), (set.0 - 5.0, Source::Default));
+    assert!(!line_up(&rig));
+}

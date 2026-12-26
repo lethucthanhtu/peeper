@@ -15,6 +15,8 @@ pub(super) fn show(
 ) -> Vec<Msg> {
     let area = ui.available_rect_before_wrap();
     let mut msgs = markers::canvas(ui, cx, mem, stories);
-    msgs.extend(mem.correct.show(ui, area, cx.site, &|k| cx.name(k)));
+    if cx.editable() {
+        msgs.extend(mem.correct.show(ui, area, cx.site, &|k| cx.name(k)));
+    }
     msgs
 }

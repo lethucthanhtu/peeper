@@ -142,9 +142,10 @@ fn escape_right_after_placing_still_answers_an_open_forget_question() {
 fn a_sweep_ends_placing_and_leaves_escape_to_the_map() {
     let mut rig = Rig::placing();
     crate::ui::sitemap_view::shots::sweep::start(&mut rig.state.borrow_mut(), dev(0));
-    rig.harness.run();
+    rig.harness.step();
     assert!(!rig.is_placing());
-    rig.press(Key::Escape);
+    rig.harness.key_press(Key::Escape);
+    rig.harness.step();
     assert_eq!(rig.closes(), 1);
     assert!(rig.edits().is_empty());
 }

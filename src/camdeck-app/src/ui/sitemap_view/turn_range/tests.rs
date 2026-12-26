@@ -261,6 +261,31 @@ fn a_measured_heading_near_north_keeps_the_hatch() {
 }
 
 #[test]
+fn a_default_heading_keeps_the_wedge_level_hatch() {
+    // The default is not a transit guess, so the certain turning range remains useful.
+    assert!(hatched(with_heading(2.0, 4.0, Source::Default)) > 3);
+}
+
+#[test]
+fn a_default_heading_of_a_camera_other_than_the_origin_leaves_the_hatch_out() {
+    // Only the origin camera defines the map's axes; any other default heading is a guess.
+    let not_origin = |source: Source| {
+        let mut state = with_heading(2.0, 4.0, source);
+        let site = state.sitemap.site.as_mut().expect("a built map");
+        assert_eq!(site.origin.camera, key(0), "Gate starts as the origin");
+        site.origin.camera = key(1);
+        state
+    };
+    assert!(
+        hatched(not_origin(Source::OwnerSet)) > 3,
+        "the same camera with a known heading keeps its hatch"
+    );
+    let state = not_origin(Source::Default);
+    assert_eq!(drawn(state.clone()).len(), 1, "still drawn");
+    assert_eq!(hatched(state), 0);
+}
+
+#[test]
 fn a_camera_still_to_be_placed_has_no_wedge() {
     let mut state = crate::ui::sitemap_view::tests::state_with_unlinked_map(3);
     turns(&mut state, 1);
