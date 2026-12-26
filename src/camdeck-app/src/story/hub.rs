@@ -309,6 +309,21 @@ impl Hub {
     pub(super) fn held_hists(&self) -> usize {
         self.cams.values().map(|c| c.hists.len()).sum()
     }
+
+    #[cfg(test)]
+    pub(crate) fn learned_zone_count(&self) -> usize {
+        self.engine
+            .zones()
+            .export()
+            .values()
+            .map(Vec::len)
+            .sum()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tracked_track_count(&self) -> usize {
+        self.cams.values().map(|cam| cam.tracker.len()).sum()
+    }
 }
 
 fn expiry_in(now: Instant, at: Instant) -> Option<Duration> {
@@ -385,6 +400,53 @@ mod retention_tests {
 
         assert!(hub.camera_keys().any(|camera| camera == &key));
         assert_eq!(hub.held_hists(), 0);
+    }
+
+    #[test]
+    fn an_ended_tracks_appearance_expires_from_its_capture_time() {
+        let _turn = serial();
+        let id = DeviceId::lan("gate");
+        let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+        state.settings.detection.story_appearance = true;
+        let mut hub = Hub::default();
+        let captured = Instant::now();
+        let mut first = feed_of(&[person_at(0.2)]);
+        first.seen[0].hist = Some(hist(0));
+        hub.feed(&state, &id, first, captured);
+        let mut second = feed_of(&[person_at(0.2)]);
+        second.seen[0].hist = Some(hist(255));
+        hub.feed(&state, &id, second, captured + Duration::from_millis(250));
+        let track = hub
+            .cams
+            .get(&key_of(&state, &id))
+            .and_then(|cam| cam.tracker.ids().next())
+            .expect("the second frame confirms a track");
+
+        hub.feed(
+            &state,
+            &id,
+            feed_of(&[]),
+            captured + Duration::from_millis(250) + camdeck_sitemap::tracker::MAX_AGE
+                + Duration::from_millis(1),
+        );
+        assert!(
+            hub.engine.appearance_mut().get(track).is_some(),
+            "ending a track transfers its last captured histogram"
+        );
+
+        let before_expiry = captured + Duration::from_millis(250) + RETENTION - Duration::from_secs(1);
+        let wake = hub
+            .engine
+            .next_expiry(before_expiry)
+            .expect("the retained appearance has a deadline");
+        assert!(wake > Duration::from_millis(1) && wake <= Duration::from_secs(1));
+        assert_eq!(wake, Duration::from_secs(1));
+
+        hub.tick(&state, captured + Duration::from_millis(250) + RETENTION);
+        assert!(
+            hub.engine.appearance_mut().get(track).is_none(),
+            "the histogram expires 600 seconds after capture, not after track end"
+        );
     }
 
     #[test]
@@ -479,7 +541,7 @@ mod retention_tests {
         let mut hub = Hub::default();
         let start = Instant::now() - RETENTION - Duration::from_secs(1);
         let target = &ids[1];
-        for frame in 0..8 {
+        for frame in 0..=2399u64 {
             hub.feed(
                 &state,
                 target,
@@ -488,7 +550,7 @@ mod retention_tests {
             );
         }
         let story_at = start + RETENTION - Duration::from_millis(500);
-        add_story(&mut hub, &state, &ids[0], story_at);
+        let candidate_story = add_story(&mut hub, &state, &ids[0], story_at);
         let key = key_of(&state, target);
         let zones_before = hub
             .engine
@@ -498,6 +560,7 @@ mod retention_tests {
                 view: View::Home,
             })
             .len();
+        let transit_before = hub.engine.transit().stats();
         hub.feed(
             &state,
             target,
@@ -511,20 +574,63 @@ mod retention_tests {
             start + RETENTION + Duration::from_millis(250),
         );
         assert_eq!(hub.stories().iter().filter(|story| story.linked).count(), 0);
+        assert!(
+            hub.stories()
+                .iter()
+                .any(|story| story.id == candidate_story && !story.linked),
+            "the second camera's candidate story remains open"
+        );
         assert_eq!(
             hub.engine
                 .zones()
                 .zones(&camdeck_sitemap::ViewKey {
-                    camera: key,
+                    camera: key.clone(),
                     view: View::Home,
                 })
                 .len(),
             zones_before,
             "a retention cut does not create another entry zone"
         );
+        assert_eq!(
+            hub.engine.transit().stats(),
+            transit_before,
+            "a retention successor does not teach a transit"
+        );
 
-        // Normal arrivals are covered by StoryEngine's existing single-candidate link test;
-        // this integration test isolates the retention-only successor path.
+        hub.feed(
+            &state,
+            target,
+            feed_of(&[person_at(0.8)]),
+            start + RETENTION + Duration::from_millis(500),
+        );
+        hub.feed(
+            &state,
+            target,
+            feed_of(&[person_at(0.8)]),
+            start + RETENTION + Duration::from_millis(750),
+        );
+
+        assert!(
+            hub.engine
+                .zones()
+                .zones(&camdeck_sitemap::ViewKey {
+                    camera: key.clone(),
+                    view: View::Home,
+                })
+                .len()
+                > zones_before,
+            "a new person creates an entry zone"
+        );
+        assert!(
+            hub.stories()
+                .iter()
+                .any(|story| story.id == candidate_story && story.linked),
+            "a real arrival links to the open candidate story"
+        );
+        assert!(
+            hub.engine.transit().stats().len() > transit_before.len(),
+            "a real arrival teaches a transit"
+        );
     }
 
     #[test]
