@@ -409,4 +409,49 @@ mod tests {
             Target::Camera { camera: candidate_camera, .. } if candidate_camera == &camera
         )));
     }
+
+    #[test]
+    fn same_view_ready_zones_merge_and_learning_does_not_override_ready_values() {
+        let camera = CameraKey("yard".into());
+        let mut groups = Vec::new();
+        add_ready_candidate(
+            &mut groups,
+            0,
+            camera.clone(),
+            View::Home,
+            ZoneId(2),
+            0.35,
+            PairState::Ready {
+                window_s: (8.0, 12.0),
+                overdue_after_s: 18.0,
+                share: 0.35,
+            },
+        );
+        add_ready_candidate(
+            &mut groups,
+            1,
+            camera.clone(),
+            View::Home,
+            ZoneId(3),
+            0.45,
+            PairState::Ready {
+                window_s: (10.0, 15.0),
+                overdue_after_s: 18.0,
+                share: 0.45,
+            },
+        );
+        add_ready_candidate(
+            &mut groups,
+            2,
+            camera,
+            View::Home,
+            ZoneId(4),
+            0.9,
+            PairState::Learning { k: 19, n: 20 },
+        );
+        assert_eq!(groups.len(), 1);
+        assert!((groups[0].share - 0.8).abs() < 1e-6);
+        assert_eq!(groups[0].strongest_zone, ZoneId(3));
+        assert_eq!(groups[0].window, Some((8, 15)));
+    }
 }

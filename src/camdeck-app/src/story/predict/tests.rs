@@ -141,6 +141,59 @@ fn chips_keep_share_order_and_never_exceed_three() {
 }
 
 #[test]
+fn unresolved_first_candidate_does_not_consume_a_story_chip_slot() {
+    let candidates = vec![
+        camdeck_sitemap::story::RankedNode {
+            node: Node::Zone(ZoneId(999_999)),
+            share: 0.9,
+            band: Likelihood::Likely,
+        },
+        camdeck_sitemap::story::RankedNode {
+            node: Node::LeftSite,
+            share: 0.4,
+            band: Likelihood::Possible,
+        },
+        camdeck_sitemap::story::RankedNode {
+            node: Node::Indoors,
+            share: 0.3,
+            band: Likelihood::Possible,
+        },
+        camdeck_sitemap::story::RankedNode {
+            node: Node::StandingStill,
+            share: 0.2,
+            band: Likelihood::Possible,
+        },
+    ];
+    let story = Story {
+        id: StoryId::new(4),
+        class: Class::Person,
+        linked: false,
+        from: CameraKey("gate".into()),
+        toward: None,
+        state: StoryState::Expected { window_s: (8, 15) },
+        elapsed_s: 5.0,
+        top: candidates.clone(),
+        candidates,
+    };
+    let chips = chips::story_prediction(
+        &story,
+        &Hub::default(),
+        &[],
+        &Default::default(),
+        &|_, _| true,
+    )
+    .chips;
+    assert_eq!(chips.len(), 3);
+    assert_eq!(
+        chips
+            .iter()
+            .map(|chip| chip.target.clone())
+            .collect::<Vec<_>>(),
+        [Target::LeftSite, Target::Indoors, Target::StandingStill]
+    );
+}
+
+#[test]
 fn learning_candidates_sort_by_count_then_zone_and_fill_only_open_slots() {
     let routes = vec![(ZoneId(4), 7, 20), (ZoneId(2), 7, 20), (ZoneId(3), 9, 20)];
     assert!(
