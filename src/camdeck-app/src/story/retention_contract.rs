@@ -69,3 +69,20 @@ fn a_silent_camera_keeps_history_until_track_retention_expires() {
     assert!(!has_track(&hub, &state, at_expiry));
     assert_eq!(hub.held_hists(), 0);
 }
+
+#[test]
+fn removing_a_camera_drops_its_track_on_the_next_tick() {
+    let _turn = serial();
+    let (mut state, id, mut hub, last_tracked) = confirmed_track();
+    assert!(has_track(&hub, &state, last_tracked));
+
+    state.cameras.retain(|camera| camera.id != id);
+    hub.tick(&state, last_tracked + Duration::from_millis(1));
+
+    assert!(!has_track(
+        &hub,
+        &state,
+        last_tracked + Duration::from_millis(1)
+    ));
+    assert_eq!(hub.held_hists(), 0);
+}
