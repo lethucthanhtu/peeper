@@ -1,6 +1,6 @@
 //! Settings, Detection tab: the "Tracking story" switch (ADR-0064).
 //!
-//! One row bound to `detection.story_tracking` (off by default). It persists the same way as the
+//! One row bound to `detection.story_tracking` (on for fresh installs only). It persists the same way as the
 //! rest of the Detection tab: a changed copy of the detection config goes out as
 //! [`Msg::SetDetectionConfig`], and the story hub follows the saved value on its next poll.
 

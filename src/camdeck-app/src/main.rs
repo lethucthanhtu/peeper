@@ -86,9 +86,16 @@ fn main() -> ExitCode {
 
     // 3. Logging (the level from config is read cheaply before the store is shared).
     let store = ConfigStore::new(dir.clone());
+    let story_defaults_error = store.enable_story_tracking_for_fresh_install().err();
     let loaded = store.load_config();
     i18n::sync_lang(loaded.value.ui.language);
     let _log = logging::init(&dir, loaded.value.log_level.as_deref());
+    if let Some(error) = story_defaults_error {
+        tracing::warn!(
+            error = %error,
+            "could not enable tracking-story defaults for a fresh install; leaving them off"
+        );
+    }
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         minimized = args.minimized,
