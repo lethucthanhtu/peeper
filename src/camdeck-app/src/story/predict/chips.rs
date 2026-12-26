@@ -12,7 +12,7 @@ struct ZoneGroup {
     share: f32,
     strongest_share: f32,
     strongest_zone: ZoneId,
-    window: (u32, u32),
+    window: Option<(u32, u32)>,
 }
 
 struct ResolvedCandidate {
@@ -95,14 +95,15 @@ fn resolve_candidates(story: &Story, exit: Option<ZoneId>, hub: &Hub) -> Vec<Res
         };
         if let (Node::Zone(zone), Target::Camera { camera, view }) = (top.node, &target) {
             let Some(exit) = exit else {
-                resolved.push(ResolvedCandidate {
+                add_zone_group(
+                    &mut zones,
                     order,
-                    node: top.node,
-                    share: top.share,
-                    band: top.band,
-                    target,
-                    window_s: None,
-                });
+                    camera.clone(),
+                    *view,
+                    zone,
+                    top.share,
+                    None,
+                );
                 continue;
             };
             let pair_state = hub.engine().transit().state(exit, zone);
@@ -139,7 +140,7 @@ fn resolve_candidates(story: &Story, exit: Option<ZoneId>, hub: &Hub) -> Vec<Res
                 camera: group.camera,
                 view: group.view,
             },
-            window_s: Some(group.window),
+            window_s: group.window,
         });
     }
     rank_resolved(&mut resolved);
@@ -175,7 +176,7 @@ fn resolved_chip(
         Node::Zone(entry)
             if matches!(
                 story.state,
-                StoryState::Expected { .. } | StoryState::Learning { .. } | StoryState::Overdue
+                StoryState::Expected { .. } | StoryState::Overdue
             ) =>
         {
             if story.state == StoryState::Overdue {
@@ -191,13 +192,10 @@ fn resolved_chip(
     } else {
         window_s
             .filter(|_| matches!(story.state, StoryState::Expected { .. }))
-            .map_or_else(
-                || assessment(story, node, exit, hub, share),
-                |window_s| Assessment::Ready {
-                    percent: (share * 100.0).round() as u32,
-                    window_s,
-                },
-            )
+            .map_or(Assessment::NoWindow, |window_s| Assessment::Ready {
+                percent: (share * 100.0).round() as u32,
+                window_s,
+            })
     };
     Chip {
         target,
@@ -270,7 +268,26 @@ fn add_ready_candidate(
     let PairState::Ready { window_s, .. } = pair_state else {
         return;
     };
-    let window = rounded_window(window_s);
+    add_zone_group(
+        groups,
+        order,
+        camera,
+        view,
+        zone,
+        share,
+        Some(rounded_window(window_s)),
+    );
+}
+
+fn add_zone_group(
+    groups: &mut Vec<ZoneGroup>,
+    order: usize,
+    camera: CameraKey,
+    view: View,
+    zone: ZoneId,
+    share: f32,
+    window: Option<(u32, u32)>,
+) {
     if let Some(group) = groups
         .iter_mut()
         .find(|group| group.camera == camera && group.view == view)
@@ -280,7 +297,10 @@ fn add_ready_candidate(
             group.strongest_share = share;
             group.strongest_zone = zone;
         }
-        group.window = (group.window.0.min(window.0), group.window.1.max(window.1));
+        group.window = match (group.window, window) {
+            (Some((old_lo, old_hi)), Some((lo, hi))) => Some((old_lo.min(lo), old_hi.max(hi))),
+            _ => None,
+        };
     } else {
         groups.push(ZoneGroup {
             order,
@@ -333,31 +353,75 @@ fn target(node: Node, from: &CameraKey, hub: &Hub) -> Option<Target> {
     }
 }
 
-pub(super) fn assessment(
-    story: &Story,
-    node: Node,
-    exit: Option<ZoneId>,
-    hub: &Hub,
-    share: f32,
-) -> Assessment {
-    let Some(exit) = exit else {
-        return Assessment::NoWindow;
-    };
-    let Node::Zone(zone) = node else {
-        return Assessment::NoWindow;
-    };
-    match (story.state, hub.engine().transit().state(exit, zone)) {
-        (StoryState::Expected { .. }, PairState::Ready { window_s, .. }) => Assessment::Ready {
-            percent: (share * 100.0).round() as u32,
-            window_s: rounded_window(window_s),
-        },
-        _ => Assessment::NoWindow,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_zone_candidates_merge_when_exit_is_missing() {
+        let _turn = crate::story::tests::serial();
+        let (state, _, hub, _) = crate::story::tests::trained_open_story();
+        let mut story = hub
+            .stories()
+            .iter()
+            .find(|story| matches!(story.state, StoryState::Expected { .. }))
+            .expect("training leaves an expected story")
+            .clone();
+        story.id = camdeck_sitemap::StoryId::new(u64::MAX);
+        let view = story
+            .candidates
+            .iter()
+            .find_map(|candidate| match candidate.node {
+                Node::Zone(zone) => hub.engine().zones().view_of(zone),
+                _ => None,
+            })
+            .expect("the story has a camera destination");
+        let zone = story
+            .candidates
+            .iter()
+            .find_map(|candidate| match candidate.node {
+                Node::Zone(zone) => Some(zone),
+                _ => None,
+            })
+            .expect("the story has a destination zone");
+        story.candidates = vec![
+            camdeck_sitemap::story::RankedNode {
+                node: Node::Zone(zone),
+                share: 0.25,
+                band: Likelihood::Possible,
+            },
+            camdeck_sitemap::story::RankedNode {
+                node: Node::Zone(zone),
+                share: 0.30,
+                band: Likelihood::Possible,
+            },
+        ];
+        let camera = view.camera.clone();
+
+        let prediction = story_prediction(&story, &hub, &[], &state.sitemap.poses, &|_| true);
+        let camera_chips: Vec<_> = prediction
+            .chips
+            .iter()
+            .filter(|chip| {
+                matches!(
+                    &chip.target,
+                    Target::Camera { camera: target, .. } if target == &camera
+                )
+            })
+            .collect();
+
+        assert_eq!(camera_chips.len(), 1);
+        assert_eq!(camera_chips[0].band, Some(Likelihood::Likely));
+        assert_eq!(camera_chips[0].assessment, Assessment::NoWindow);
+        assert_eq!(
+            camera_chips[0].geometry,
+            Geometry::AtDestination {
+                camera,
+                reason: GeometryReason::ExitUnplaced,
+                about: story.from,
+            }
+        );
+    }
 
     #[test]
     fn learning_pair_does_not_change_ready_group_share_or_zone() {
@@ -483,6 +547,35 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert!((groups[0].share - 0.8).abs() < 1e-6);
         assert_eq!(groups[0].strongest_zone, ZoneId(3));
-        assert_eq!(groups[0].window, (8, 15));
+        assert_eq!(groups[0].window, Some((8, 15)));
+    }
+
+    #[test]
+    fn same_view_zones_without_windows_merge_their_shares() {
+        let camera = CameraKey("yard".into());
+        let mut groups = Vec::new();
+        add_zone_group(
+            &mut groups,
+            0,
+            camera.clone(),
+            View::Home,
+            ZoneId(2),
+            0.25,
+            None,
+        );
+        add_zone_group(
+            &mut groups,
+            1,
+            camera.clone(),
+            View::Home,
+            ZoneId(3),
+            0.30,
+            None,
+        );
+
+        assert_eq!(groups.len(), 1);
+        assert!((groups[0].share - 0.55).abs() < 1e-6);
+        assert_eq!(groups[0].strongest_zone, ZoneId(3));
+        assert_eq!(groups[0].window, None);
     }
 }
