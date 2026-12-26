@@ -823,7 +823,7 @@ mod tests {
     }
 
     #[test]
-    fn tracking_off_then_on_discards_a_frame_already_in_flight() {
+    fn tracking_off_then_on_discards_a_story_frame_already_in_flight() {
         let pool = BufPool::new(4);
         let (started, in_flight) = sync_channel(1);
         let mut d = Detector::spawn(Box::new(move || {
