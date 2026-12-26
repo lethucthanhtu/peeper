@@ -535,6 +535,30 @@ impl DetectUi {
         frame: DecodedFrame,
         view: DetectView,
     ) -> bool {
+        self.offer_in_inner(cfg, eco, id, frame, view, None)
+    }
+
+    pub(crate) fn offer_in_with_wakeup(
+        &mut self,
+        cfg: &DetectionConfig,
+        eco: bool,
+        id: &DeviceId,
+        frame: DecodedFrame,
+        view: DetectView,
+        ctx: &egui::Context,
+    ) -> bool {
+        self.offer_in_inner(cfg, eco, id, frame, view, Some(ctx))
+    }
+
+    fn offer_in_inner(
+        &mut self,
+        cfg: &DetectionConfig,
+        eco: bool,
+        id: &DeviceId,
+        frame: DecodedFrame,
+        view: DetectView,
+        wakeup_ctx: Option<&egui::Context>,
+    ) -> bool {
         self.eco = eco;
         let mode = mode_of(cfg, id);
         if mode == DetectMode::Off || !active(cfg) {
@@ -591,6 +615,10 @@ impl DetectUi {
         let Some(d) = &mut self.detector else {
             return false;
         };
+        if let Some(ctx) = wakeup_ctx {
+            let ctx = ctx.clone();
+            d.set_wakeup(std::sync::Arc::new(move || ctx.request_repaint()));
+        }
         d.set_story_tracking(cfg.story_tracking);
         let scope = Scope {
             area: view.area,
@@ -607,6 +635,14 @@ impl DetectUi {
     #[cfg(test)]
     pub(crate) fn settle_moves(&self, id: &DeviceId) -> Option<u64> {
         self.moves.get(id).map(|s| s.moves)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push_outcome_for_test(&self, outcome: crate::detect::worker::Outcome) {
+        self.detector
+            .as_ref()
+            .expect("test outcome needs an installed detector")
+            .push_outcome_for_test(outcome);
     }
 
     /// Warns once when detection is on but cannot work. Model and worker start failures are
@@ -1437,6 +1473,51 @@ mod tests {
         let mut d = clock.ui();
         d.detector = Some(Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap());
         (d, st, id)
+    }
+
+    #[test]
+    fn first_offered_frame_has_a_story_wakeup_before_worker_submission() {
+        let (mut st, id) = state_with(motion(), true);
+        st.settings.detection.story_tracking = true;
+        let clock = Clock::default();
+        let mut d = clock.ui();
+        let ctx = egui::Context::default();
+        let delays = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = std::sync::Arc::clone(&delays);
+        ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
+
+        assert!(d.offer_in_with_wakeup(
+            &st.settings.detection,
+            st.settings.eco,
+            &id,
+            test_frame(),
+            DetectView::default(),
+            &ctx,
+        ));
+        d.detector
+            .as_ref()
+            .expect("first offered frame starts the worker")
+            .push_outcome_for_test(crate::detect::worker::Outcome {
+                id,
+                at: Instant::now(),
+                mode: DetectMode::Motion,
+                detections: Vec::new(),
+                preview: None,
+                scene_jump: false,
+                story: Some(crate::story::tests::feed_of(&[
+                    crate::story::tests::person_at(0.2),
+                ])),
+            });
+
+        assert!(
+            delays
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|delay| *delay <= Duration::from_millis(1)),
+            "a queued story wakes the UI without waiting for another poll"
+        );
+        d.shutdown();
     }
 
     #[test]

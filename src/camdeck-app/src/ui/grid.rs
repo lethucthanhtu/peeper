@@ -281,7 +281,7 @@ pub(crate) fn background(
             && !hidden.contains(&cam.id);
         mem.set_visible(tiles, &cam.id, keep);
         if keep {
-            feed_detection(state, tiles, mem, &cam.id);
+            feed_detection(state, tiles, mem, &cam.id, ctx);
         }
     }
     mem.detect.poll(state, ctx)
@@ -307,7 +307,7 @@ pub(crate) fn background_detect(
             && vis.get(&cam.id).copied().unwrap_or(false)
             && !hidden.contains(&cam.id);
         if keep {
-            feed_detection(state, tiles, mem, &cam.id);
+            feed_detection(state, tiles, mem, &cam.id, ctx);
         }
     }
     mem.detect.poll(state, ctx)
@@ -317,7 +317,13 @@ pub(crate) fn background_detect(
 /// `show_with` does not run then, so nothing else puts a zoomed tile's decoder back on the full
 /// frame: do it here (ADR-0053), and drop any cropped frame still in flight, since detection on
 /// a crop misses motion outside it and puts the boxes in the wrong place.
-fn feed_detection(state: &AppState, tiles: &dyn TileSource, mem: &mut GridMemory, id: &DeviceId) {
+fn feed_detection(
+    state: &AppState,
+    tiles: &dyn TileSource,
+    mem: &mut GridMemory,
+    id: &DeviceId,
+    ctx: &egui::Context,
+) {
     if let Some((crop, sharp)) = mem.crops.get_mut(id).and_then(|dc| dc.full_frame()) {
         tiles.set_zoom_crop(id, crop, sharp);
     }
@@ -325,8 +331,14 @@ fn feed_detection(state: &AppState, tiles: &dyn TileSource, mem: &mut GridMemory
         && f.crop.is_full()
     {
         let view = state.detect_view(id);
-        mem.detect
-            .offer_in(&state.settings.detection, state.settings.eco, id, f, view);
+        mem.detect.offer_in_with_wakeup(
+            &state.settings.detection,
+            state.settings.eco,
+            id,
+            f,
+            view,
+            ctx,
+        );
     }
 }
 
@@ -1203,6 +1215,46 @@ pub(crate) mod tests {
             Some(7),
             "the frame went in with `state.detect_view`, not a default view"
         );
+    }
+
+    #[test]
+    fn a_grid_frame_offer_installs_its_story_wakeup_before_submission() {
+        let (mut st, watched, _) = eco_state();
+        st.settings.eco = false;
+        st.settings.detection.story_tracking = true;
+        let tiles = Rec {
+            frames: true,
+            ..Rec::default()
+        };
+        let mut mem = GridMemory::default();
+        let ctx = egui::Context::default();
+        let delays = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = std::sync::Arc::clone(&delays);
+        ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
+
+        feed_detection(&st, &tiles, &mut mem, &watched, &ctx);
+        mem.detect
+            .push_outcome_for_test(crate::detect::worker::Outcome {
+                id: watched,
+                at: Instant::now(),
+                mode: camdeck_config::model::DetectMode::Objects,
+                detections: Vec::new(),
+                preview: None,
+                scene_jump: false,
+                story: Some(crate::story::tests::feed_of(&[
+                    crate::story::tests::person_at(0.2),
+                ])),
+            });
+
+        assert!(
+            delays
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|delay| *delay <= Duration::from_millis(1)),
+            "queued story data wakes the UI without another frame or poll"
+        );
+        mem.detect.shutdown();
     }
 
     /// A decode crop that is on: the tile zoomed 3x, past the debounce.

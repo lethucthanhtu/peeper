@@ -33,12 +33,19 @@ fn poll_feeds_pending_story_at_worker_time_and_schedules_its_expiry() {
             detections: Vec::new(),
             preview: None,
             scene_jump: false,
-            story: Some(crate::story::Feed::default()),
+            story: Some(crate::story::tests::feed_of(&[
+                crate::story::tests::person_at(0.2),
+            ])),
         });
+    let schedule_ctx = egui::Context::default();
+    let scheduled = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = std::sync::Arc::clone(&scheduled);
+    schedule_ctx
+        .set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
 
-    detect.poll(&state, &ctx);
+    detect.poll(&state, &schedule_ctx);
 
-    let delay = delays
+    let delay = scheduled
         .lock()
         .unwrap()
         .iter()
@@ -166,7 +173,10 @@ fn poll_ticks_at_real_time_after_feeding_worker_outcomes() {
         .find(|story| story.id == live_story)
         .expect("the later story remains open")
         .elapsed_s;
-    assert!(elapsed_after >= elapsed_before, "elapsed time never regresses");
+    assert!(
+        elapsed_after >= elapsed_before,
+        "elapsed time never regresses"
+    );
     let next = detect
         .story()
         .next_expiry(now)
@@ -175,7 +185,13 @@ fn poll_ticks_at_real_time_after_feeding_worker_outcomes() {
         next > Duration::from_secs(500) && next <= camdeck_sitemap::RETENTION,
         "poll schedules the later story, not the already-due one: {next:?}"
     );
-    assert!(delays.lock().unwrap().iter().any(|delay| *delay > Duration::from_secs(500)));
+    assert!(
+        delays
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|delay| *delay > Duration::from_secs(500))
+    );
     detect.shutdown();
 }
 
@@ -238,8 +254,11 @@ fn tracking_off_then_on_drops_a_queued_story_payload() {
     detect.detector =
         Some(Detector::spawn(file_loader(device, None)).expect("detector worker starts"));
     detect.device = device;
-    detect.detector.as_ref().unwrap().push_outcome_for_test(
-        crate::detect::worker::Outcome {
+    detect
+        .detector
+        .as_ref()
+        .unwrap()
+        .push_outcome_for_test(crate::detect::worker::Outcome {
             id,
             at: Instant::now(),
             mode: DetectMode::Objects,
@@ -247,8 +266,7 @@ fn tracking_off_then_on_drops_a_queued_story_payload() {
             preview: None,
             scene_jump: false,
             story: Some(crate::story::Feed::default()),
-        },
-    );
+        });
 
     state.settings.detection.story_tracking = false;
     detect.poll(&state, &egui::Context::default());

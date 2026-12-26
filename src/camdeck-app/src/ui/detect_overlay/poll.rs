@@ -10,7 +10,6 @@ impl DetectUi {
         self.eco = state.settings.eco;
         self.note_settings(state);
         self.sync_story_tracking(cfg.story_tracking);
-        self.install_story_wakeup(ctx);
         if !active(cfg) {
             self.detector = None;
             self.spawn_failed = false;
@@ -24,6 +23,7 @@ impl DetectUi {
         }
         self.sync_device(cfg);
         self.sync_story_tracking(cfg.story_tracking);
+        self.install_story_wakeup(ctx);
         let pending_story_expiry = self.expire_pending_story(Instant::now());
         let analysed = self.analysed();
         if let Some((seen, at)) = &mut self.progress
