@@ -1737,7 +1737,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         // --- lane mapp0b ---
         Key::SettingsStoryTrackingHint => {
-            "Follows people across cameras. Peeper may also compare clothing colours to tell people apart. Tracks and colours stay in memory only and are wiped after 10 minutes. The map keeps only counts of how people walk between cameras, on this PC, until you turn this off."
+            "Follows people, vehicles and animals between cameras. For people only, it may compare colours from the whole box around each person, not just clothing. Tracks and colours stay in memory only. Their 10-minute expiry is checked during camera updates; colours are also checked while Map or Story is open. On this PC, learned.json keeps counts, camera entry and exit areas, travel times between cameras, height summaries, and where people leave, until you turn this off."
         }
         Key::SettingsMapAutoScan => "Auto-turn to scan",
         Key::SettingsMapAutoScanHint => {

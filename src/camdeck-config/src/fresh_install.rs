@@ -98,8 +98,14 @@ mod tests {
     fn corrupt_and_newer_config_remain_off() {
         let (_temp, store) = config_store();
         std::fs::create_dir_all(store.data_dir().root()).unwrap();
-        std::fs::write(store.data_dir().config(), "not = [toml").unwrap();
+        let corrupt = b"not = [toml";
+        std::fs::write(store.data_dir().config(), corrupt).unwrap();
         store.seed_fresh_install_defaults().unwrap();
+        assert_eq!(
+            std::fs::read(store.data_dir().config()).unwrap(),
+            corrupt,
+            "seeding must preserve the user's corrupt config before it is loaded"
+        );
         assert_story_off(&store.load_config().value);
         store.seed_fresh_install_defaults().unwrap();
         assert_story_off(&store.load_config().value);
@@ -124,7 +130,10 @@ mod tests {
         std::fs::create_dir_all(store.data_dir().root()).unwrap();
         std::fs::create_dir(store.data_dir().config()).unwrap();
         store.seed_fresh_install_defaults().unwrap();
-        assert!(store.load_config().read_only);
+        let loaded = store.load_config();
+        assert!(loaded.read_only);
+        assert_story_off(&loaded.value);
+        assert!(store.data_dir().config().is_dir());
     }
 
     #[test]
@@ -175,6 +184,7 @@ mod tests {
         let loaded = store.load_config().value;
         assert!(loaded.detection.story_tracking);
         assert!(loaded.detection.story_appearance);
+        assert!(!loaded.detection.story_alerts);
     }
 
     #[test]
@@ -185,6 +195,7 @@ mod tests {
         let loaded = store.load_config().value;
         assert!(loaded.detection.story_tracking);
         assert!(loaded.detection.story_appearance);
+        assert!(!loaded.detection.story_alerts);
     }
 
     #[test]
