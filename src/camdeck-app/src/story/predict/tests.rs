@@ -122,14 +122,8 @@ fn chips_keep_share_order_and_never_exceed_three() {
         top: candidates.clone(),
         candidates,
     };
-    let chips = chips::story_prediction(
-        &story,
-        &Hub::default(),
-        &[],
-        &Default::default(),
-        &|_| true,
-    )
-    .chips;
+    let chips =
+        chips::story_prediction(&story, &Hub::default(), &[], &Default::default(), &|_| true).chips;
     assert_eq!(chips.len(), 3);
     assert_eq!(
         chips
@@ -175,14 +169,8 @@ fn unresolved_first_candidate_does_not_consume_a_story_chip_slot() {
         top: candidates.clone(),
         candidates,
     };
-    let chips = chips::story_prediction(
-        &story,
-        &Hub::default(),
-        &[],
-        &Default::default(),
-        &|_| true,
-    )
-    .chips;
+    let chips =
+        chips::story_prediction(&story, &Hub::default(), &[], &Default::default(), &|_| true).chips;
     assert_eq!(chips.len(), 3);
     assert_eq!(
         chips

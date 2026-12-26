@@ -280,10 +280,7 @@ fn add_ready_candidate(
             group.strongest_share = share;
             group.strongest_zone = zone;
         }
-        group.window = (
-            group.window.0.min(window.0),
-            group.window.1.max(window.1),
-        );
+        group.window = (group.window.0.min(window.0), group.window.1.max(window.1));
     } else {
         groups.push(ZoneGroup {
             order,

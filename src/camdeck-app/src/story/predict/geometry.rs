@@ -81,7 +81,8 @@ fn zone_point<F: Fn(&CameraKey) -> bool>(
     if !(context.placed)(&view.camera) {
         return Err(unplaced);
     }
-    let (pose_state, pose) = pose_for_view(view, context.poses).ok_or(ZoneFailure::PoseUntrusted)?;
+    let (pose_state, pose) =
+        pose_for_view(view, context.poses).ok_or(ZoneFailure::PoseUntrusted)?;
     if !trusted_projection_pose(pose) {
         return Err(ZoneFailure::PoseUntrusted);
     }

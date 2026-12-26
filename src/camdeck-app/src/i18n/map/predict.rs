@@ -95,7 +95,11 @@ pub fn share_and_window(percent: u32, lo: u32, hi: u32) -> String {
 
 /// Same as [`share_and_window`], in a chosen language.
 pub fn share_and_window_in(lang: Lang, percent: u32, lo: u32, hi: u32) -> String {
-    let range = if lo == hi { lo.to_string() } else { format!("{lo}-{hi}") };
+    let range = if lo == hi {
+        lo.to_string()
+    } else {
+        format!("{lo}-{hi}")
+    };
     match lang {
         Lang::En => format!("{percent}% · {range} s"),
         Lang::Vi => format!("{percent}% · {range} giây"),

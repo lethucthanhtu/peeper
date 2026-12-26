@@ -309,17 +309,15 @@ fn story_states_keep_only_their_allowed_chips_and_assessments() {
             assert!(story.chips.iter().all(|chip| {
                 chip.band.is_some()
                     && chip.assessment == crate::story::Assessment::NoWindow
-                    && (!matches!(
-                        chip.target,
-                        crate::story::Target::Camera { .. }
-                    ) || matches!(
-                        chip.geometry,
-                        crate::story::Geometry::Tray { .. }
-                            | crate::story::Geometry::AtDestination {
-                                reason: crate::story::GeometryReason::Overdue,
-                                ..
-                            }
-                    ))
+                    && (!matches!(chip.target, crate::story::Target::Camera { .. })
+                        || matches!(
+                            chip.geometry,
+                            crate::story::Geometry::Tray { .. }
+                                | crate::story::Geometry::AtDestination {
+                                    reason: crate::story::GeometryReason::Overdue,
+                                    ..
+                                }
+                        ))
                     && !matches!(chip.assessment, crate::story::Assessment::Learning { .. })
             }));
             assert!(
