@@ -81,6 +81,21 @@ pub(super) fn trained_open_story() -> (AppState, [DeviceId; 2], Hub, Instant) {
     (state, ids, hub, now)
 }
 
+pub(super) fn story_with_learning_route() -> (AppState, [DeviceId; 3], Hub, Instant) {
+    let (mut state, ids) = confidence::world_three();
+    let mut hub = Hub::default();
+    let mut now = Instant::now();
+    for _ in 0..20 {
+        now = confidence::transit_three(&mut hub, &state, &ids, 1, now);
+    }
+    now = confidence::transit_three(&mut hub, &state, &ids, 2, now);
+    confidence::place_three(&mut state, &ids);
+    now = confidence::ticks_three(&mut hub, &state, &ids, Some(0), 8, now);
+    now = confidence::ticks_three(&mut hub, &state, &ids, None, 20, now);
+    hub.tick(&state, now);
+    (state, ids, hub, now)
+}
+
 /// Objects mode where only vehicles raise alarms.
 fn vehicles_only() -> CameraDetection {
     CameraDetection {

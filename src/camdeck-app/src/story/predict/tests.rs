@@ -366,6 +366,47 @@ fn overdue_camera_candidates_have_exact_geometry_with_and_without_an_exit_zone()
 }
 
 #[test]
+fn overdue_story_does_not_append_a_real_learning_route() {
+    let _turn = crate::story::tests::serial();
+    let (state, _, hub, _) = crate::story::tests::story_with_learning_route();
+    let expected = hub
+        .stories()
+        .iter()
+        .find(|story| matches!(story.state, StoryState::Expected { .. }))
+        .expect("the current exit has a ready route");
+    let exit = hub
+        .engine()
+        .exit_zone(expected.id)
+        .expect("the current story has an exit zone");
+    assert!(
+        hub.engine()
+            .transit()
+            .routes_from(exit)
+            .iter()
+            .any(|(_, state)| matches!(state, camdeck_sitemap::PairState::Learning { k: 1, .. }))
+    );
+
+    let mut overdue = expected.clone();
+    overdue.state = StoryState::Overdue;
+    overdue.candidates = vec![
+        *overdue
+            .candidates
+            .iter()
+            .find(|candidate| matches!(candidate.node, Node::Zone(_)))
+            .expect("the ready destination remains a candidate"),
+    ];
+    let prediction = chips::story_prediction(&overdue, &hub, &[], &state.sitemap.poses, &|_| false);
+
+    assert_eq!(prediction.chips.len(), 1);
+    assert!(
+        prediction
+            .chips
+            .iter()
+            .all(|chip| !matches!(chip.assessment, Assessment::Learning { .. }))
+    );
+}
+
+#[test]
 fn zone_candidate_without_an_exit_zone_keeps_exit_failure_geometry() {
     let _turn = crate::story::tests::serial();
     let (state, _, hub, _) = crate::story::tests::trained_open_story();
