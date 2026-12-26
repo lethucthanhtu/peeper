@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
-use camdeck_sitemap::{StoryState, View};
+use camdeck_sitemap::pose::PoseState;
+use camdeck_sitemap::{StoryState, View, ViewKey};
 
 use super::confidence::{ticks, transit, world};
 use super::prediction_paths::{pose, set_pose};
@@ -27,30 +28,12 @@ fn expected_story(prediction: &crate::story::Prediction) -> &crate::story::Story
         .expect("a trained exit has an expected story")
 }
 
-fn trained_open_story() -> (AppState, [DeviceId; 2], Hub, Instant) {
-    let (mut state, ids) = world();
-    let mut hub = Hub::default();
-    let mut now = Instant::now();
-    for _ in 0..20 {
-        now = transit(&mut hub, &state, &ids, now);
-    }
-    now = ticks(&mut hub, &state, &ids, Some(0), 8, now);
-    now = ticks(&mut hub, &state, &ids, None, 20, now);
-    hub.tick(&state, now);
-
-    let from = key_of(&state, &ids[0]);
-    let toward = key_of(&state, &ids[1]);
-    set_pose(&mut state, &from, View::Home, pose([0.0, 0.0], 37.0));
-    set_pose(&mut state, &toward, View::Home, pose([20.0, 0.0], 37.0));
-    (state, ids, hub, now)
-}
-
 #[test]
 fn prediction_chords_have_exact_endpoints_widths_and_learning_state() {
     let _turn = serial();
     let (state, ids, hub, now) = trained_open_story();
     let toward = key_of(&state, &ids[1]);
-    let (from_point, to_point, widths, window) = on_prediction(
+    let (story_id, from_point, to_point, widths, window) = on_prediction(
         &hub,
         &state,
         now,
@@ -62,6 +45,7 @@ fn prediction_chords_have_exact_endpoints_widths_and_learning_state() {
                 panic!("ready route has a chord: {:?}", chip.geometry);
             };
             (
+                story.id,
                 chord.from,
                 chord.to,
                 chord.widths_m.expect("ready route has widths"),
@@ -72,8 +56,42 @@ fn prediction_chords_have_exact_endpoints_widths_and_learning_state() {
             )
         },
     );
-    for value in from_point.into_iter().chain(to_point) {
-        assert!(value.is_finite());
+    let story = hub
+        .stories()
+        .iter()
+        .find(|story| story.id == story_id)
+        .expect("the predicted story remains in the hub");
+    let exit_zone = hub
+        .engine()
+        .exit_zone(story_id)
+        .expect("the route has an exit zone");
+    let entry_zone = story
+        .candidates
+        .iter()
+        .find_map(|candidate| match candidate.node {
+            camdeck_sitemap::Node::Zone(zone)
+                if hub
+                    .engine()
+                    .zones()
+                    .view_of(zone)
+                    .is_some_and(|view| view.camera == toward) =>
+            {
+                Some(zone)
+            }
+            _ => None,
+        })
+        .expect("the route has a destination zone");
+    let expected_from = expected_zone_site_point(&state, &hub, exit_zone);
+    let expected_to = expected_zone_site_point(&state, &hub, entry_zone);
+    for (got, expected) in [(from_point, expected_from), (to_point, expected_to)] {
+        assert!(
+            (got[0] - expected[0]).abs() < 1e-4,
+            "{got:?} != {expected:?}"
+        );
+        assert!(
+            (got[1] - expected[1]).abs() < 1e-4,
+            "{got:?} != {expected:?}"
+        );
     }
     let length = (from_point[0] - to_point[0]).hypot(from_point[1] - to_point[1]);
     let elapsed = hub
@@ -165,6 +183,38 @@ fn camera_chip<'a>(
         .expect("camera route has a chip")
 }
 
+fn expected_zone_site_point(
+    state: &AppState,
+    hub: &Hub,
+    zone: camdeck_sitemap::ZoneId,
+) -> [f32; 2] {
+    let view = hub
+        .engine()
+        .zones()
+        .view_of(zone)
+        .expect("the zone belongs to a camera view");
+    let centre = hub
+        .engine()
+        .zones()
+        .zones(view)
+        .iter()
+        .find(|candidate| candidate.id == zone)
+        .expect("the view contains the zone")
+        .centre;
+    let pose_state = state.sitemap.poses.get(view).expect("the view has a pose");
+    let pose = pose_state.pose().expect("the view pose is known");
+    let ground = camdeck_sitemap::predict::ground_point(pose_state, [64.0, 64.0], centre)
+        .expect("the zone centre projects onto the ground");
+    let rotated = camdeck_geo::solve::rotate(
+        [f64::from(ground[0]), f64::from(ground[1])],
+        f64::from(pose.yaw_deg.value.to_radians()),
+    );
+    [
+        pose.xy.value[0] + rotated[0] as f32,
+        pose.xy.value[1] + rotated[1] as f32,
+    ]
+}
+
 #[test]
 fn zone_geometry_reports_each_failure_at_the_correct_endpoint() {
     let _turn = serial();
@@ -200,6 +250,18 @@ fn zone_geometry_reports_each_failure_at_the_correct_endpoint() {
             ));
         },
     );
+    on_prediction(
+        &hub,
+        &state,
+        now + Duration::from_secs(45),
+        |_| false,
+        |prediction| {
+            assert!(matches!(
+                camera_chip(expected_story(prediction), &toward).geometry,
+                crate::story::Geometry::Tray { ref camera } if camera == &toward
+            ));
+        },
+    );
 
     for (failed_camera, about) in [(&toward, &toward), (&from, &from)] {
         let mut untrusted = state.clone();
@@ -232,6 +294,53 @@ fn zone_geometry_reports_each_failure_at_the_correct_endpoint() {
     }
 
     for failed_camera in [&toward, &from] {
+        let invalid_states = [
+            PoseState::Settling {
+                since: now,
+                expect: Some(View::Home),
+            },
+            PoseState::Unknown { since: now },
+            PoseState::Known {
+                view: View::Preset(1),
+                pose: pose(
+                    if failed_camera == &from {
+                        [0.0, 0.0]
+                    } else {
+                        [20.0, 0.0]
+                    },
+                    37.0,
+                ),
+            },
+        ];
+        for invalid_pose in invalid_states {
+            let mut untrusted = state.clone();
+            untrusted.sitemap.poses.insert(
+                ViewKey {
+                    camera: failed_camera.clone(),
+                    view: View::Home,
+                },
+                invalid_pose,
+            );
+            on_prediction(
+                &hub,
+                &untrusted,
+                now,
+                |_| true,
+                |prediction| {
+                    assert!(matches!(
+                        camera_chip(expected_story(prediction), &toward).geometry,
+                        crate::story::Geometry::AtDestination {
+                            camera: ref destination,
+                            reason: crate::story::GeometryReason::PoseUntrusted,
+                            about: ref failed,
+                        } if destination == &toward && failed == failed_camera
+                    ));
+                },
+            );
+        }
+    }
+
+    for failed_camera in [&toward, &from] {
         let mut no_picture = state.clone();
         let device = if failed_camera == &toward {
             ids[1].clone()
@@ -256,6 +365,34 @@ fn zone_geometry_reports_each_failure_at_the_correct_endpoint() {
             },
         );
     }
+    let mut untrusted_without_picture = state.clone();
+    untrusted_without_picture
+        .ptz_moves
+        .insert(ids[1].clone(), 1);
+    let mut bad_destination_pose = pose([20.0, 0.0], 37.0);
+    bad_destination_pose.yaw_deg.cov = 16.0f32.powi(2);
+    set_pose(
+        &mut untrusted_without_picture,
+        &toward,
+        View::Home,
+        bad_destination_pose,
+    );
+    on_prediction(
+        &hub,
+        &untrusted_without_picture,
+        now,
+        |_| true,
+        |prediction| {
+            assert!(matches!(
+                camera_chip(expected_story(prediction), &toward).geometry,
+                crate::story::Geometry::AtDestination {
+                    camera: ref destination,
+                    reason: crate::story::GeometryReason::PoseUntrusted,
+                    about: ref failed,
+                } if destination == &toward && failed == &toward
+            ));
+        },
+    );
 
     for failed_camera in [&toward, &from] {
         let mut out_of_range = state.clone();
@@ -284,6 +421,50 @@ fn zone_geometry_reports_each_failure_at_the_correct_endpoint() {
                         about: ref failed,
                     } if destination == &toward && failed == failed_camera
                 ));
+            },
+        );
+    }
+}
+
+#[test]
+fn invalid_projection_inputs_are_reported_as_untrusted_pose() {
+    let _turn = serial();
+    let (state, ids, hub, now) = trained_open_story();
+    let destination = key_of(&state, &ids[1]);
+    let invalidations: [(&str, fn(&mut camdeck_sitemap::pose::CameraPose)); 7] = [
+        ("zero hfov", |pose| pose.hfov_deg.value = 0.0),
+        ("zero height", |pose| pose.height_m.value = 0.0),
+        ("negative height", |pose| pose.height_m.value = -1.0),
+        ("negative height covariance", |pose| {
+            pose.height_m.cov = -1.0
+        }),
+        ("NaN height covariance", |pose| pose.height_m.cov = f32::NAN),
+        ("tilt past 90", |pose| pose.tilt_deg.value = 90.001),
+        ("NaN distortion", |pose| pose.distortion[0] = f32::NAN),
+    ];
+
+    for (case, invalidate) in invalidations {
+        let mut invalid_state = state.clone();
+        let mut invalid_pose = pose([20.0, 0.0], 37.0);
+        invalidate(&mut invalid_pose);
+        set_pose(&mut invalid_state, &destination, View::Home, invalid_pose);
+        on_prediction(
+            &hub,
+            &invalid_state,
+            now,
+            |_| true,
+            |prediction| {
+                assert!(
+                    matches!(
+                        camera_chip(expected_story(prediction), &destination).geometry,
+                        crate::story::Geometry::AtDestination {
+                            ref camera,
+                            reason: crate::story::GeometryReason::PoseUntrusted,
+                            ref about,
+                        } if camera == &destination && about == &destination
+                    ),
+                    "{case}"
+                );
             },
         );
     }

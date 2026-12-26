@@ -53,6 +53,34 @@ fn state_with(ids: &[DeviceId], cam: CameraDetection) -> AppState {
     AppState::new(&dir, &cfg, Layout::default())
 }
 
+pub(super) fn trained_open_story() -> (AppState, [DeviceId; 2], Hub, Instant) {
+    let (mut state, ids) = confidence::world();
+    let mut hub = Hub::default();
+    let mut now = Instant::now();
+    for _ in 0..20 {
+        now = confidence::transit(&mut hub, &state, &ids, now);
+    }
+    now = confidence::ticks(&mut hub, &state, &ids, Some(0), 8, now);
+    now = confidence::ticks(&mut hub, &state, &ids, None, 20, now);
+    hub.tick(&state, now);
+
+    let from = key_of(&state, &ids[0]);
+    let toward = key_of(&state, &ids[1]);
+    prediction_paths::set_pose(
+        &mut state,
+        &from,
+        camdeck_sitemap::View::Home,
+        prediction_paths::pose([0.0, 0.0], 37.0),
+    );
+    prediction_paths::set_pose(
+        &mut state,
+        &toward,
+        camdeck_sitemap::View::Home,
+        prediction_paths::pose([20.0, 0.0], 37.0),
+    );
+    (state, ids, hub, now)
+}
+
 /// Objects mode where only vehicles raise alarms.
 fn vehicles_only() -> CameraDetection {
     CameraDetection {

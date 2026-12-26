@@ -144,6 +144,7 @@ pub fn window_sentence_in(lang: Lang, lo: u32, hi: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::story::GeometryReason;
 
     type LocalizedWord = (fn(Lang) -> &'static str, &'static str, &'static str);
 
@@ -210,5 +211,35 @@ mod tests {
             window_sentence_in(Lang::Vi, 8, 8),
             "Ít nhất 8 trong 10 người đến trong khoảng 8 giây"
         );
+    }
+
+    #[test]
+    fn prediction_reasons_are_distinct_and_uncertain_in_both_languages() {
+        let reasons = [
+            GeometryReason::ExitUnplaced,
+            GeometryReason::PoseUntrusted,
+            GeometryReason::NoPicture,
+            GeometryReason::ZoneOutOfRange,
+            GeometryReason::Overdue,
+        ];
+        for lang in [Lang::En, Lang::Vi] {
+            let mut words = vec![tracking_off_in(lang), overdue_in(lang)];
+            words.extend(
+                reasons
+                    .into_iter()
+                    .map(|reason| geometry_reason_in(lang, reason)),
+            );
+            for word in &words {
+                assert!(!word.trim().is_empty());
+                let normalized = word.to_lowercase();
+                assert!(!normalized.contains("must be"));
+                assert!(!normalized.contains("chắc chắn"));
+            }
+            for left in 0..words.len() {
+                for right in left + 1..words.len() {
+                    assert_ne!(words[left], words[right], "{lang:?}: {left} and {right}");
+                }
+            }
+        }
     }
 }

@@ -364,10 +364,13 @@ fn prediction_output_shows_ready_and_learning_pairs_from_one_exit() {
             matches!(&chip.target, crate::story::Target::Camera { camera, .. } if camera == &yard)
         })
         .expect("the ready pair is ranked in top");
-    assert!(matches!(
+    assert_eq!(
         yard_chip.assessment,
-        crate::story::Assessment::Ready { .. }
-    ));
+        crate::story::Assessment::Ready {
+            percent: 90,
+            window_s: (5, 6),
+        }
+    );
     let side_chip = story
         .chips
         .iter()

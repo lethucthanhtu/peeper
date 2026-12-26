@@ -45,6 +45,10 @@ fn exit_stage_failure_precedes_a_later_destination_failure() {
         select_failure(ZoneFailure::PoseUntrusted, ZoneFailure::ExitUnplaced),
         (Endpoint::Exit, ZoneFailure::ExitUnplaced)
     );
+    assert_eq!(
+        select_failure(ZoneFailure::PoseUntrusted, ZoneFailure::PoseUntrusted),
+        (Endpoint::Destination, ZoneFailure::PoseUntrusted)
+    );
 }
 
 #[test]
@@ -76,6 +80,14 @@ fn untrusted_projection_pose_is_rejected_before_image_lookup() {
 }
 
 #[test]
+fn a_zero_width_window_keeps_exact_finite_chord_widths() {
+    let widths = geometry::chord_widths([0.0, 0.0], [20.0, 0.0], (0, 0), 0.0);
+
+    assert_eq!(widths, (0.5, 3.0));
+    assert!(widths.0.is_finite() && widths.1.is_finite());
+}
+
+#[test]
 fn each_chip_window_sets_its_own_chord_width() {
     let from: [f32; 2] = [0.0, 0.0];
     let to: [f32; 2] = [20.0, 0.0];
@@ -103,11 +115,11 @@ fn chips_keep_share_order_and_never_exceed_three() {
     .enumerate()
     .map(|(i, node)| camdeck_sitemap::story::RankedNode {
         node,
-        share: if i == 0 { 0.6 } else { 0.2 },
+        share: [0.1, 0.9, 0.8, 0.7][i],
         band: if i == 0 {
-            Likelihood::Likely
-        } else {
             Likelihood::Possible
+        } else {
+            Likelihood::Likely
         },
     })
     .collect();
@@ -130,7 +142,14 @@ fn chips_keep_share_order_and_never_exceed_three() {
             .iter()
             .map(|chip| chip.target.clone())
             .collect::<Vec<_>>(),
-        [Target::LeftSite, Target::Indoors, Target::StandingStill]
+        [
+            Target::Indoors,
+            Target::StandingStill,
+            Target::BlindSpot {
+                id: 7,
+                near: CameraKey("gate".into()),
+            },
+        ]
     );
 }
 
@@ -183,32 +202,15 @@ fn unresolved_first_candidate_does_not_consume_a_story_chip_slot() {
 
 #[test]
 fn terminal_story_states_have_no_chips_at_the_story_prediction_boundary() {
-    let candidates = vec![
-        camdeck_sitemap::story::RankedNode {
-            node: Node::LeftSite,
-            share: 0.6,
-            band: Likelihood::Likely,
-        },
-        camdeck_sitemap::story::RankedNode {
-            node: Node::Indoors,
-            share: 0.3,
-            band: Likelihood::Possible,
-        },
-    ];
-    let expected = Story {
-        id: StoryId::new(8),
-        class: Class::Person,
-        linked: false,
-        from: CameraKey("gate".into()),
-        toward: None,
-        state: StoryState::Expected { window_s: (8, 15) },
-        elapsed_s: 5.0,
-        top: candidates.clone(),
-        candidates,
-    };
-    let hub = Hub::default();
+    let _turn = crate::story::tests::serial();
+    let (state, _, hub, _) = crate::story::tests::trained_open_story();
+    let expected = hub
+        .stories()
+        .iter()
+        .find(|story| matches!(story.state, StoryState::Expected { .. }))
+        .expect("training leaves an expected story");
     let prediction = |story: &Story| {
-        chips::story_prediction(story, &hub, &[], &Default::default(), &|_| true).chips
+        chips::story_prediction(story, &hub, &[], &state.sitemap.poses, &|_| true).chips
     };
 
     assert!(!prediction(&expected).is_empty());
@@ -274,4 +276,147 @@ fn prediction_off_and_tracking_off_are_distinct_states() {
         hub.prediction(&state, Instant::now(), |_| true),
         PredictionState::TrackingOff
     ));
+    state.settings.map.prediction = false;
+    assert!(matches!(
+        hub.prediction(&state, Instant::now(), |_| true),
+        PredictionState::TrackingOff
+    ));
+}
+
+#[test]
+fn overdue_camera_candidates_have_exact_geometry_with_and_without_an_exit_zone() {
+    let _turn = crate::story::tests::serial();
+    let (state, _, hub, _) = crate::story::tests::trained_open_story();
+    let expected = hub
+        .stories()
+        .iter()
+        .find(|story| matches!(story.state, StoryState::Expected { .. }))
+        .expect("training leaves an expected story");
+    let destination = expected
+        .candidates
+        .iter()
+        .find_map(|candidate| match candidate.node {
+            Node::Zone(zone) => hub.engine().zones().view_of(zone),
+            _ => None,
+        })
+        .expect("the story has a camera destination")
+        .camera
+        .clone();
+
+    for (has_exit, is_placed) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut story = expected.clone();
+        story.state = StoryState::Overdue;
+        story.candidates.retain(|candidate| {
+            matches!(
+                candidate.node,
+                Node::Zone(zone)
+                    if hub.engine().zones().view_of(zone).is_some_and(|view| view.camera == destination)
+            )
+        });
+        story.candidates.push(camdeck_sitemap::story::RankedNode {
+            node: Node::LeftSite,
+            share: 0.1,
+            band: Likelihood::Possible,
+        });
+        if !has_exit {
+            story.id = StoryId::new(u64::MAX);
+        }
+        let prediction =
+            chips::story_prediction(&story, &hub, &[], &state.sitemap.poses, &|camera| {
+                is_placed && camera == &destination
+            });
+        let chip = prediction
+            .chips
+            .iter()
+            .find(|chip| {
+                matches!(
+                    &chip.target,
+                    Target::Camera { camera, .. } if camera == &destination
+                )
+            })
+            .expect("the overdue zone candidate remains a camera chip");
+        assert_eq!(chip.assessment, Assessment::NoWindow);
+        assert!(chip.band.is_some());
+        let expected_geometry = if !is_placed {
+            Geometry::Tray {
+                camera: destination.clone(),
+            }
+        } else {
+            Geometry::AtDestination {
+                camera: destination.clone(),
+                reason: GeometryReason::Overdue,
+                about: destination.clone(),
+            }
+        };
+        assert_eq!(chip.geometry, expected_geometry);
+        let sink = prediction
+            .chips
+            .iter()
+            .find(|chip| chip.target == Target::LeftSite)
+            .expect("overdue keeps a sink candidate without a route window");
+        assert_eq!(sink.assessment, Assessment::NoWindow);
+        assert_eq!(sink.geometry, Geometry::None);
+        assert!(
+            prediction
+                .chips
+                .iter()
+                .all(|chip| !matches!(chip.assessment, Assessment::Learning { .. }))
+        );
+    }
+}
+
+#[test]
+fn zone_candidate_without_an_exit_zone_keeps_exit_failure_geometry() {
+    let _turn = crate::story::tests::serial();
+    let (state, _, hub, _) = crate::story::tests::trained_open_story();
+    let mut story = hub
+        .stories()
+        .iter()
+        .find(|story| matches!(story.state, StoryState::Expected { .. }))
+        .expect("training leaves an expected story")
+        .clone();
+    story.id = camdeck_sitemap::StoryId::new(u64::MAX);
+    let destination = story
+        .candidates
+        .iter()
+        .find_map(|candidate| match candidate.node {
+            Node::Zone(zone) => hub.engine().zones().view_of(zone),
+            _ => None,
+        })
+        .expect("the story has a camera destination")
+        .camera
+        .clone();
+
+    for (is_placed, expected) in [
+        (
+            false,
+            Geometry::Tray {
+                camera: destination.clone(),
+            },
+        ),
+        (
+            true,
+            Geometry::AtDestination {
+                camera: destination.clone(),
+                reason: GeometryReason::ExitUnplaced,
+                about: story.from.clone(),
+            },
+        ),
+    ] {
+        let prediction =
+            chips::story_prediction(&story, &hub, &[], &state.sitemap.poses, &|camera| {
+                is_placed && camera == &destination
+            });
+        let chip = prediction
+            .chips
+            .iter()
+            .find(|chip| {
+                matches!(
+                    &chip.target,
+                    Target::Camera { camera, .. } if camera == &destination
+                )
+            })
+            .expect("a zone camera candidate remains without an exit zone");
+        assert_eq!(chip.geometry, expected);
+    }
 }

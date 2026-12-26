@@ -82,12 +82,12 @@ fn hub_prediction_projects_moving_people_and_mirrors_yaw() {
         );
         t += Duration::from_millis(500);
     }
-    let output = with_prediction(&hub, &state, t, |model| {
+    let (start, output) = with_prediction(&hub, &state, t, |model| {
         model
             .paths
             .iter()
             .find(|path| path.camera == gate)
-            .map(|path| path.points)
+            .map(|path| (path.start, path.points))
     })
     .expect("a live person produces a path");
     assert_eq!(output.len(), 4);
@@ -99,6 +99,12 @@ fn hub_prediction_projects_moving_people_and_mirrors_yaw() {
             view: View::Home,
         })
         .unwrap();
+    let expected_start =
+        camdeck_sitemap::predict::ground_point(pose_state, [SIDE as f32; 2], [0.45, 0.8])
+            .map(|point| [10.0 + point[0], 20.0 + point[1]])
+            .expect("the tracked foot projects to the ground");
+    assert!((start[0] - expected_start[0]).abs() < 0.01);
+    assert!((start[1] - expected_start[1]).abs() < 0.01);
     let camera_path = camdeck_sitemap::predict::ground_path(
         &camdeck_sitemap::predict::camera_for_prediction(pose_state, [SIDE as f32; 2]).unwrap(),
         [SIDE as f32; 2],
@@ -122,14 +128,16 @@ fn hub_prediction_projects_moving_people_and_mirrors_yaw() {
         View::Home,
         pose([10.0, 20.0], 180.0),
     );
-    let mirrored = with_prediction(&hub, &mirrored_state, t, |model| {
+    let (mirrored_start, mirrored) = with_prediction(&hub, &mirrored_state, t, |model| {
         model
             .paths
             .iter()
             .find(|path| path.camera == gate)
-            .map(|path| path.points)
+            .map(|path| (path.start, path.points))
     })
     .expect("the mirrored pose still produces a path");
+    assert!((mirrored_start[0] - (20.0 - expected_start[0])).abs() < 0.01);
+    assert!((mirrored_start[1] - (40.0 - expected_start[1])).abs() < 0.01);
     let expected_mirror = camera_path.map(|point| [10.0 - point[0], 20.0 - point[1]]);
     for (got, want) in mirrored.into_iter().zip(expected_mirror) {
         assert!((got[0] - want[0]).abs() < 0.01, "{got:?} != {want:?}");
