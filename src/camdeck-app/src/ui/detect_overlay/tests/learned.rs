@@ -23,11 +23,12 @@ fn poll_never_touches_a_learned_file_outside_its_data_dir() {
     let own = st.settings.learned_file.clone();
     std::fs::create_dir_all(own.parent().expect("parent")).expect("mkdir");
     std::fs::write(&own, b"own").expect("write");
-    crate::ui::story_tick::advance_story(
+    crate::ui::story_tick::advance_hub(
         &st,
         &mut crate::story::Hub::default(),
         &eframe::egui::Context::default(),
         std::time::Instant::now(),
+        None,
     );
     assert_eq!(std::fs::read(&sentinel).expect("read"), b"sentinel");
     assert!(!own.exists(), "tracking off wipes the fixture's own file");

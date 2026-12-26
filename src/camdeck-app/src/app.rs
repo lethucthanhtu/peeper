@@ -325,7 +325,7 @@ impl eframe::App for CamDeckApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ui::story_tick::advance_story(
             &self.engine.state,
-            self.ui.grid.detect.story(),
+            &mut self.ui.grid.detect,
             ctx,
             std::time::Instant::now(),
         );
@@ -376,12 +376,14 @@ impl eframe::App for CamDeckApp {
                 &self.engine.rt.tiles,
                 &mut self.ui.grid,
                 window,
+                ctx,
             )
         } else if window.hidden {
             ui::grid::background_detect(
                 &self.engine.state,
                 &self.engine.rt.tiles,
                 &mut self.ui.grid,
+                ctx,
             )
         } else {
             Vec::new()
