@@ -33,13 +33,18 @@ impl StoryGate {
         wakeup: Arc<dyn Fn() + Send + Sync>,
         pending: &Mutex<Vec<Outcome>>,
     ) {
-        *lock(&self.wakeup) = Some(wakeup);
+        let newly_installed = {
+            let mut installed = lock(&self.wakeup);
+            let newly_installed = installed.is_none();
+            *installed = Some(wakeup);
+            newly_installed
+        };
         let has_story = lock(pending).iter().any(|outcome| {
             outcome.story.as_ref().is_some_and(|story| {
                 story.image_px.is_some() || !story.seen.is_empty()
             })
         });
-        if has_story {
+        if newly_installed && has_story {
             self.notify();
         }
     }
