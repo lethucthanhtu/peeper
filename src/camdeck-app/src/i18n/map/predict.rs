@@ -15,7 +15,7 @@ words!(
     /// Shown when story tracking is disabled in Settings.
     tracking_off,
     tracking_off_in,
-    "Story tracking is off",
+    "Tracking story is off",
     "Theo dõi di chuyển đang tắt"
 );
 words!(
@@ -286,11 +286,13 @@ mod tests {
             geometry_reason_in(Lang::Vi, GeometryReason::ZoneOutOfRange),
             "Khu vực này nằm ngoài phạm vi đáng tin cậy của camera"
         );
+        assert_eq!(tracking_off_in(Lang::En), "Tracking story is off");
         assert_eq!(tracking_off_in(Lang::Vi), "Theo dõi di chuyển đang tắt");
     }
 
     #[test]
     fn current_language_geometry_reason_matches_the_explicit_wrapper() {
+        let _turn = crate::story::tests::serial();
         let previous = current();
         for reason in [
             GeometryReason::ExitUnplaced,
