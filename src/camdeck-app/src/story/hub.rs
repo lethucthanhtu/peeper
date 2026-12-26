@@ -452,7 +452,10 @@ mod retention_tests {
             appearances.get(old_id).is_none(),
             "the expired identity's appearance is not carried forward"
         );
-        assert!(appearances.get(new_id) == Some(&hist(255)));
+        assert!(
+            appearances.get(new_id).is_none(),
+            "a retention successor does not become a new appearance identity"
+        );
 
         let newest = start + RETENTION + Duration::from_millis(250);
         hub.feed(
