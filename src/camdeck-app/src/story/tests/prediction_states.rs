@@ -167,7 +167,7 @@ fn camera_chip<'a>(
 }
 
 #[test]
-fn b9_zone_geometry_reports_each_failure_at_the_correct_endpoint() {
+fn zone_geometry_reports_each_failure_at_the_correct_endpoint() {
     let _turn = serial();
     let (state, ids, hub, now) = trained_open_story();
     let from = key_of(&state, &ids[0]);
@@ -291,7 +291,7 @@ fn b9_zone_geometry_reports_each_failure_at_the_correct_endpoint() {
 }
 
 #[test]
-fn b10_story_states_keep_only_their_allowed_chips_and_assessments() {
+fn story_states_keep_only_their_allowed_chips_and_assessments() {
     let _turn = serial();
     let (state, _ids, mut hub, now) = trained_open_story();
     hub.tick(&state, now + Duration::from_secs(45));
@@ -417,7 +417,7 @@ fn b10_story_states_keep_only_their_allowed_chips_and_assessments() {
 }
 
 #[test]
-fn b11_off_and_tracking_off_are_distinct_with_tracking_enabled_in_off_state() {
+fn off_and_tracking_off_are_distinct_with_tracking_enabled_in_off_state() {
     let _turn = serial();
     let (mut state, _) = world();
     let hub = Hub::default();

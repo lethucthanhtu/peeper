@@ -194,6 +194,56 @@ fn unresolved_first_candidate_does_not_consume_a_story_chip_slot() {
 }
 
 #[test]
+fn terminal_story_states_have_no_chips_at_the_story_prediction_boundary() {
+    let candidates = vec![
+        camdeck_sitemap::story::RankedNode {
+            node: Node::LeftSite,
+            share: 0.6,
+            band: Likelihood::Likely,
+        },
+        camdeck_sitemap::story::RankedNode {
+            node: Node::Indoors,
+            share: 0.3,
+            band: Likelihood::Possible,
+        },
+    ];
+    let expected = Story {
+        id: StoryId::new(8),
+        class: Class::Person,
+        linked: false,
+        from: CameraKey("gate".into()),
+        toward: None,
+        state: StoryState::Expected { window_s: (8, 15) },
+        elapsed_s: 5.0,
+        top: candidates.clone(),
+        candidates,
+    };
+    let hub = Hub::default();
+    let prediction = |story: &Story| {
+        chips::story_prediction(
+            story,
+            &hub,
+            &[],
+            &Default::default(),
+            &|_, _| true,
+        )
+        .chips
+    };
+
+    assert!(!prediction(&expected).is_empty());
+    for state in [StoryState::Arrived, StoryState::Paused, StoryState::Ended] {
+        let terminal = Story {
+            state,
+            ..expected.clone()
+        };
+        assert!(
+            prediction(&terminal).is_empty(),
+            "{state:?} story must not expose chips"
+        );
+    }
+}
+
+#[test]
 fn learning_candidates_sort_by_count_then_zone_and_fill_only_open_slots() {
     let routes = vec![(ZoneId(4), 7, 20), (ZoneId(2), 7, 20), (ZoneId(3), 9, 20)];
     assert!(
