@@ -34,6 +34,7 @@ use super::winml::WinMlModel;
 use super::{Bgra, Detection, preprocess, yolox};
 mod outcome;
 mod pending;
+mod story_gate;
 pub use outcome::Outcome;
 
 /// Seconds after which a camera that stopped sending frames frees its analysis slot.
@@ -242,9 +243,7 @@ pub struct Scope {
 #[derive(Default)]
 struct Shared {
     out: Mutex<Vec<Outcome>>,
-    wakeup: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    story_generation: AtomicU64,
-    story_enabled: AtomicBool,
+    story: story_gate::StoryGate,
     model: Mutex<ModelState>,
     backend: Mutex<Backend>,
     analysed: AtomicU64,
@@ -322,6 +321,7 @@ impl Detector {
             return false;
         }
         let Some(tx) = &self.tx else { return false };
+        let (story_generation, story_enabled) = self.shared.story.stamp();
         let job = Job {
             id: id.clone(),
             frame,
@@ -329,8 +329,8 @@ impl Detector {
             sensitivity,
             at: now,
             scope,
-            story_generation: self.shared.story_generation.load(Ordering::Acquire),
-            story_enabled: self.shared.story_enabled.load(Ordering::Acquire),
+            story_generation,
+            story_enabled,
         };
         match tx.try_send(job) {
             Ok(()) => true,
@@ -353,19 +353,6 @@ impl Detector {
     }
 
     /// Installs a UI-independent wake-up and closes the race with a result already queued.
-    pub fn set_wakeup(&self, wakeup: Arc<dyn Fn() + Send + Sync>) {
-        *lock(&self.shared.wakeup) = Some(Arc::clone(&wakeup));
-    }
-
-    /// Invalidates queued and in-flight story work when tracking is switched off.
-    pub fn set_story_tracking(&self, enabled: bool) {
-        let was_enabled = self.shared.story_enabled.swap(enabled, Ordering::AcqRel);
-        if was_enabled && !enabled {
-            self.shared.story_generation.fetch_add(1, Ordering::AcqRel);
-            self.clear_pending_story();
-        }
-    }
-
     pub fn model_state(&self) -> ModelState {
         lock(&self.shared.model).clone()
     }
@@ -521,9 +508,9 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
             story_generation,
             ..
         } = job;
-        let story_enabled = story_enabled_for_outcome(shared, story_generation);
-        let story_ready = story_enabled && (story.image_px.is_some() || !story.seen.is_empty());
         let mut out = lock(&shared.out);
+        let story_enabled = shared.story.accepts(story_generation);
+        let story_ready = story_enabled && (story.image_px.is_some() || !story.seen.is_empty());
         if out.len() >= MAX_PENDING {
             out.remove(0);
         }
@@ -537,20 +524,14 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
             story: story_enabled.then_some(story),
         });
         drop(out);
-        if story_ready && let Some(wakeup) = lock(&shared.wakeup).as_ref()
-        {
-            wakeup();
+        if story_ready {
+            shared.story.notify();
         }
         shared.analysed.fetch_add(1, Ordering::Relaxed);
         shared
             .busy_us
             .fetch_add(start.elapsed().as_micros() as u64, Ordering::Relaxed);
     }
-}
-
-fn story_enabled_for_outcome(shared: &Shared, generation: u64) -> bool {
-    shared.story_enabled.load(Ordering::Acquire)
-        && shared.story_generation.load(Ordering::Acquire) == generation
 }
 
 /// Letterbox, run, decode. A panic inside the model is turned into an error.
@@ -732,11 +713,15 @@ mod tests {
     struct Fake {
         out: Vec<f32>,
         delay: Duration,
+        started: Option<SyncSender<()>>,
     }
 
     impl Infer for Fake {
         fn run(&mut self, input: &[f32]) -> anyhow::Result<Vec<f32>> {
             assert_eq!(input.len(), 3 * INPUT * INPUT);
+            if let Some(started) = self.started.take() {
+                let _ = started.send(());
+            }
             std::thread::sleep(self.delay);
             Ok(self.out.clone())
         }
@@ -781,6 +766,7 @@ mod tests {
             Ok(Box::new(Fake {
                 out: person_output(),
                 delay: Duration::from_millis(delay_ms),
+                started: None,
             }) as Box<dyn Infer>)
         })
     }
@@ -811,9 +797,43 @@ mod tests {
     }
 
     #[test]
-    fn tracking_off_drops_story_from_a_frame_already_in_flight() {
+    fn worker_wakes_when_it_queues_a_story_result() {
         let pool = BufPool::new(4);
-        let mut d = Detector::spawn(fake(200)).unwrap();
+        let mut d = Detector::spawn(fake(0)).unwrap();
+        d.set_story_tracking(true);
+        let wakes = Arc::new(AtomicU64::new(0));
+        let recorded = Arc::clone(&wakes);
+        d.set_wakeup(Arc::new(move || {
+            recorded.fetch_add(1, Ordering::Relaxed);
+        }));
+        let id = DeviceId::new("cam");
+
+        assert!(d.offer(
+            &id,
+            frame(&pool, [9, 9, 9]),
+            DetectMode::Objects,
+            0.5,
+            &lim(4, 5.0, 10.0),
+            0.0
+        ));
+        let outcomes = wait_for(&d, 1);
+
+        assert!(outcomes[0].story.as_ref().is_some_and(|feed| !feed.seen.is_empty()));
+        assert!(wakes.load(Ordering::Relaxed) > 0, "queued story wakes the UI");
+    }
+
+    #[test]
+    fn tracking_off_then_on_discards_a_frame_already_in_flight() {
+        let pool = BufPool::new(4);
+        let (started, in_flight) = sync_channel(1);
+        let mut d = Detector::spawn(Box::new(move || {
+            Ok(Box::new(Fake {
+                out: person_output(),
+                delay: Duration::from_millis(200),
+                started: Some(started),
+            }) as Box<dyn Infer>)
+        }))
+        .unwrap();
         d.set_story_tracking(true);
         let id = DeviceId::new("cam");
         assert!(d.offer(
@@ -824,8 +844,14 @@ mod tests {
             &lim(4, 5.0, 10.0),
             0.0
         ));
+        in_flight
+            .recv_timeout(Duration::from_secs(5))
+            .expect("worker is inside model inference");
+
         d.set_story_tracking(false);
+        d.set_story_tracking(true);
         let outcomes = wait_for(&d, 1);
+
         assert!(outcomes[0].story.is_none());
     }
 
@@ -1364,6 +1390,7 @@ mod tests {
             Ok(Box::new(Fake {
                 out: person_output(),
                 delay: Duration::ZERO,
+                started: None,
             }) as Box<dyn Infer>)
         }))
         .unwrap();

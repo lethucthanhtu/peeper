@@ -7,10 +7,7 @@ use super::{Detector, Outcome};
 impl Detector {
     /// Drops every queued story payload while preserving alert and box results.
     pub fn clear_pending_story(&self) {
-        let mut pending = super::lock(&self.shared.out);
-        for outcome in &mut *pending {
-            outcome.story = None;
-        }
+        self.shared.story.clear(&self.shared.out);
     }
 
     /// Discards expired story payloads without changing alert or box processing, and returns the
