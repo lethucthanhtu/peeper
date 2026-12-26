@@ -37,8 +37,8 @@ impl TrackHists {
     }
 
     /// Take `track`'s appearance out.
-    pub(super) fn remove(&mut self, track: &TrackId) -> Option<Hist> {
-        self.map.remove(track).map(|(h, _)| h)
+    pub(super) fn remove(&mut self, track: &TrackId) -> Option<(Hist, Instant)> {
+        self.map.remove(track)
     }
 
     /// Keep only the tracks for which `live` holds.

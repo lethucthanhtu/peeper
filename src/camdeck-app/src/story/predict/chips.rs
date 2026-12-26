@@ -358,7 +358,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn duplicate_zone_candidates_merge_when_exit_is_missing() {
+    fn different_zones_in_one_view_merge_into_one_integrated_chip() {
         let _turn = crate::story::tests::serial();
         let (state, _, hub, _) = crate::story::tests::trained_open_story();
         let mut story = hub
@@ -384,6 +384,14 @@ mod tests {
                 _ => None,
             })
             .expect("the story has a destination zone");
+        let second_zone = hub
+            .engine()
+            .zones()
+            .zones(&view)
+            .iter()
+            .map(|candidate| candidate.id)
+            .find(|candidate| *candidate != zone)
+            .expect("the destination view has a second learned zone");
         story.candidates = vec![
             camdeck_sitemap::story::RankedNode {
                 node: Node::Zone(zone),
@@ -391,7 +399,7 @@ mod tests {
                 band: Likelihood::Possible,
             },
             camdeck_sitemap::story::RankedNode {
-                node: Node::Zone(zone),
+                node: Node::Zone(second_zone),
                 share: 0.30,
                 band: Likelihood::Possible,
             },

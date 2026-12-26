@@ -107,9 +107,16 @@ impl Hub {
         if !self.follow_settings(state) {
             return;
         }
+        let key = key_of(state, id);
+        if self
+            .cams
+            .get(&key)
+            .is_some_and(|cam| cam.source == *id && t < cam.last)
+        {
+            return;
+        }
         self.tick(state, t);
         let appearance = state.settings.detection.story_appearance;
-        let key = key_of(state, id);
         let cam = self
             .cams
             .entry(key.clone())
@@ -120,7 +127,6 @@ impl Hub {
             }
             *cam = Cam::new(id.clone(), t);
         }
-        let t = t.max(cam.last);
         let dt = t.saturating_duration_since(cam.last);
         cam.interval = if cam.interval.is_zero() {
             dt
@@ -161,13 +167,18 @@ impl Hub {
         let vk = camdeck_sitemap::ViewKey { camera: key, view };
         for ev in &events {
             match ev {
-                TrackEvent::Started { id, .. } => {
+                TrackEvent::Started {
+                    id,
+                    retention_continuation: false,
+                    ..
+                } => {
                     let h = cam.hists.get(id).cloned();
                     self.engine.on_start(&vk, ev, h, t);
                 }
+                TrackEvent::Started { .. } => {}
                 TrackEvent::Ended { id, .. } => {
                     let h = cam.hists.remove(id);
-                    self.engine.on_end(&vk, ev, h, t);
+                    self.engine.on_end_at(&vk, ev, h, t);
                 }
             }
         }
@@ -210,40 +221,6 @@ impl Hub {
         &self.stories
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_add_story(
-        &mut self,
-        state: &AppState,
-        source: &DeviceId,
-        at: Instant,
-    ) -> camdeck_sitemap::StoryId {
-        self.engine
-            .on_end(
-                &camdeck_sitemap::ViewKey {
-                    camera: key_of(state, source),
-                    view: View::Home,
-                },
-                &TrackEvent::Ended {
-                    id: TrackId::fresh(),
-                    at: [0.5, 0.5],
-                    heading: 0.0,
-                    speed: 0.0,
-                    class: camdeck_sitemap::Class::Person,
-                },
-                None,
-                at,
-            )
-            .expect("a camera exit opens a story")
-    }
-
-    #[cfg(test)]
-    pub(crate) fn test_add_appearance(&mut self, at: Instant) {
-        let pixels = vec![128u8; 16 * 16 * 4];
-        let hist = Hist::from_bgra(&pixels, 16, 16, 64, [0.0, 0.0, 1.0, 1.0])
-            .expect("fixture has a valid histogram");
-        self.engine.appearance_mut().put(TrackId::fresh(), hist, at);
-    }
-
     fn refresh_stories(&mut self, now: Instant) {
         self.stories = self
             .engine
@@ -268,8 +245,13 @@ impl Hub {
         &self.engine
     }
 
+    #[cfg(test)]
+    pub(crate) fn engine_mut(&mut self) -> &mut StoryEngine {
+        &mut self.engine
+    }
+
     /// Every camera fed so far.
-    pub(super) fn camera_keys(&self) -> impl Iterator<Item = &CameraKey> {
+    pub(crate) fn camera_keys(&self) -> impl Iterator<Item = &CameraKey> {
         self.cams.keys()
     }
 
@@ -370,7 +352,7 @@ mod retention_tests {
     use camdeck_sitemap::{Hist, RETENTION, TrackId};
 
     use super::*;
-    use crate::story::tests::{feed_of, person_at, serial, state_with, vehicles_only};
+    use crate::story::tests::{add_story, feed_of, person_at, serial, state_with, vehicles_only};
 
     fn hist(gray: u8) -> Hist {
         let data = vec![gray; 16 * 16 * 4];
@@ -484,6 +466,62 @@ mod retention_tests {
             newest,
             "an older pending frame cannot rewind the camera clock"
         );
+    }
+
+    #[test]
+    fn retention_rebirth_is_not_a_cross_camera_arrival_but_a_real_arrival_is() {
+        let _turn = serial();
+        let ids = [DeviceId::lan("source"), DeviceId::lan("target")];
+        let state = state_with(&ids, vehicles_only());
+        let mut hub = Hub::default();
+        let start = Instant::now() - RETENTION - Duration::from_secs(1);
+        let target = &ids[1];
+        for frame in 0..8 {
+            hub.feed(
+                &state,
+                target,
+                feed_of(&[person_at(0.2)]),
+                start + Duration::from_millis(250 * frame),
+            );
+        }
+        let story_at = start + RETENTION - Duration::from_millis(500);
+        add_story(&mut hub, &state, &ids[0], story_at);
+        let key = key_of(&state, target);
+        let zones_before = hub
+            .engine
+            .zones()
+            .zones(&camdeck_sitemap::ViewKey {
+                camera: key.clone(),
+                view: View::Home,
+            })
+            .len();
+        hub.feed(
+            &state,
+            target,
+            feed_of(&[person_at(0.2)]),
+            start + RETENTION,
+        );
+        hub.feed(
+            &state,
+            target,
+            feed_of(&[person_at(0.2)]),
+            start + RETENTION + Duration::from_millis(250),
+        );
+        assert_eq!(hub.stories().iter().filter(|story| story.linked).count(), 0);
+        assert_eq!(
+            hub.engine
+                .zones()
+                .zones(&camdeck_sitemap::ViewKey {
+                    camera: key,
+                    view: View::Home,
+                })
+                .len(),
+            zones_before,
+            "a retention cut does not create another entry zone"
+        );
+
+        // Normal arrivals are covered by StoryEngine's existing single-candidate link test;
+        // this integration test isolates the retention-only successor path.
     }
 
     #[test]

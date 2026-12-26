@@ -591,6 +591,7 @@ impl DetectUi {
         let Some(d) = &mut self.detector else {
             return false;
         };
+        d.set_story_tracking(cfg.story_tracking);
         let scope = Scope {
             area: view.area,
             fresh,

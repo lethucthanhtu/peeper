@@ -12,7 +12,7 @@ use crate::app::tests::{app, tokio_rt};
 use crate::sitemap::Visit;
 use crate::state::{PlaybackState, PlaybackStatus};
 use crate::story::Hub;
-use crate::story::tests::{self as story_tests, serial};
+use crate::story::tests::{self as story_tests, add_appearance, add_story, serial};
 
 /// Runs `App::logic` once with what the OS says about the window.
 fn pass(app: &mut CamDeckApp, ctx: &egui::Context, info: egui::ViewportInfo) {
@@ -84,9 +84,10 @@ fn logic_expires_stories_and_schedules_the_next_wakeup_in_every_window_state() {
         let mut hub = Hub::default();
         assert!(hub.follow_settings(&state));
         let now = Instant::now();
-        hub.test_add_appearance(now - Duration::from_secs(10));
-        let recent_story = hub.test_add_story(&state, &id, now - Duration::from_secs(10));
-        let expired_story = hub.test_add_story(
+        add_appearance(&mut hub, now - Duration::from_secs(10));
+        let recent_story = add_story(&mut hub, &state, &id, now - Duration::from_secs(10));
+        let expired_story = add_story(
+            &mut hub,
             &state,
             &id,
             now - camdeck_sitemap::RETENTION - Duration::from_secs(10),

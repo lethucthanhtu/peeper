@@ -256,6 +256,47 @@ fn continuously_observed_track_is_forgotten_without_an_exit_at_birth_retention()
 }
 
 #[test]
+fn retention_rebirth_is_marked_only_for_a_nearby_continuation() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    tr.update(&[det([0.2, 0.5])], at(t0, 0));
+    tr.update(&[det([0.2, 0.5])], at(t0, 1));
+    tr.update(
+        &[det([0.2, 0.5])],
+        t0 + RETENTION - Duration::from_millis(250),
+    );
+    tr.update(&[det([0.2, 0.5])], t0 + RETENTION);
+    let events = tr.update(&[det([0.2, 0.5])], t0 + RETENTION + Duration::from_millis(250));
+    assert!(matches!(
+        events.as_slice(),
+        [TrackEvent::Started {
+            retention_continuation: true,
+            ..
+        }]
+    ));
+
+    let mut tr = Tracker::new();
+    tr.update(&[det([0.2, 0.5])], t0);
+    tr.update(&[det([0.2, 0.5])], at(t0, 1));
+    tr.update(
+        &[det([0.2, 0.5])],
+        t0 + RETENTION - Duration::from_millis(250),
+    );
+    tr.update(&[det([0.2, 0.5])], t0 + RETENTION + MAX_AGE + Duration::from_secs(1));
+    let events = tr.update(
+        &[det([0.2, 0.5])],
+        t0 + RETENTION + MAX_AGE + Duration::from_secs(1) + Duration::from_millis(250),
+    );
+    assert!(matches!(
+        events.as_slice(),
+        [TrackEvent::Started {
+            retention_continuation: false,
+            ..
+        }]
+    ));
+}
+
+#[test]
 fn next_expiry_uses_last_observation_when_its_boundary_is_earlier() {
     let t0 = Instant::now();
     let mut tr = Tracker::new();

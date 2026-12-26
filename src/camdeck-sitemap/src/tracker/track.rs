@@ -35,12 +35,13 @@ pub(super) struct Track {
     /// Frames since the last match (0 = matched in the last frame).
     pub(super) misses: u32,
     pub(super) start: [f32; 2],
+    pub(super) retention_continuation: bool,
     pub(super) confirmed: bool,
     recent: VecDeque<(Instant, [f32; 2])>,
 }
 
 impl Track {
-    pub(super) fn new(det: &Det, t: Instant) -> Self {
+    pub(super) fn new(det: &Det, t: Instant, retention_continuation: bool) -> Self {
         let f = foot(det.rect);
         let mut recent = VecDeque::with_capacity(RECENT);
         recent.push_back((t, f));
@@ -57,6 +58,7 @@ impl Track {
             hits: 1,
             misses: 0,
             start: f,
+            retention_continuation,
             confirmed: false,
             recent,
         }

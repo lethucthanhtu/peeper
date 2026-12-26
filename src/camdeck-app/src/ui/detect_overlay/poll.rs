@@ -9,6 +9,8 @@ impl DetectUi {
         let now = self.now();
         self.eco = state.settings.eco;
         self.note_settings(state);
+        self.sync_story_tracking(cfg.story_tracking);
+        self.install_story_wakeup(ctx);
         if !active(cfg) {
             self.detector = None;
             self.spawn_failed = false;
@@ -21,7 +23,8 @@ impl DetectUi {
             return Vec::new();
         }
         self.sync_device(cfg);
-        self.expire_pending_story(Instant::now());
+        self.sync_story_tracking(cfg.story_tracking);
+        let pending_story_expiry = self.expire_pending_story(Instant::now());
         let analysed = self.analysed();
         if let Some((seen, at)) = &mut self.progress
             && (*seen != analysed || now - self.last_poll > POLL_GAP)
@@ -50,7 +53,7 @@ impl DetectUi {
                 continue;
             }
             if let Some(story) = o.story {
-                crate::ui::story_tick::feed_story(state, &mut self.story, ctx, &o.id, story, o.at);
+                self.story.feed(state, &o.id, story, o.at);
             }
             if o.scene_jump {
                 msgs.push(Msg::SceneJumped(o.id.clone()));
@@ -78,6 +81,28 @@ impl DetectUi {
             mode_of(cfg, id) != DetectMode::Off && !t.is_empty()
         });
         self.moves.retain(|id, _| state.camera(id).is_some());
+        crate::ui::story_tick::advance_hub(
+            state,
+            &mut self.story,
+            ctx,
+            Instant::now(),
+            pending_story_expiry,
+        );
         msgs
+    }
+}
+
+impl DetectUi {
+    fn install_story_wakeup(&self, ctx: &egui::Context) {
+        if let Some(detector) = &self.detector {
+            let ctx = ctx.clone();
+            detector.set_wakeup(std::sync::Arc::new(move || ctx.request_repaint()));
+        }
+    }
+
+    fn sync_story_tracking(&mut self, tracking: bool) {
+        if let Some(detector) = &self.detector {
+            detector.set_story_tracking(tracking);
+        }
     }
 }

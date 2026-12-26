@@ -74,6 +74,8 @@ pub enum TrackEvent {
         at: [f32; 2],
         /// Object class.
         class: Class,
+        /// This is a short-lived successor to an identity cut only by retention, not an arrival.
+        retention_continuation: bool,
     },
     /// A confirmed track was not seen for the maximum age.
     Ended {
@@ -100,6 +102,14 @@ pub enum TrackEvent {
 pub struct Tracker {
     tracks: Vec<Track>,
     assignments: Vec<(usize, TrackId)>,
+    continuations: Vec<Continuation>,
+}
+
+/// The last point of a track forgotten only for the retention contract.
+struct Continuation {
+    at: [f32; 2],
+    class: Class,
+    expires: Instant,
 }
 
 impl Tracker {
@@ -108,6 +118,7 @@ impl Tracker {
         Self {
             tracks: Vec::new(),
             assignments: Vec::new(),
+            continuations: Vec::new(),
         }
     }
 
@@ -168,6 +179,7 @@ impl Tracker {
                     id: tr.id,
                     at: tr.start,
                     class: tr.class,
+                    retention_continuation: tr.retention_continuation,
                 });
             }
         }
@@ -194,7 +206,7 @@ impl Tracker {
         // Unmatched confident detections start new tracks.
         for (di, d) in dets.iter().enumerate() {
             if det_free[di] && d.score >= HIGH_SCORE && self.tracks.len() < MAX_TRACKS {
-                let tr = Track::new(d, t);
+                let tr = Track::new(d, t, self.take_continuation(d, t));
                 self.assignments.push((di, tr.id));
                 self.tracks.push(tr);
             }
@@ -205,11 +217,39 @@ impl Tracker {
     /// Forget tracks at their birth or last-observation retention boundary, whichever comes
     /// first. Retention is not evidence that a person left the view, so this emits no `Ended`.
     pub fn expire(&mut self, t: Instant) {
-        self.tracks.retain(|track| {
-            t.saturating_duration_since(track.born) < RETENTION
-                && t.saturating_duration_since(track.last_obs) < RETENTION
-        });
+        self.continuations.retain(|marker| marker.expires > t);
+        let mut live = Vec::with_capacity(self.tracks.len());
+        for track in self.tracks.drain(..) {
+            let retained = t.saturating_duration_since(track.born) < RETENTION
+                && t.saturating_duration_since(track.last_obs) < RETENTION;
+            if retained {
+                live.push(track);
+            } else if track.confirmed && t.saturating_duration_since(track.last_obs) < MAX_AGE {
+                self.continuations.push(Continuation {
+                    at: track.last_foot(),
+                    class: track.class,
+                    expires: t + MAX_AGE,
+                });
+            }
+        }
+        self.tracks = live;
         self.assignments.clear();
+    }
+
+    fn take_continuation(&mut self, det: &Det, t: Instant) -> bool {
+        let at = track::foot(det.rect);
+        let scale = (det.rect[2] - det.rect[0])
+            .max(det.rect[3] - det.rect[1])
+            .max(0.05);
+        let marker = self.continuations.iter().position(|marker| {
+            marker.class == det.class
+                && marker.expires > t
+                && (marker.at[0] - at[0]).hypot(marker.at[1] - at[1]) <= GATE * scale
+        });
+        marker.is_some_and(|index| {
+            self.continuations.remove(index);
+            true
+        })
     }
 
     /// Delay until the next track reaches its retention boundary.

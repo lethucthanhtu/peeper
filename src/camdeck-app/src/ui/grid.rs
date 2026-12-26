@@ -931,9 +931,6 @@ fn tile_menu(ui: &mut egui::Ui, page: usize, slot: usize, device: &DeviceId) -> 
 
 #[cfg(test)]
 pub(crate) mod tests {
-    #[path = "background_tests.rs"]
-    mod background_tests;
-
     use std::time::Duration;
 
     use super::*;

@@ -29,6 +29,7 @@ pub(crate) fn advance_hub(
     request_story_wakeup(hub, ctx, now, pending);
 }
 
+#[cfg(test)]
 pub(crate) fn feed_story(
     state: &AppState,
     hub: &mut Hub,

@@ -53,6 +53,35 @@ pub(crate) fn state_with(ids: &[DeviceId], cam: CameraDetection) -> AppState {
     AppState::new(&dir, &cfg, Layout::default())
 }
 
+pub(crate) fn add_story(hub: &mut Hub, state: &AppState, source: &DeviceId, at: Instant) -> camdeck_sitemap::StoryId {
+    hub.engine_mut()
+        .on_end(
+            &camdeck_sitemap::ViewKey {
+                camera: key_of(state, source),
+                view: camdeck_sitemap::View::Home,
+            },
+            &camdeck_sitemap::TrackEvent::Ended {
+                id: camdeck_sitemap::TrackId::fresh(),
+                at: [0.5, 0.5],
+                heading: 0.0,
+                speed: 0.0,
+                class: Class::Person,
+            },
+            None,
+            at,
+        )
+        .expect("a camera exit opens a story")
+}
+
+pub(crate) fn add_appearance(hub: &mut Hub, at: Instant) {
+    let pixels = vec![128u8; 16 * 16 * 4];
+    let hist = camdeck_sitemap::Hist::from_bgra(&pixels, 16, 16, 64, [0.0, 0.0, 1.0, 1.0])
+        .expect("fixture has a valid histogram");
+    hub.engine_mut()
+        .appearance_mut()
+        .put(camdeck_sitemap::TrackId::fresh(), hist, at);
+}
+
 pub(super) fn trained_open_story() -> (AppState, [DeviceId; 2], Hub, Instant) {
     let (mut state, ids) = confidence::world();
     let mut hub = Hub::default();

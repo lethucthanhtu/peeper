@@ -30,6 +30,7 @@ pub(super) fn started(at: [f32; 2], class: Class) -> TrackEvent {
         id: TrackId::fresh(),
         at,
         class,
+        retention_continuation: false,
     }
 }
 

@@ -226,6 +226,8 @@ struct Job {
     sensitivity: f32,
     at: f64,
     scope: Scope,
+    story_generation: u64,
+    story_enabled: bool,
 }
 
 /// Where in the picture a frame is analysed, and whether its camera just moved.
@@ -240,6 +242,9 @@ pub struct Scope {
 #[derive(Default)]
 struct Shared {
     out: Mutex<Vec<Outcome>>,
+    wakeup: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    story_generation: AtomicU64,
+    story_enabled: AtomicBool,
     model: Mutex<ModelState>,
     backend: Mutex<Backend>,
     analysed: AtomicU64,
@@ -324,6 +329,8 @@ impl Detector {
             sensitivity,
             at: now,
             scope,
+            story_generation: self.shared.story_generation.load(Ordering::Acquire),
+            story_enabled: self.shared.story_enabled.load(Ordering::Acquire),
         };
         match tx.try_send(job) {
             Ok(()) => true,
@@ -343,6 +350,20 @@ impl Detector {
     /// Results finished since the last call, oldest first.
     pub fn take(&self) -> Vec<Outcome> {
         std::mem::take(&mut *lock(&self.shared.out))
+    }
+
+    /// Installs a UI-independent wake-up and closes the race with a result already queued.
+    pub fn set_wakeup(&self, wakeup: Arc<dyn Fn() + Send + Sync>) {
+        *lock(&self.shared.wakeup) = Some(Arc::clone(&wakeup));
+    }
+
+    /// Invalidates queued and in-flight story work when tracking is switched off.
+    pub fn set_story_tracking(&self, enabled: bool) {
+        let was_enabled = self.shared.story_enabled.swap(enabled, Ordering::AcqRel);
+        if was_enabled && !enabled {
+            self.shared.story_generation.fetch_add(1, Ordering::AcqRel);
+            self.clear_pending_story();
+        }
     }
 
     pub fn model_state(&self) -> ModelState {
@@ -461,7 +482,9 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
                         Ok(mut d) => {
                             // The model may have dropped from the GPU to the CPU on this frame.
                             *lock(&shared.backend) = m.backend();
-                            story = crate::story::tap::feed(&frame, &d);
+                            if job.story_enabled {
+                                story = crate::story::tap::feed(&frame, &d);
+                            }
                             if let Some(area) = &job.scope.area {
                                 d.retain(|det| det.rect.in_area(area));
                             }
@@ -492,7 +515,14 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
             })
             .flatten()
             .map(|p| crate::notify_toast::Preview(Arc::new(p)));
-        let Job { id, mode, .. } = job;
+        let Job {
+            id,
+            mode,
+            story_generation,
+            ..
+        } = job;
+        let story_enabled = story_enabled_for_outcome(shared, story_generation);
+        let story_ready = story_enabled && (story.image_px.is_some() || !story.seen.is_empty());
         let mut out = lock(&shared.out);
         if out.len() >= MAX_PENDING {
             out.remove(0);
@@ -504,14 +534,23 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
             detections,
             preview,
             scene_jump,
-            story: Some(story),
+            story: story_enabled.then_some(story),
         });
         drop(out);
+        if story_ready && let Some(wakeup) = lock(&shared.wakeup).as_ref()
+        {
+            wakeup();
+        }
         shared.analysed.fetch_add(1, Ordering::Relaxed);
         shared
             .busy_us
             .fetch_add(start.elapsed().as_micros() as u64, Ordering::Relaxed);
     }
+}
+
+fn story_enabled_for_outcome(shared: &Shared, generation: u64) -> bool {
+    shared.story_enabled.load(Ordering::Acquire)
+        && shared.story_generation.load(Ordering::Acquire) == generation
 }
 
 /// Letterbox, run, decode. A panic inside the model is turned into an error.
@@ -769,6 +808,25 @@ mod tests {
         assert_eq!(d.stats().analysed, 1);
         // A model that is not an `Engine` reports the CPU.
         assert_eq!(d.backend(), Backend::Cpu);
+    }
+
+    #[test]
+    fn tracking_off_drops_story_from_a_frame_already_in_flight() {
+        let pool = BufPool::new(4);
+        let mut d = Detector::spawn(fake(200)).unwrap();
+        d.set_story_tracking(true);
+        let id = DeviceId::new("cam");
+        assert!(d.offer(
+            &id,
+            frame(&pool, [9, 9, 9]),
+            DetectMode::Objects,
+            0.5,
+            &lim(4, 5.0, 10.0),
+            0.0
+        ));
+        d.set_story_tracking(false);
+        let outcomes = wait_for(&d, 1);
+        assert!(outcomes[0].story.is_none());
     }
 
     #[test]

@@ -56,7 +56,11 @@ fn slow_frames_clear_history_but_do_not_extend_track_retention() {
     assert!(has_track(&hub, &state, before_expiry));
 
     let at_expiry = born + RETENTION;
-    assert!(advance_story(&state, &mut hub, at_expiry).is_some());
+    assert_eq!(
+        advance_story(&state, &mut hub, at_expiry),
+        Some(FAST),
+        "the last-observation histogram remains for its own retention window"
+    );
     assert!(!has_track(&hub, &state, at_expiry));
     assert_eq!(hub.held_hists(), 0);
 
@@ -78,7 +82,11 @@ fn a_silent_camera_keeps_history_until_track_retention_expires() {
     assert!(hub.held_hists() > 0);
 
     let at_expiry = born + RETENTION;
-    assert!(advance_story(&state, &mut hub, at_expiry).is_some());
+    assert_eq!(
+        advance_story(&state, &mut hub, at_expiry),
+        Some(FAST),
+        "the last-observation histogram remains for its own retention window"
+    );
     assert!(!has_track(&hub, &state, at_expiry));
     assert!(
         hub.held_hists() > 0,
@@ -111,7 +119,8 @@ fn removing_a_camera_drops_its_track_on_the_next_tick() {
 fn an_empty_hub_does_not_request_a_repaint() {
     let _turn = serial();
     let id = DeviceId::lan("gate");
-    let state = state_with(std::slice::from_ref(&id), vehicles_only());
+    let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+    state.settings.detection.story_tracking = true;
     assert_eq!(
         advance_story(&state, &mut Hub::default(), Instant::now()),
         None
@@ -159,6 +168,41 @@ fn pending_outcome_and_one_millisecond_floor_have_bounded_wakeups() {
     assert_eq!(wakeups.len(), 2);
     assert!(wakeups[0] > Duration::from_millis(1) && wakeups[0] <= Duration::from_secs(7));
     assert_eq!(wakeups[1], Duration::from_millis(1));
+}
+
+#[test]
+fn hub_and_pending_expiry_choose_the_earlier_wakeup_in_both_orders() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+    state.settings.detection.story_tracking = true;
+    let at = Instant::now();
+    let mut hub = Hub::default();
+    hub.feed(&state, &id, Feed::default(), at);
+    let ctx = eframe::egui::Context::default();
+    let delays = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&delays);
+    ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
+
+    crate::ui::story_tick::request_story_wakeup(
+        &hub,
+        &ctx,
+        at,
+        Some(Duration::from_secs(7)),
+    );
+    assert_eq!(*delays.lock().unwrap(), vec![Duration::from_secs(7)]);
+    let ctx = eframe::egui::Context::default();
+    let delays = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&delays);
+    ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
+    crate::ui::story_tick::request_story_wakeup(
+        &hub,
+        &ctx,
+        at + RETENTION - Duration::from_secs(7),
+        Some(Duration::from_secs(600)),
+    );
+
+    assert_eq!(*delays.lock().unwrap(), vec![Duration::from_secs(7)]);
 }
 
 #[test]

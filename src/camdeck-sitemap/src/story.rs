@@ -217,6 +217,17 @@ impl StoryEngine {
         hist: Option<Hist>,
         t: Instant,
     ) -> Option<StoryId> {
+        self.on_end_at(view, ev, hist.map(|hist| (hist, t)), t)
+    }
+
+    /// Opens a story while retaining the original capture time of an appearance histogram.
+    pub fn on_end_at(
+        &mut self,
+        view: &ViewKey,
+        ev: &TrackEvent,
+        hist: Option<(Hist, Instant)>,
+        t: Instant,
+    ) -> Option<StoryId> {
         self.expire(t);
         let TrackEvent::Ended {
             id: track, class, ..
@@ -230,8 +241,8 @@ impl StoryEngine {
         let exit = self.zones.observe(view, ev, t)?;
         self.transit.exit(exit);
         let sink = self.classify(exit, ev);
-        if let Some(h) = hist {
-            self.appearance.put(*track, h, t);
+        if let Some((h, at)) = hist {
+            self.appearance.put(*track, h, at);
         }
         if self.open.len() >= MAX_OPEN {
             self.open.remove(0);
