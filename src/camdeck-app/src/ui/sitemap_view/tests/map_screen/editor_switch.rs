@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn escape_right_after_a_number_is_saved_still_belongs_to_the_heading_being_set() {
+fn escape_right_after_a_number_editor_opened_still_belongs_to_the_heading_being_set() {
     let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
     let change = "Change heading of Gate";
     rig.harness

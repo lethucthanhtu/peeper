@@ -10,7 +10,6 @@ use super::super::{Env, apply_msgs, setup_english_dark, whole_window};
 use super::{WindowHs, built, step};
 
 const CHANGE_FOV: &str = "Change field of view of Gate";
-const CONFIRM_FOV: &str = "Confirm field of view of Gate";
 const CHANGE_REACH: &str = "Change reach of Gate";
 const FOV: &str = "Field of view for Gate";
 const REACH: &str = "Reach for Gate";
@@ -113,7 +112,8 @@ fn site_loss_ends_the_editor_so_the_next_escape_closes_the_map() {
 
     let site = harness.state().state.sitemap.site.clone();
     harness.state_mut().state.sitemap.site = None;
-    step(&mut harness);
+    harness.run();
+    harness.step();
     assert!(
         harness
             .query_by_role_and_label(Role::TextInput, FOV)
@@ -134,19 +134,20 @@ fn an_accesskit_confirm_of_the_other_fact_does_not_swallow_the_next_escape() {
     let _restore = setup_english_dark();
     let env = Env::new();
     let mut state = built(&env.data_dir);
-    state.sitemap.site.as_mut().expect("built map").scale.cov = 1.0;
+    state.sitemap.site.as_mut().expect("built map").scale.cov = 0.0025;
     let mut harness = whole_window(&env, state);
     step(&mut harness);
     set_number(&mut harness, "72.5");
 
     harness
-        .get_by_role_and_label(Role::Button, CONFIRM_FOV)
+        .get_by_role_and_label(Role::Button, "Confirm reach of Gate")
         .scroll_to_me();
     harness.run();
     harness
-        .get_by_role_and_label(Role::Button, CONFIRM_FOV)
+        .get_by_role_and_label(Role::Button, "Confirm reach of Gate")
         .click_accesskit();
-    step(&mut harness);
+    harness.run();
+    harness.step();
     assert!(
         harness
             .query_by_role_and_label(Role::TextInput, FOV)
@@ -173,7 +174,8 @@ fn an_accesskit_change_of_the_other_fact_leaves_escape_for_the_new_editor() {
     harness
         .get_by_role_and_label(Role::Button, CHANGE_REACH)
         .click_accesskit();
-    step(&mut harness);
+    harness.run();
+    harness.step();
     assert!(
         harness
             .query_by_role_and_label(Role::TextInput, REACH)
@@ -188,6 +190,13 @@ fn an_accesskit_change_of_the_other_fact_leaves_escape_for_the_new_editor() {
         "the first Escape closes the new editor"
     );
     assert!(harness.state().state.map_open);
+
+    harness.key_press(Key::Escape);
+    step(&mut harness);
+    assert!(
+        !harness.state().state.map_open,
+        "the second Escape closes the Map"
+    );
 }
 
 #[test]
