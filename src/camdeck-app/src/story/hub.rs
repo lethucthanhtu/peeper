@@ -30,6 +30,7 @@ struct Cam {
     /// The last appearance of each live track, handed to the engine when the track ends.
     hists: TrackHists,
     last: Instant,
+    last_tracked: Option<Instant>,
     /// Smoothed time between analysed frames.
     interval: Duration,
 }
@@ -53,6 +54,7 @@ impl Cam {
             tracker: Tracker::new(),
             hists: TrackHists::default(),
             last: t,
+            last_tracked: None,
             interval: Duration::ZERO,
         }
     }
@@ -150,6 +152,7 @@ impl Hub {
             hists.clear();
         }
         let events = cam.tracker.update(&dets, t);
+        cam.last_tracked = Some(t);
         cam.hists.expire(t);
         for &(i, track) in cam.tracker.assignments() {
             if let Some(h) = hists.get_mut(i).and_then(Option::take) {
@@ -179,9 +182,16 @@ impl Hub {
     pub fn tick(&mut self, state: &AppState, t: Instant) {
         self.cams.retain(|_, cam| {
             state.camera(&cam.source).is_some()
-                && t.saturating_duration_since(cam.last) <= RETENTION
         });
         for cam in self.cams.values_mut() {
+            if cam
+                .last_tracked
+                .is_some_and(|at| t.saturating_duration_since(at) >= RETENTION)
+            {
+                cam.tracker = Tracker::new();
+                cam.hists.clear();
+                cam.last_tracked = None;
+            }
             cam.hists.expire(t);
         }
         self.stories = self.engine.tick(t);
@@ -250,6 +260,7 @@ impl Hub {
             }
             return false;
         }
+        self.tick(state, Instant::now());
         let store = self.engine.appearance_mut();
         if store.enabled && !on {
             store.clear();
