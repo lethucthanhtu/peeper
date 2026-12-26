@@ -32,7 +32,7 @@ fn advance_story(state: &AppState, hub: &mut Hub, now: Instant) -> Option<Durati
     let delays = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&delays);
     ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
-    crate::ui::grid::advance_story(state, hub, &ctx, now);
+    crate::ui::story_tick::advance_story(state, hub, &ctx, now);
     delays.lock().unwrap().first().copied()
 }
 

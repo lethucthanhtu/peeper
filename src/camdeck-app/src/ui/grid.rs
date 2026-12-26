@@ -24,9 +24,6 @@ use crate::i18n;
 use crate::state::{AppState, CameraView, Msg};
 use crate::wiring::serials_match;
 
-mod story_tick;
-pub(crate) use story_tick::advance_story;
-
 /// Smallest target size sent to a tile, so a collapsed window never asks for 0×0.
 const MIN_TARGET_PX: u32 = 16;
 

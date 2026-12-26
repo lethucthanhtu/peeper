@@ -323,7 +323,7 @@ impl eframe::App for CamDeckApp {
     /// example minimised) once a repaint is requested. The scheduler ticker requests one every
     /// 5 s, so scheduled presets keep firing with the window hidden.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        ui::grid::advance_story(
+        ui::story_tick::advance_story(
             &self.engine.state,
             self.ui.grid.detect.story(),
             ctx,
