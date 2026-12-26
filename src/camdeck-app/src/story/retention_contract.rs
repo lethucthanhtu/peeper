@@ -184,12 +184,7 @@ fn hub_and_pending_expiry_choose_the_earlier_wakeup_in_both_orders() {
     let recorded = Arc::clone(&delays);
     ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
 
-    crate::ui::story_tick::request_story_wakeup(
-        &hub,
-        &ctx,
-        at,
-        Some(Duration::from_secs(7)),
-    );
+    crate::ui::story_tick::request_story_wakeup(&hub, &ctx, at, Some(Duration::from_secs(7)));
     assert_eq!(*delays.lock().unwrap(), vec![Duration::from_secs(7)]);
     let ctx = eframe::egui::Context::default();
     let delays = Arc::new(Mutex::new(Vec::new()));

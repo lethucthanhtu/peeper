@@ -266,7 +266,10 @@ fn retention_rebirth_is_marked_only_for_a_nearby_continuation() {
         t0 + RETENTION - Duration::from_millis(250),
     );
     tr.update(&[det([0.2, 0.5])], t0 + RETENTION);
-    let events = tr.update(&[det([0.2, 0.5])], t0 + RETENTION + Duration::from_millis(250));
+    let events = tr.update(
+        &[det([0.2, 0.5])],
+        t0 + RETENTION + Duration::from_millis(250),
+    );
     assert!(matches!(
         events.as_slice(),
         [TrackEvent::Started {
@@ -282,7 +285,10 @@ fn retention_rebirth_is_marked_only_for_a_nearby_continuation() {
         &[det([0.2, 0.5])],
         t0 + RETENTION - Duration::from_millis(250),
     );
-    tr.update(&[det([0.2, 0.5])], t0 + RETENTION + MAX_AGE + Duration::from_secs(1));
+    tr.update(
+        &[det([0.2, 0.5])],
+        t0 + RETENTION + MAX_AGE + Duration::from_secs(1),
+    );
     let events = tr.update(
         &[det([0.2, 0.5])],
         t0 + RETENTION + MAX_AGE + Duration::from_secs(1) + Duration::from_millis(250),
@@ -310,7 +316,10 @@ fn next_expiry_uses_last_observation_when_its_boundary_is_earlier() {
     assert_eq!(delay, Duration::from_secs(1));
     assert_eq!(tr.next_expiry(t0 + RETENTION), None);
     tr.expire(t0 + RETENTION);
-    assert!(tr.is_empty(), "last-observation expiry wins 300 seconds early");
+    assert!(
+        tr.is_empty(),
+        "last-observation expiry wins 300 seconds early"
+    );
 }
 
 #[test]

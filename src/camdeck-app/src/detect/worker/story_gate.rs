@@ -40,9 +40,10 @@ impl StoryGate {
             newly_installed
         };
         let has_story = lock(pending).iter().any(|outcome| {
-            outcome.story.as_ref().is_some_and(|story| {
-                story.image_px.is_some() || !story.seen.is_empty()
-            })
+            outcome
+                .story
+                .as_ref()
+                .is_some_and(|story| story.image_px.is_some() || !story.seen.is_empty())
         });
         if newly_installed && has_story {
             self.notify();

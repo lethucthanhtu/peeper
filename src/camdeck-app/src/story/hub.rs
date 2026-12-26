@@ -312,12 +312,7 @@ impl Hub {
 
     #[cfg(test)]
     pub(crate) fn learned_zone_count(&self) -> usize {
-        self.engine
-            .zones()
-            .export()
-            .values()
-            .map(Vec::len)
-            .sum()
+        self.engine.zones().export().values().map(Vec::len).sum()
     }
 
     #[cfg(test)]
@@ -433,7 +428,8 @@ mod retention_tests {
             "ending a track transfers its last captured histogram"
         );
 
-        let before_expiry = captured + Duration::from_millis(250) + RETENTION - Duration::from_secs(1);
+        let before_expiry =
+            captured + Duration::from_millis(250) + RETENTION - Duration::from_secs(1);
         let wake = hub
             .engine
             .next_expiry(before_expiry)

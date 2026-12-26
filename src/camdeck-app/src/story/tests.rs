@@ -53,7 +53,12 @@ pub(crate) fn state_with(ids: &[DeviceId], cam: CameraDetection) -> AppState {
     AppState::new(&dir, &cfg, Layout::default())
 }
 
-pub(crate) fn add_story(hub: &mut Hub, state: &AppState, source: &DeviceId, at: Instant) -> camdeck_sitemap::StoryId {
+pub(crate) fn add_story(
+    hub: &mut Hub,
+    state: &AppState,
+    source: &DeviceId,
+    at: Instant,
+) -> camdeck_sitemap::StoryId {
     hub.engine_mut()
         .on_end(
             &camdeck_sitemap::ViewKey {
