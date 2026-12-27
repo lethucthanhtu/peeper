@@ -49,13 +49,14 @@ fn to_camera(n: usize) -> Target {
     }
 }
 
-/// The way from camera 0 to camera `n`: a corridor when learned, a line while learning.
-fn way(n: usize, learned: bool) -> Geometry {
+/// The way from camera 0 to camera `n` as `story::predict` makes it: it has a width only when its
+/// chip has an arrival window.
+fn way(n: usize, assessment: Assessment) -> Geometry {
     Geometry::Chord(Chord {
         from: AT[0],
         to: AT[n],
-        learning: !learned,
-        widths_m: learned.then_some((0.5, 1.5)),
+        learning: matches!(assessment, Assessment::Learning { .. }),
+        widths_m: matches!(assessment, Assessment::Ready { .. }).then_some((0.5, 1.5)),
     })
 }
 
@@ -187,7 +188,7 @@ fn a_long_vietnamese_name_wraps_inside_its_chip() {
     let likely = Some(Likelihood::Likely);
     let drawn = draw(
         state,
-        on(vec![chip(to_camera(1), likely, READY, way(1, true))]),
+        on(vec![chip(to_camera(1), likely, READY, way(1, READY))]),
     );
     let chips = drawn.chips();
     let (text, card) = chips.first().expect("the chip is on the canvas");
@@ -206,7 +207,7 @@ fn a_learned_way_is_a_corridor_and_one_still_learned_is_dashes_without_a_number(
             to_camera(1),
             Some(Likelihood::Likely),
             READY,
-            way(1, true),
+            way(1, READY),
         )]),
     );
     assert_eq!(learned.corridors(theme::palette().success).len(), 1);
@@ -216,7 +217,7 @@ fn a_learned_way_is_a_corridor_and_one_still_learned_is_dashes_without_a_number(
     let k_of_n = Assessment::Learning { k: 6, n: 20 };
     let learning = draw(
         placed(),
-        on(vec![chip(to_camera(1), None, k_of_n, way(1, false))]),
+        on(vec![chip(to_camera(1), None, k_of_n, way(1, k_of_n))]),
     );
     for colour in [
         theme::palette().success,
@@ -235,12 +236,12 @@ fn a_likely_way_stands_out_from_a_possible_one() {
     let drawn = draw(
         placed(),
         on(vec![
-            chip(to_camera(1), Some(Likelihood::Likely), READY, way(1, true)),
+            chip(to_camera(1), Some(Likelihood::Likely), READY, way(1, READY)),
             chip(
                 to_camera(2),
                 Some(Likelihood::Possible),
-                Assessment::NoWindow,
-                way(2, true),
+                READY,
+                way(2, READY),
             ),
         ]),
     );
@@ -250,7 +251,33 @@ fn a_likely_way_stands_out_from_a_possible_one() {
     assert!(likely[0] > possible[0], "the likely edge is the wider one");
     let words = drawn.chip_words();
     assert!(words.contains(&"Likely · Yard · 65% · 12-25 s".to_owned()));
-    assert!(words.contains(&"Possible · Shed".to_owned()), "{words:?}");
+    let possible = "Possible · Shed · 65% · 12-25 s".to_owned();
+    assert!(words.contains(&possible), "{words:?}");
+}
+
+#[test]
+fn a_way_without_an_arrival_window_is_only_a_chip() {
+    let no_window = Assessment::NoWindow;
+    let possible = Some(Likelihood::Possible);
+    let drawn = draw(
+        placed(),
+        on(vec![chip(
+            to_camera(2),
+            possible,
+            no_window,
+            way(2, no_window),
+        )]),
+    );
+    for colour in [
+        theme::palette().success,
+        theme::palette().warning,
+        theme::palette().text_muted,
+    ] {
+        assert!(drawn.corridors(colour).is_empty());
+    }
+    assert_eq!(drawn.dashes(), 0);
+    assert_eq!(drawn.chip_words(), ["Possible · Shed"]);
+    assert!(drawn.listed.is_empty(), "{:?}", drawn.listed);
 }
 
 #[test]
@@ -312,12 +339,8 @@ fn a_camera_missing_from_the_map_has_its_chip_in_both_lists() {
 fn a_chip_with_no_room_on_the_canvas_is_listed_by_its_words() {
     // Each story puts a chip at the same camera; the places beside it run out.
     let crowd = (1..=6).map(|id| {
-        let to = chip(
-            to_camera(1),
-            Some(Likelihood::Possible),
-            Assessment::Learning { k: id, n: 20 },
-            way(1, true),
-        );
+        let k_of_n = Assessment::Learning { k: id, n: 20 };
+        let to = chip(to_camera(1), None, k_of_n, way(1, k_of_n));
         story(u64::from(id), vec![to])
     });
     let drawn = draw(
@@ -332,7 +355,7 @@ fn a_chip_with_no_room_on_the_canvas_is_listed_by_its_words() {
     let mut all = [on_canvas, drawn.listed.clone()].concat();
     all.sort();
     let every: Vec<_> = (1..=6)
-        .map(|k| format!("Possible · Yard · Learning {k} of 20"))
+        .map(|k| format!("Yard · Learning {k} of 20"))
         .collect();
     assert_eq!(all, every, "each chip is in exactly one of the two places");
 }

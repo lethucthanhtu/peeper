@@ -48,13 +48,16 @@ fn the_predicted_map_draws_a_learned_way_and_one_still_being_learned() {
     assert!(!dashes(&shapes, theme::palette().text_muted).is_empty());
 }
 
+/// The walks are those of the test above, which draw two chips and a corridor.
 #[test]
-fn the_map_with_prediction_off_draws_no_prediction() {
-    let (_, shapes) = drawn(fixture::shot(Scene::PredictOff, Lang::En));
-    let said = said(&shapes);
-    let predicted = |t: &String| t.starts_with(predict::likely()) || *t == side_is_learning();
-    assert!(!said.iter().any(predicted), "{said:?}");
-    assert_eq!(likely_corridors(&shapes), 0);
+fn the_map_with_prediction_or_tracking_off_draws_no_prediction() {
+    for scene in [Scene::PredictOff, Scene::TrackingOff] {
+        let (_, shapes) = drawn(fixture::shot(scene, Lang::En));
+        let said = said(&shapes);
+        let predicted = |t: &String| t.starts_with(predict::likely()) || *t == side_is_learning();
+        assert!(!said.iter().any(predicted), "{scene:?}: {said:?}");
+        assert_eq!(likely_corridors(&shapes), 0, "{scene:?}");
+    }
 }
 
 /// `words` keeps only the text that lies inside the clip rectangle it is painted with, here that
