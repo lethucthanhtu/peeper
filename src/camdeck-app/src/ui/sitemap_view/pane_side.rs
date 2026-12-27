@@ -66,9 +66,11 @@ pub(super) fn show(
                     crate::ui::map::side::show(ui, cx.state, cx.unplaced, None, msgs);
                 });
             }
-            if prediction::has_panel_entries(prediction_state) {
+            if prediction::has_panel_entries(prediction_state, cx.site) {
                 card(ui, |ui| {
-                    prediction::panel_entries(ui, prediction_state, |camera| cx.name(camera))
+                    prediction::panel_entries(ui, prediction_state, cx.site, |camera| {
+                        cx.name(camera)
+                    });
                 });
             }
             card(ui, |ui| edit::blind_spots(ui, cx, mem, msgs));

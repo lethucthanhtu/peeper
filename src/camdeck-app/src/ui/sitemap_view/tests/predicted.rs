@@ -11,6 +11,7 @@ use egui_kittest::kittest::Queryable;
 
 use super::{dev, empty_site, key, state_with_map, state_with_unlinked_map};
 use crate::i18n;
+use crate::i18n::map::predict_view;
 use crate::state::AppState;
 use crate::story::{
     Assessment, Chip, Chord, Geometry, GeometryReason, Prediction, PredictionState,
@@ -111,9 +112,12 @@ fn draw(state: AppState, model: Prediction) -> Drawn {
             let PredictionState::On(model) = &prediction else {
                 return;
             };
-            *out.borrow_mut() = prediction::off_canvas(model, &mem.prediction_no_room, |camera| {
-                crate::story::site::camera_name(&state, camera)
-            });
+            *out.borrow_mut() = prediction::off_canvas(
+                model,
+                state.sitemap.site.as_ref(),
+                &mem.prediction_no_room,
+                |camera| crate::story::site::camera_name(&state, camera),
+            );
         });
     // A story on screen asks for a frame each second, so the harness never settles.
     harness.run_steps(4);
@@ -141,6 +145,11 @@ impl Drawn {
             }
         }
         out
+    }
+
+    /// How many labels and headings of the side column say exactly `words`.
+    fn side_labels(&self, words: &str) -> usize {
+        self.harness.query_all_by_label(words).count()
     }
 
     fn chip_words(&self) -> Vec<String> {
@@ -280,6 +289,23 @@ fn an_unplaced_camera_has_its_chip_in_the_tray_and_nowhere_else() {
     assert!(labels[0].starts_with("Yard"), "{labels:?}");
     assert!(drawn.chip_words().is_empty());
     assert!(drawn.listed.is_empty(), "{:?}", drawn.listed);
+    assert_eq!(drawn.side_labels(words), 0);
+    assert_eq!(drawn.side_labels(predict_view::panel_title()), 0);
+}
+
+#[test]
+fn a_camera_missing_from_the_map_has_its_chip_in_both_lists() {
+    let mut state = state_with_unlinked_map(3);
+    let site = state.sitemap.site.as_mut().expect("a built map");
+    site.cameras.retain(|view, _| view.camera != key(1));
+    let tray = Geometry::Tray { camera: key(1) };
+    let likely = Some(Likelihood::Likely);
+    let drawn = draw(state, on(vec![chip(to_camera(1), likely, READY, tray)]));
+    let words = "Likely · Yard · 65% · 12-25 s";
+    assert!(drawn.chip_words().is_empty());
+    assert_eq!(drawn.listed, [words]);
+    assert_eq!(drawn.side_labels(words), 1);
+    assert_eq!(drawn.side_labels(predict_view::panel_title()), 1);
 }
 
 #[test]

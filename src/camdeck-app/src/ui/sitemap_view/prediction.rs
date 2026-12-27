@@ -2,8 +2,12 @@
 
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
 
+use camdeck_sitemap::model::SiteFile;
+
 use crate::i18n::map::{predict, predict_view};
-use crate::story::{Assessment, Geometry, Prediction, PredictionState, StoryPrediction, Target};
+use crate::story::{
+    Assessment, Chip, Geometry, Prediction, PredictionState, StoryPrediction, Target,
+};
 use crate::ui::map::view::cards::card;
 use crate::ui::theme;
 
@@ -285,13 +289,22 @@ pub(super) fn status(ui: &mut egui::Ui, state: &PredictionState) {
     }
 }
 
-pub(super) fn has_panel_entries(state: &PredictionState) -> bool {
+/// Whether the chip shows in the tray, beside the row of its camera. A camera that is not in the
+/// saved map has no row there, so its chip must be listed instead.
+fn in_tray(site: Option<&SiteFile>, chip: &Chip) -> bool {
+    match &chip.geometry {
+        Geometry::Tray { camera } => site.is_some_and(|site| super::tray::has_row(site, camera)),
+        _ => false,
+    }
+}
+
+pub(super) fn has_panel_entries(state: &PredictionState, site: &SiteFile) -> bool {
     matches!(
         state,
         PredictionState::On(model)
-            if model.stories.iter().any(|story| story.chips.iter().any(|chip| {
-                !matches!(chip.geometry, Geometry::Tray { .. })
-            }))
+            if model.stories.iter().any(|story| {
+                story.chips.iter().any(|chip| !in_tray(Some(site), chip))
+            })
     )
 }
 
@@ -300,6 +313,7 @@ pub(super) fn has_panel_entries(state: &PredictionState) -> bool {
 pub(super) fn panel_entries(
     ui: &mut egui::Ui,
     state: &PredictionState,
+    site: &SiteFile,
     names: impl Fn(&camdeck_sitemap::CameraKey) -> String,
 ) {
     let PredictionState::On(model) = state else {
@@ -308,7 +322,7 @@ pub(super) fn panel_entries(
     super::panels::heading(ui, predict_view::panel_title());
     for story in &model.stories {
         for chip in &story.chips {
-            if !matches!(chip.geometry, Geometry::Tray { .. }) {
+            if !in_tray(Some(site), chip) {
                 ui.label(chip_text(chip, &names));
             }
         }
@@ -319,13 +333,16 @@ pub(super) fn panel_entries(
 /// in `no_room`. A chip in the tray is not listed, as it shows there beside its camera.
 pub(crate) fn off_canvas(
     model: &Prediction,
+    site: Option<&SiteFile>,
     no_room: &[ChipKey],
     names: impl Fn(&camdeck_sitemap::CameraKey) -> String,
 ) -> Vec<String> {
     let mut out = Vec::new();
     for story in &model.stories {
         for chip in &story.chips {
-            if matches!(chip.geometry, Geometry::None) || no_room.contains(&chip_key(story, chip)) {
+            let nowhere = matches!(chip.geometry, Geometry::None | Geometry::Tray { .. })
+                && !in_tray(site, chip);
+            if nowhere || no_room.contains(&chip_key(story, chip)) {
                 out.push(chip_text(chip, &names));
             }
         }

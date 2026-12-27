@@ -4,7 +4,8 @@
 
 use eframe::egui;
 
-use camdeck_sitemap::ViewKey;
+use camdeck_sitemap::model::SiteFile;
+use camdeck_sitemap::{CameraKey, ViewKey};
 
 use super::markers::Ctx;
 use super::{ViewState, badge, prediction};
@@ -23,6 +24,12 @@ pub fn entries(cx: &Ctx) -> Vec<(ViewKey, String)> {
             ))
         })
         .collect()
+}
+
+/// Whether `camera` has a row in the tray: the rule of [`entries`].
+pub(super) fn has_row(site: &SiteFile, camera: &CameraKey) -> bool {
+    let mut views = site.cameras.iter().filter(|(v, _)| v.camera == *camera);
+    views.any(|(view, pose)| !badge::linked(site, &view.camera, pose))
 }
 
 /// The tray card: nothing when every camera is on the map. One focusable row per camera; Enter or

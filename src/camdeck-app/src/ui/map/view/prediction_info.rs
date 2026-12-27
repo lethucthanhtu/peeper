@@ -66,7 +66,8 @@ fn body(ui: &mut egui::Ui, app: &AppState, shown: Shown<'_>) {
             ui.label(predict::tracking_off());
         }
         PredictionState::On(model) => {
-            let entries = prediction_off_canvas(model, shown.no_room, |camera| {
+            let site = app.sitemap.site.as_ref();
+            let entries = prediction_off_canvas(model, site, shown.no_room, |camera| {
                 site::camera_name(app, camera)
             });
             if entries.is_empty() {
