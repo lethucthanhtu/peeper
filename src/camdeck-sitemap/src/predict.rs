@@ -2,9 +2,9 @@
 //! constant velocity on the ground, not in the picture, because perspective makes a steady walk
 //! speed up in pixels as it comes closer.
 //!
-//! Everything is in the camera frame (+y along the heading, +x to its right, metres). Placing
-//! the path on the map also needs the position and yaw of the pose; whoever does that has to
-//! check their confidence, which this module does not read.
+//! Everything is in the camera frame (+y along the heading, +x to its right, metres). Projection
+//! requires a trusted pose and calibration that `PinholeCamera::new` accepts. Placing the path on
+//! the map also needs the position and yaw of the pose.
 
 use camdeck_geo::PinholeCamera;
 use camdeck_geo::estimate::ConfidenceLabel;
@@ -30,6 +30,8 @@ const MAX_SPEED_MPS: f32 = 12.0;
 /// one of its finest cells (8 px). A foot that projects farther is so near the horizon that one
 /// pixel is many metres, and its path means nothing.
 const MAX_RANGE_M: f32 = 50.0;
+/// An angle is trusted when its absolute standard deviation is no wider than this many degrees.
+pub const ANGLE_SIGMA_LIMIT_DEG: f32 = 15.0;
 
 /// One ground point per entry of [`STEPS_S`], metres in the camera frame.
 pub type GroundPath = [[f32; 2]; STEPS_S.len()];
@@ -45,6 +47,20 @@ pub fn predicted_path(
     ground_path(&camera(pose.pose()?, image_px)?, image_px, motion)
 }
 
+/// Project one normalised picture point to the ground in camera-frame metres.
+///
+/// `None` when the pose is not known, its height, tilt or field of view is Low, the picture has
+/// no positive finite size, the point is not finite, it is at or above the horizon, or it is more
+/// than [`MAX_RANGE_M`] from the camera.
+pub fn ground_point(pose: &PoseState, image_px: [f32; 2], point: [f32; 2]) -> Option<[f32; 2]> {
+    project_ground(&camera(pose.pose()?, image_px)?, image_px, point)
+}
+
+/// Build the pinhole camera once for consumers that project more than one point from one frame.
+pub fn camera_for_prediction(pose: &PoseState, image_px: [f32; 2]) -> Option<PinholeCamera> {
+    camera(pose.pose()?, image_px)
+}
+
 /// The ground path of a track seen by `camera`. `None` when the picture has no positive, finite
 /// size, the motion was measured over less than [`MIN_OVER_S`] or was faster than
 /// [`MAX_SPEED_MPS`], either end of it is at or above the horizon or farther than
@@ -57,20 +73,13 @@ pub fn ground_path(
     image_px: [f32; 2],
     motion: &TrackMotion,
 ) -> Option<GroundPath> {
-    let usable = image_px.iter().all(|&side| side > 0.0 && side.is_finite())
-        && motion.over_s >= MIN_OVER_S
-        && motion.over_s.is_finite();
+    let usable = picture_size(image_px) && motion.over_s >= MIN_OVER_S && motion.over_s.is_finite();
     if !usable {
         return None;
     }
-    let ground = |p: [f32; 2]| camera.image_to_ground([p[0] * image_px[0], p[1] * image_px[1]]);
     let back = |axis: usize| motion.foot[axis] - motion.velocity[axis] * motion.over_s;
-    let from = ground([back(0), back(1)])?;
-    let to = ground(motion.foot)?;
-    let out_of_range = |p: [f32; 2]| p[0].hypot(p[1]) > MAX_RANGE_M;
-    if out_of_range(from) || out_of_range(to) {
-        return None;
-    }
+    let from = project_ground(camera, image_px, [back(0), back(1)])?;
+    let to = project_ground(camera, image_px, motion.foot)?;
     let speed = (to[0] - from[0]).hypot(to[1] - from[1]) / motion.over_s;
     if speed > MAX_SPEED_MPS {
         return None;
@@ -82,12 +91,26 @@ pub fn ground_path(
     path.iter().flatten().all(|v| v.is_finite()).then_some(path)
 }
 
+fn picture_size(image_px: [f32; 2]) -> bool {
+    image_px.iter().all(|&side| side > 0.0 && side.is_finite())
+}
+
+/// The single pixel-to-ground projection used by paths and their start point.
+fn project_ground(camera: &PinholeCamera, image_px: [f32; 2], point: [f32; 2]) -> Option<[f32; 2]> {
+    if !picture_size(image_px) || !point.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let ground = camera.image_to_ground([point[0] * image_px[0], point[1] * image_px[1]])?;
+    (ground.iter().all(|v| v.is_finite()) && ground[0].hypot(ground[1]) <= MAX_RANGE_M)
+        .then_some(ground)
+}
+
 /// The camera model of `pose`; `None` when it is not trusted or not usable.
 fn camera(pose: &CameraPose, image_px: [f32; 2]) -> Option<PinholeCamera> {
-    let low = [pose.height_m, pose.tilt_deg, pose.hfov_deg]
-        .iter()
-        .any(|e| e.label() == ConfidenceLabel::Low);
-    if low {
+    if !trusted_projection_pose(pose) {
+        return None;
+    }
+    if !picture_size(image_px) {
         return None;
     }
     let [w, h] = image_px;
@@ -101,6 +124,39 @@ fn camera(pose: &CameraPose, image_px: [f32; 2]) -> Option<PinholeCamera> {
         0.0,
     )
     .ok()
+}
+
+/// Whether projection inputs are finite, physically usable, and sufficiently trusted.
+pub fn trusted_projection_pose(pose: &CameraPose) -> bool {
+    let hfov_f_px = 0.5 / (pose.hfov_deg.value.to_radians() / 2.0).tan();
+    pose.height_m.label() != ConfidenceLabel::Low
+        && pose.height_m.value.is_finite()
+        && pose.height_m.value > 0.0
+        && pose.height_m.cov.is_finite()
+        && pose.height_m.cov >= 0.0
+        && trusted_angle(pose.tilt_deg)
+        && trusted_angle(pose.hfov_deg)
+        && pose.hfov_deg.value.is_finite()
+        && pose.hfov_deg.value > 0.0
+        && pose.hfov_deg.value < 180.0
+        && pose.tilt_deg.value.to_radians().abs() < camdeck_geo::camera::MAX_TILT_RAD
+        && PinholeCamera::new(
+            hfov_f_px,
+            [0.0, 0.0],
+            pose.distortion,
+            pose.height_m.value,
+            pose.tilt_deg.value.to_radians(),
+            0.0,
+        )
+        .is_ok()
+}
+
+/// Angle confidence must use an absolute sigma: relative error makes zero degrees look unknown.
+pub fn trusted_angle(angle: camdeck_geo::Estimate<f32>) -> bool {
+    angle.value.is_finite()
+        && angle.cov.is_finite()
+        && angle.cov >= 0.0
+        && angle.cov.sqrt() <= ANGLE_SIGMA_LIMIT_DEG
 }
 
 #[cfg(test)]
@@ -286,6 +342,38 @@ mod tests {
     }
 
     #[test]
+    fn a_ground_point_uses_the_same_projection_as_the_path() {
+        let state = known(pose());
+        let foot = ground_point(&state, IMAGE_PX, [0.75, 0.5]).expect("a ground point");
+        assert_near(foot, [2.1213, 3.0]);
+        let path = predicted_path(&state, IMAGE_PX, &walk()).expect("a path");
+        assert_near(path[0], [2.3865, 2.25]);
+        assert!(
+            (path[0][0] - foot[0]).hypot(path[0][1] - foot[1]) > 0.5,
+            "the path start is half a second ahead of the current point"
+        );
+        assert_eq!(ground_point(&state, IMAGE_PX, [0.5, 0.0]), None);
+        assert_eq!(ground_point(&state, IMAGE_PX, [0.5, 0.01]), None);
+        assert_eq!(ground_point(&state, IMAGE_PX, [1.5, 0.057]), None);
+        assert_eq!(ground_point(&state, [0.0, 1000.0], [0.75, 0.5]), None);
+        assert_eq!(ground_point(&state, [f32::NAN, 1000.0], [0.75, 0.5]), None);
+        assert_eq!(ground_point(&state, IMAGE_PX, [f32::NAN, 0.5]), None);
+        assert_eq!(ground_point(&state, IMAGE_PX, [0.0, 0.0]), None);
+    }
+
+    #[test]
+    fn a_ground_point_requires_a_trusted_camera_pose() {
+        let since = Instant::now();
+        assert_eq!(
+            ground_point(&PoseState::Unknown { since }, IMAGE_PX, [0.75, 0.5]),
+            None
+        );
+        let mut low = pose();
+        low.tilt_deg = estimate(45.0, 0.35);
+        assert_eq!(ground_point(&known(low), IMAGE_PX, [0.75, 0.5]), None);
+    }
+
+    #[test]
     fn a_foot_at_or_above_the_horizon_has_no_path() {
         for y in [0.0, -0.1] {
             let up = moved([0.5, 0.5], [0.5, y], 1.0);
@@ -299,8 +387,8 @@ mod tests {
     fn a_low_height_tilt_or_lens_has_no_path() {
         let blur: [fn(&mut CameraPose); 3] = [
             |p| p.height_m = estimate(3.0, 0.31),
-            |p| p.tilt_deg = estimate(45.0, 0.31),
-            |p| p.hfov_deg = estimate(90.0, 0.31),
+            |p| p.tilt_deg = estimate(45.0, 0.35),
+            |p| p.hfov_deg = estimate(90.0, 0.25),
         ];
         for (i, blur) in blur.into_iter().enumerate() {
             let mut low = pose();

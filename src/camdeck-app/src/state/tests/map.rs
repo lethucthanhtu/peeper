@@ -209,3 +209,25 @@ fn opening_the_map_forgets_a_day_events_fetch_parked_by_eco() {
         );
     }
 }
+
+#[test]
+fn the_prediction_switch_is_saved_and_loaded_without_changing_other_map_settings() {
+    let id = DeviceId::lan("gate");
+    let mut state = state_with(&id);
+    assert!(state.settings.map.prediction);
+    let mut next = state.settings.map.clone();
+    next.prediction = false;
+
+    assert!(matches!(
+        update(&mut state, Msg::SetMapConfig(next)).as_slice(),
+        [Effect::SaveConfig]
+    ));
+    assert!(!state.settings.map.prediction);
+    assert!(state.settings.map.auto_scan);
+
+    let dir = crate::test_home::data_dir();
+    let config = state.to_config();
+    let reloaded = AppState::new(&dir, &config, Layout::default());
+    assert!(!reloaded.settings.map.prediction);
+    assert!(reloaded.settings.map.auto_scan);
+}

@@ -1,5 +1,5 @@
-//! Under the preview, `DetectUi::poll` drives the learned-file saver, which can delete the
-//! learned file. The fixtures must keep that file in a temp dir and never touch a real one.
+//! The app logic syncs tracking settings to the learned-file saver. Fixtures keep that file in a
+//! temp dir and never touch a real one.
 
 use super::*;
 
@@ -23,9 +23,13 @@ fn poll_never_touches_a_learned_file_outside_its_data_dir() {
     let own = st.settings.learned_file.clone();
     std::fs::create_dir_all(own.parent().expect("parent")).expect("mkdir");
     std::fs::write(&own, b"own").expect("write");
-    let mut d = DetectUi::default();
-    d.poll(&st);
-    drop(d);
+    crate::ui::story_tick::advance_hub(
+        &st,
+        &mut crate::story::Hub::default(),
+        &eframe::egui::Context::default(),
+        std::time::Instant::now(),
+        None,
+    );
     assert_eq!(std::fs::read(&sentinel).expect("read"), b"sentinel");
     assert!(!own.exists(), "tracking off wipes the fixture's own file");
 }

@@ -267,6 +267,7 @@ pub(crate) fn background(
     tiles: &dyn TileSource,
     mem: &mut GridMemory,
     window: eco::Window,
+    ctx: &egui::Context,
 ) -> Vec<Msg> {
     if !state.settings.eco || !window.hidden || state.playback.is_some() {
         return Vec::new();
@@ -280,10 +281,10 @@ pub(crate) fn background(
             && !hidden.contains(&cam.id);
         mem.set_visible(tiles, &cam.id, keep);
         if keep {
-            feed_detection(state, tiles, mem, &cam.id);
+            feed_detection(state, tiles, mem, &cam.id, ctx);
         }
     }
-    mem.detect.poll(state)
+    mem.detect.poll(state, ctx)
 }
 
 /// Keeps local detection fed while the window is hidden in the tray and Eco is off (so `App::ui`
@@ -293,6 +294,7 @@ pub(crate) fn background_detect(
     state: &AppState,
     tiles: &dyn TileSource,
     mem: &mut GridMemory,
+    ctx: &egui::Context,
 ) -> Vec<Msg> {
     if state.settings.eco || state.playback.is_some() {
         return Vec::new();
@@ -305,27 +307,48 @@ pub(crate) fn background_detect(
             && vis.get(&cam.id).copied().unwrap_or(false)
             && !hidden.contains(&cam.id);
         if keep {
-            feed_detection(state, tiles, mem, &cam.id);
+            feed_detection(state, tiles, mem, &cam.id, ctx);
         }
     }
-    mem.detect.poll(state)
+    mem.detect.poll(state, ctx)
 }
 
 /// Hands the latest frame of a detecting camera to the detector while the window is hidden.
 /// `show_with` does not run then, so nothing else puts a zoomed tile's decoder back on the full
 /// frame: do it here (ADR-0053), and drop any cropped frame still in flight, since detection on
 /// a crop misses motion outside it and puts the boxes in the wrong place.
-fn feed_detection(state: &AppState, tiles: &dyn TileSource, mem: &mut GridMemory, id: &DeviceId) {
+fn feed_detection(
+    state: &AppState,
+    tiles: &dyn TileSource,
+    mem: &mut GridMemory,
+    id: &DeviceId,
+    ctx: &egui::Context,
+) {
     if let Some((crop, sharp)) = mem.crops.get_mut(id).and_then(|dc| dc.full_frame()) {
         tiles.set_zoom_crop(id, crop, sharp);
     }
     if let Some(f) = tiles.take_frame(id)
         && f.crop.is_full()
     {
-        let view = state.detect_view(id);
-        mem.detect
-            .offer_in(&state.settings.detection, state.settings.eco, id, f, view);
+        offer_detection_frame(state, mem, id, f, ctx);
     }
+}
+
+fn offer_detection_frame(
+    state: &AppState,
+    mem: &mut GridMemory,
+    id: &DeviceId,
+    frame: camdeck_core::frame::DecodedFrame,
+    ctx: &egui::Context,
+) {
+    mem.detect.offer_in_with_wakeup(
+        &state.settings.detection,
+        state.settings.eco,
+        id,
+        frame,
+        state.detect_view(id),
+        ctx,
+    );
 }
 
 pub fn show(
@@ -410,7 +433,7 @@ pub fn show_with(
     if mem.selected.as_ref().is_some_and(|id| !known(id)) {
         mem.selected = None;
     }
-    msgs.extend(mem.detect.poll(state));
+    msgs.extend(mem.detect.poll(state, ui.ctx()));
     let gl = frame.gl().cloned();
     if let Some(gl) = &gl {
         mem.textures.retain(gl, known);
@@ -513,9 +536,7 @@ pub fn show_with(
             // Detection reads only full frames: a cropped one still in flight when detection
             // turned on would put the boxes in the wrong place.
             if f.crop.is_full() {
-                let view = state.detect_view(&id);
-                mem.detect
-                    .offer_in(&state.settings.detection, state.settings.eco, &id, f, view);
+                offer_detection_frame(state, mem, &id, f, ui.ctx());
             }
         }
         // The picture sits fitted inside the cell. The decoder is sized to the cell (stable), the
@@ -932,7 +953,9 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     use super::*;
-
+    mod background_tests;
+    #[path = "wakeup.rs"]
+    mod wakeup;
     /// One headless frame with the pointer at `at`, pressed or released.
     pub(crate) fn click_frame(at: egui::Pos2, pressed: bool) -> egui::RawInput {
         egui::RawInput {
@@ -1166,7 +1189,7 @@ pub(crate) mod tests {
     fn a_hidden_eco_window_keeps_only_the_detection_camera_streaming() {
         let (st, watched, plain) = eco_state();
         let (tiles, mut mem) = (Rec::default(), GridMemory::default());
-        let msgs = background(&st, &tiles, &mut mem, HIDDEN);
+        let msgs = background(&st, &tiles, &mut mem, HIDDEN, &egui::Context::default());
         assert!(msgs.is_empty(), "nothing to report yet: {msgs:?}");
         let mut seen = tiles.visible();
         seen.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
@@ -1178,36 +1201,8 @@ pub(crate) mod tests {
             "only the detection camera's frames are taken, and they are not uploaded"
         );
         // A second pass changes nothing: the tiles are told only on change.
-        background(&st, &tiles, &mut mem, HIDDEN);
+        background(&st, &tiles, &mut mem, HIDDEN, &egui::Context::default());
         assert_eq!(tiles.visible().len(), 2);
-    }
-
-    #[test]
-    fn eco_off_a_shown_window_or_playback_leave_the_tiles_alone() {
-        let (mut st, watched, _) = eco_state();
-        let (tiles, mut mem) = (Rec::default(), GridMemory::default());
-        // A window the user is looking at: `show_with` owns the visibility.
-        background(&st, &tiles, &mut mem, eco::Window::default());
-        // A blurred but visible window runs `ui`, so `show_with` handles it as well.
-        let blurred = eco::Window {
-            hidden: false,
-            unfocused: true,
-        };
-        background(&st, &tiles, &mut mem, blurred);
-        // Playback sets every tile invisible itself.
-        st.playback = Some(super::super::shell::tests::playback_of(&watched));
-        background(&st, &tiles, &mut mem, HIDDEN);
-        // Eco off: hiding the window changes nothing (the behaviour before Eco existed).
-        st.playback = None;
-        st.settings.eco = false;
-        background(&st, &tiles, &mut mem, HIDDEN);
-        assert!(tiles.visible().is_empty() && tiles.taken().is_empty());
-
-        // `background_detect` feeds detecting cameras while hidden without pausing any tile.
-        let msgs = background_detect(&st, &tiles, &mut mem);
-        assert!(msgs.is_empty());
-        assert!(tiles.visible().is_empty(), "streams stay untouched");
-        assert_eq!(tiles.taken(), vec![watched]);
     }
 
     /// Regression: the hidden, non-Eco path offered frames without the camera's view, so the
@@ -1222,7 +1217,7 @@ pub(crate) mod tests {
             ..Rec::default()
         };
         let mut mem = GridMemory::default();
-        background_detect(&st, &tiles, &mut mem);
+        background_detect(&st, &tiles, &mut mem, &egui::Context::default());
         assert_eq!(tiles.taken(), vec![watched.clone()]);
         assert_eq!(
             mem.detect.settle_moves(&watched),
@@ -1263,7 +1258,7 @@ pub(crate) mod tests {
         };
         // Eco on, hidden.
         let mut mem = GridMemory::default();
-        background(&st, &tiles, &mut mem, HIDDEN);
+        background(&st, &tiles, &mut mem, HIDDEN, &egui::Context::default());
         assert_eq!(tiles.taken(), vec![watched.clone()]);
         assert_eq!(
             mem.detect.settle_moves(&watched),
@@ -1273,7 +1268,7 @@ pub(crate) mod tests {
         // Eco off, hidden in the tray.
         st.settings.eco = false;
         let mut mem = GridMemory::default();
-        background_detect(&st, &tiles, &mut mem);
+        background_detect(&st, &tiles, &mut mem, &egui::Context::default());
         assert_eq!(tiles.taken().len(), 2);
         assert_eq!(
             mem.detect.settle_moves(&watched),
@@ -1297,9 +1292,9 @@ pub(crate) mod tests {
             mem.crops.insert(plain.clone(), zoomed_crop().0);
             let run = |mem: &mut GridMemory| {
                 if eco {
-                    background(&st, &tiles, mem, HIDDEN)
+                    background(&st, &tiles, mem, HIDDEN, &egui::Context::default())
                 } else {
-                    background_detect(&st, &tiles, mem)
+                    background_detect(&st, &tiles, mem, &egui::Context::default())
                 }
             };
             run(&mut mem);
@@ -1320,12 +1315,12 @@ pub(crate) mod tests {
     fn closing_playback_in_a_hidden_eco_window_restarts_the_detection_camera() {
         let (mut st, watched, plain) = eco_state();
         let (tiles, mut mem) = (Rec::default(), GridMemory::default());
-        background(&st, &tiles, &mut mem, HIDDEN);
+        background(&st, &tiles, &mut mem, HIDDEN, &egui::Context::default());
         st.playback = Some(super::super::shell::tests::playback_of(&watched));
         mem.hide_all(&tiles, &st);
         assert!(!mem.shown(&watched) && !mem.shown(&plain));
         st.playback = None;
-        background(&st, &tiles, &mut mem, HIDDEN);
+        background(&st, &tiles, &mut mem, HIDDEN, &egui::Context::default());
         assert!(mem.shown(&watched), "the detection camera streams again");
         assert_eq!(tiles.visible().last(), Some(&(watched, true)));
     }
@@ -1335,7 +1330,7 @@ pub(crate) mod tests {
         let (mut st, watched, plain) = eco_state();
         st.settings.detection.enabled = false;
         let (tiles, mut mem) = (Rec::default(), GridMemory::default());
-        background(&st, &tiles, &mut mem, HIDDEN);
+        background(&st, &tiles, &mut mem, HIDDEN, &egui::Context::default());
         assert!(!mem.shown(&watched) && !mem.shown(&plain));
         assert!(tiles.taken().is_empty());
     }
@@ -1346,7 +1341,7 @@ pub(crate) mod tests {
         st.layout.pages = vec![Vec::new(), vec![Some(watched.clone())]];
         st.page = 0;
         let (tiles, mut mem) = (Rec::default(), GridMemory::default());
-        background(&st, &tiles, &mut mem, HIDDEN);
+        background(&st, &tiles, &mut mem, HIDDEN, &egui::Context::default());
         assert!(!mem.shown(&watched), "it is not on the visible page");
     }
 

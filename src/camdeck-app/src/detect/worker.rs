@@ -32,6 +32,10 @@ use super::motion::MotionDetector;
 use super::sentinel;
 use super::winml::WinMlModel;
 use super::{Bgra, Detection, preprocess, yolox};
+mod outcome;
+mod pending;
+mod story_gate;
+pub use outcome::Outcome;
 
 /// Seconds after which a camera that stopped sending frames frees its analysis slot.
 pub const EVICT_AFTER: f64 = 3.0;
@@ -207,18 +211,6 @@ fn device_after_crash_marker(device: DetectDevice, marker: Option<&Path>) -> Det
     device
 }
 
-/// The result of analysing one frame.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Outcome {
-    pub id: DeviceId,
-    pub mode: DetectMode,
-    pub detections: Vec<Detection>,
-    /// A small copy of the analysed frame for the toast, only when something was found.
-    pub preview: Option<crate::notify_toast::Preview>,
-    pub scene_jump: bool,
-    pub story: crate::story::Feed,
-}
-
 /// Counters for the status line and the CPU measurement.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Stats {
@@ -235,6 +227,8 @@ struct Job {
     sensitivity: f32,
     at: f64,
     scope: Scope,
+    story_generation: u64,
+    story_enabled: bool,
 }
 
 /// Where in the picture a frame is analysed, and whether its camera just moved.
@@ -249,6 +243,7 @@ pub struct Scope {
 #[derive(Default)]
 struct Shared {
     out: Mutex<Vec<Outcome>>,
+    story: story_gate::StoryGate,
     model: Mutex<ModelState>,
     backend: Mutex<Backend>,
     analysed: AtomicU64,
@@ -326,6 +321,7 @@ impl Detector {
             return false;
         }
         let Some(tx) = &self.tx else { return false };
+        let (story_generation, story_enabled) = self.shared.story.stamp();
         let job = Job {
             id: id.clone(),
             frame,
@@ -333,6 +329,8 @@ impl Detector {
             sensitivity,
             at: now,
             scope,
+            story_generation,
+            story_enabled,
         };
         match tx.try_send(job) {
             Ok(()) => true,
@@ -470,7 +468,9 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
                         Ok(mut d) => {
                             // The model may have dropped from the GPU to the CPU on this frame.
                             *lock(&shared.backend) = m.backend();
-                            story = crate::story::tap::feed(&frame, &d);
+                            if job.story_enabled {
+                                story = crate::story::tap::feed(&frame, &d);
+                            }
                             if let Some(area) = &job.scope.area {
                                 d.retain(|det| det.rect.in_area(area));
                             }
@@ -501,20 +501,30 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
             })
             .flatten()
             .map(|p| crate::notify_toast::Preview(Arc::new(p)));
-        let Job { id, mode, .. } = job;
+        let Job {
+            id,
+            mode,
+            story_generation,
+            ..
+        } = job;
         let mut out = lock(&shared.out);
+        let story_enabled = shared.story.accepts(story_generation);
         if out.len() >= MAX_PENDING {
             out.remove(0);
         }
         out.push(Outcome {
             id,
+            at: Instant::now(),
             mode,
             detections,
             preview,
             scene_jump,
-            story,
+            story: story_enabled.then_some(story),
         });
         drop(out);
+        if story_enabled {
+            shared.story.notify();
+        }
         shared.analysed.fetch_add(1, Ordering::Relaxed);
         shared
             .busy_us
@@ -564,6 +574,8 @@ mod tests {
 
     use super::*;
     use crate::detect::{Class, testutil};
+    #[path = "perf_tests.rs"]
+    mod perf_tests;
 
     fn lim(max_cameras: usize, fps: f64, budget_fps: f64) -> Limits {
         Limits {
@@ -701,11 +713,15 @@ mod tests {
     struct Fake {
         out: Vec<f32>,
         delay: Duration,
+        started: Option<SyncSender<()>>,
     }
 
     impl Infer for Fake {
         fn run(&mut self, input: &[f32]) -> anyhow::Result<Vec<f32>> {
             assert_eq!(input.len(), 3 * INPUT * INPUT);
+            if let Some(started) = self.started.take() {
+                let _ = started.send(());
+            }
             std::thread::sleep(self.delay);
             Ok(self.out.clone())
         }
@@ -750,6 +766,7 @@ mod tests {
             Ok(Box::new(Fake {
                 out: person_output(),
                 delay: Duration::from_millis(delay_ms),
+                started: None,
             }) as Box<dyn Infer>)
         })
     }
@@ -777,6 +794,73 @@ mod tests {
         assert_eq!(d.stats().analysed, 1);
         // A model that is not an `Engine` reports the CPU.
         assert_eq!(d.backend(), Backend::Cpu);
+    }
+
+    #[test]
+    fn worker_wakes_when_it_queues_a_story_result() {
+        let pool = BufPool::new(4);
+        let mut d = Detector::spawn(fake(0)).unwrap();
+        d.set_story_tracking(true);
+        let wakes = Arc::new(AtomicU64::new(0));
+        let recorded = Arc::clone(&wakes);
+        d.set_wakeup(Arc::new(move || {
+            recorded.fetch_add(1, Ordering::Relaxed);
+        }));
+        let id = DeviceId::new("cam");
+
+        assert!(d.offer(
+            &id,
+            frame(&pool, [9, 9, 9]),
+            DetectMode::Objects,
+            0.5,
+            &lim(4, 5.0, 10.0),
+            0.0
+        ));
+        let outcomes = wait_for(&d, 1);
+
+        assert!(
+            outcomes[0]
+                .story
+                .as_ref()
+                .is_some_and(|feed| !feed.seen.is_empty())
+        );
+        assert!(
+            wakes.load(Ordering::Relaxed) > 0,
+            "queued story wakes the UI"
+        );
+    }
+
+    #[test]
+    fn tracking_off_then_on_discards_a_story_frame_already_in_flight() {
+        let pool = BufPool::new(4);
+        let (started, in_flight) = sync_channel(1);
+        let mut d = Detector::spawn(Box::new(move || {
+            Ok(Box::new(Fake {
+                out: person_output(),
+                delay: Duration::from_millis(200),
+                started: Some(started),
+            }) as Box<dyn Infer>)
+        }))
+        .unwrap();
+        d.set_story_tracking(true);
+        let id = DeviceId::new("cam");
+        assert!(d.offer(
+            &id,
+            frame(&pool, [9, 9, 9]),
+            DetectMode::Objects,
+            0.5,
+            &lim(4, 5.0, 10.0),
+            0.0
+        ));
+        in_flight
+            .recv_timeout(Duration::from_secs(5))
+            .expect("worker is inside model inference");
+
+        d.set_story_tracking(false);
+        d.set_story_tracking(true);
+        let outcomes = wait_for(&d, 1);
+
+        assert!(outcomes[0].story.is_none());
     }
 
     #[test]
@@ -1109,127 +1193,6 @@ mod tests {
         ));
     }
 
-    /// User + kernel CPU time of this process in milliseconds.
-    fn process_cpu_ms() -> f64 {
-        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
-        let (mut created, mut exited, mut kernel, mut user) = Default::default();
-        // SAFETY: the pseudo-handle is always valid for this process; all four pointers
-        // reference live, writable FILETIME locals.
-        unsafe {
-            GetProcessTimes(
-                GetCurrentProcess(),
-                &mut created,
-                &mut exited,
-                &mut kernel,
-                &mut user,
-            )
-        }
-        .unwrap();
-        let t = |f: windows::Win32::Foundation::FILETIME| {
-            (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime)
-        };
-        (t(kernel) + t(user)) as f64 / 10_000.0
-    }
-
-    /// The 4-tile measurement from ADR-0025: four synthetic 1280×720 cameras offered at 25 fps
-    /// for 20 s with the default limits (2 fps each, 8 fps budget) and the real model. Run with
-    /// `cargo test -p camdeck-app --release -- --ignored four_tile --nocapture`; set
-    /// `CAMDECK_BENCH_DEVICE=gpu` to measure Windows ML instead of the CPU. The private working
-    /// set counts system memory only, not the GPU's own (dedicated) memory.
-    #[test]
-    #[ignore = "needs the model file and takes 20 s"]
-    fn four_tile_cpu_and_memory() {
-        if model::find().is_none() {
-            eprintln!("skipped: {} not found", model::MODEL_FILE);
-            return;
-        }
-        let ws_before = crate::perf::win::private_working_set().unwrap_or(0);
-        let pool = BufPool::new(16);
-        // `CAMDECK_BENCH_DEVICE=gpu` (or `auto`) measures the GPU path; the default is the CPU.
-        let device = match std::env::var("CAMDECK_BENCH_DEVICE").as_deref() {
-            Ok("gpu") => DetectDevice::Gpu,
-            Ok("auto") => DetectDevice::Auto,
-            _ => DetectDevice::Cpu,
-        };
-        let mut d = Detector::spawn(file_loader(device, None)).unwrap();
-        let limits = Limits::from(&DetectionConfig::default());
-        let ids: Vec<DeviceId> = (0..4).map(|i| DeviceId::new(format!("tile{i}"))).collect();
-        let (w, h) = (1280, 720);
-        // Warm up: load the model before measuring.
-        let mk = |shade: u8| {
-            let (mut v, stride) = testutil::solid(w, h, [shade, shade, shade]);
-            let x = usize::from(shade) * 3 % (w - 200);
-            testutil::fill(&mut v, stride, (x, 200, x + 160, 520), [200, 180, 160]);
-            let mut data = pool.get(v.len());
-            data.copy_from_slice(&v);
-            DecodedFrame {
-                seq: 0,
-                width: w as u32,
-                height: h as u32,
-                stride: stride as u32,
-                crop: camdeck_core::frame::CropRect::FULL,
-                data,
-            }
-        };
-        d.offer(&ids[0], mk(1), DetectMode::Objects, 0.5, &limits, 0.0);
-        while d.model_state() == ModelState::Idle || d.stats().analysed == 0 {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let warm = d.stats();
-        let cpu0 = process_cpu_ms();
-        let t0 = Instant::now();
-        let mut offered = 0u32;
-        let mut tick = 0u32;
-        let mut per_tile: HashMap<DeviceId, u32> = HashMap::new();
-        while t0.elapsed() < Duration::from_secs(20) {
-            let now = 10.0 + t0.elapsed().as_secs_f64();
-            for id in &ids {
-                // Building the frame stands in for the decoder; it is cheap next to the model.
-                if d.offer(
-                    id,
-                    mk((tick % 250) as u8),
-                    DetectMode::Objects,
-                    0.5,
-                    &limits,
-                    now,
-                ) {
-                    offered += 1;
-                }
-            }
-            tick += 1;
-            for o in d.take() {
-                *per_tile.entry(o.id).or_default() += 1;
-            }
-            std::thread::sleep(Duration::from_millis(40));
-        }
-        let wall = t0.elapsed().as_secs_f64() * 1000.0;
-        let cpu = process_cpu_ms() - cpu0;
-        let s = d.stats();
-        let ws = crate::perf::win::private_working_set().unwrap_or(0);
-        eprintln!(
-            "device {device:?} -> {:?}; 4 tiles, 20 s: queued {offered}, analysed {}, dropped {}, mean {:.1} ms/frame, \
-             process CPU {:.2} cores (incl. synthetic frames), private WS {:.1} MiB (+{:.1} MiB)",
-            d.backend(),
-            s.analysed - warm.analysed,
-            s.dropped,
-            s.mean_ms,
-            cpu / wall,
-            ws as f64 / 1_048_576.0,
-            (ws.saturating_sub(ws_before)) as f64 / 1_048_576.0,
-        );
-        let mut counts: Vec<u32> = ids
-            .iter()
-            .map(|id| per_tile.get(id).copied().unwrap_or(0))
-            .collect();
-        eprintln!("per tile: {counts:?}");
-        assert_eq!(d.model_state(), ModelState::Ready);
-        // Every tile gets its turn, not only the ones offered first.
-        counts.sort_unstable();
-        assert!(counts[0] > 0, "{counts:?}");
-        // Default limits: at most 8 frames a second overall.
-        assert!(f64::from(offered) <= 8.0 * 20.0 + 8.0, "{offered}");
-    }
-
     /// Waits until the worker thread has ended: only the caller's handle to the state is left.
     fn wait_for_exit(shared: &Arc<Shared>) {
         camdeck_core::test_support::wait_until(
@@ -1314,6 +1277,7 @@ mod tests {
             Ok(Box::new(Fake {
                 out: person_output(),
                 delay: Duration::ZERO,
+                started: None,
             }) as Box<dyn Infer>)
         }))
         .unwrap();

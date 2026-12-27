@@ -62,6 +62,7 @@ pub mod sitemap_view;
 pub mod snapshot;
 pub mod status_line;
 pub mod story_card;
+pub(crate) mod story_tick;
 pub mod sync_settings;
 pub mod talk;
 pub mod theme;

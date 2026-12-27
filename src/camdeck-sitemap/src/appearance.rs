@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use crate::tracker::TrackId;
+use crate::{RETENTION, tracker::TrackId};
 
 /// Samples per axis when building a histogram.
 const SAMPLES: usize = 32;
@@ -116,7 +116,16 @@ impl AppearanceStore {
     /// Drop everything stored more than `d` before `now`.
     pub fn wipe_older_than(&mut self, now: Instant, d: Duration) {
         self.entries
-            .retain(|_, (_, at)| now.saturating_duration_since(*at) <= d);
+            .retain(|_, (_, at)| now.saturating_duration_since(*at) < d);
+    }
+
+    /// Delay until the next histogram expires.
+    pub fn next_expiry(&self, now: Instant) -> Option<Duration> {
+        self.entries
+            .values()
+            .map(|(_, at)| RETENTION.saturating_sub(now.saturating_duration_since(*at)))
+            .filter(|remaining| !remaining.is_zero())
+            .min()
     }
 
     /// Drop everything.
@@ -170,9 +179,23 @@ mod tests {
         s.put(id, hist(200, 10, 10), t0);
         s.wipe_older_than(t0 + Duration::from_secs(599), RETENTION);
         assert!(s.get(id).is_some());
-        s.wipe_older_than(t0 + Duration::from_secs(601), RETENTION);
+        s.wipe_older_than(t0 + RETENTION, RETENTION);
         assert!(s.get(id).is_none());
         assert!(s.is_empty());
+    }
+
+    #[test]
+    fn next_expiry_is_bounded_and_hits_the_exact_boundary() {
+        let t0 = Instant::now();
+        let mut s = AppearanceStore::new();
+        s.put(TrackId::fresh(), hist(200, 10, 10), t0);
+
+        let delay = s
+            .next_expiry(t0 + RETENTION - Duration::from_secs(1))
+            .expect("appearance has one retained entry");
+        assert!(delay > Duration::from_millis(1) && delay <= Duration::from_secs(1));
+        assert_eq!(delay, Duration::from_secs(1));
+        assert_eq!(s.next_expiry(t0 + RETENTION), None);
     }
 
     #[test]

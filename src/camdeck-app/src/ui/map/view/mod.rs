@@ -20,8 +20,6 @@ mod toolbar;
 mod undo_icon;
 mod zone_strip;
 
-use std::time::Instant;
-
 use eframe::egui;
 
 use super::sketch::{self, Map2dState};
@@ -81,7 +79,6 @@ pub(crate) fn show(
     }
     zone_bar::show(ui, state, &mut site_mem.zone, &mut msgs);
     let hub = grid.detect.story();
-    hub.tick(Instant::now());
     let stories = hub.site(|key| crate::story::site::camera_name(state, key));
     if over_map {
         // seam: replaced by lane B/C
