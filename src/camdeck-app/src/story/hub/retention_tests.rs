@@ -210,10 +210,11 @@ fn retention_rebirth_is_not_a_cross_camera_arrival_but_a_real_arrival_is() {
     let start = Instant::now() - RETENTION - Duration::from_secs(1);
     let target = &ids[1];
     for frame in 0..=2399u64 {
+        let foot = 0.2 + 0.6 * frame as f32 / 2399.0;
         hub.feed(
             &state,
             target,
-            feed_of(&[person_at(0.2)]),
+            feed_of(&[person_at(foot)]),
             start + Duration::from_millis(250 * frame),
         );
     }
@@ -232,21 +233,14 @@ fn retention_rebirth_is_not_a_cross_camera_arrival_but_a_real_arrival_is() {
     hub.feed(
         &state,
         target,
-        feed_of(&[person_at(0.2)]),
+        feed_of(&[person_at(0.8)]),
         start + RETENTION,
     );
     hub.feed(
         &state,
         target,
-        feed_of(&[person_at(0.2)]),
+        feed_of(&[person_at(0.8)]),
         start + RETENTION + Duration::from_millis(250),
-    );
-    assert_eq!(hub.stories().iter().filter(|story| story.linked).count(), 0);
-    assert!(
-        hub.stories()
-            .iter()
-            .any(|story| story.id == candidate_story && !story.linked),
-        "the second camera's candidate story remains open"
     );
     assert_eq!(
         hub.engine
@@ -264,20 +258,34 @@ fn retention_rebirth_is_not_a_cross_camera_arrival_but_a_real_arrival_is() {
         transit_before,
         "a retention successor does not teach a transit"
     );
+    assert_eq!(hub.stories().iter().filter(|story| story.linked).count(), 0);
+    assert!(
+        hub.stories()
+            .iter()
+            .any(|story| story.id == candidate_story && !story.linked),
+        "the second camera's candidate story remains open"
+    );
 
+    for frame in 2..=14u64 {
+        hub.feed(
+            &state,
+            target,
+            Feed::default(),
+            start + RETENTION + Duration::from_millis(250 * frame),
+        );
+    }
     hub.feed(
         &state,
         target,
-        feed_of(&[person_at(0.8)]),
-        start + RETENTION + Duration::from_millis(500),
+        feed_of(&[person_at(0.5)]),
+        start + RETENTION + Duration::from_millis(3750),
     );
     hub.feed(
         &state,
         target,
-        feed_of(&[person_at(0.8)]),
-        start + RETENTION + Duration::from_millis(750),
+        feed_of(&[person_at(0.5)]),
+        start + RETENTION + Duration::from_millis(4000),
     );
-
     assert!(
         hub.engine
             .zones()
