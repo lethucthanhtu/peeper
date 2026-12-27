@@ -1715,7 +1715,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         // --- lane mapp0b ---
         Key::SettingsStoryTrackingHint => {
-            "Theo dõi người, xe và động vật qua các camera. Ứng dụng có thể so màu trong khung bao quanh một người, cả trong hình trực tiếp và hình trên bản đồ. Đường đi và màu sắc chỉ nằm trong bộ nhớ và không bao giờ được lưu. Đường đi và màu sắc đang hoạt động tự hết hạn sau 10 phút nếu không có hình mới. Bản đồ lưu vùng vào và ra, thời gian di chuyển và số lượt trên máy này cho đến khi bạn tắt mục này."
+            "Theo dõi người, xe và động vật qua các camera. Ứng dụng có thể so màu trong khung bao quanh một người, cả trong hình trực tiếp và hình trên bản đồ. Đường đi và màu sắc chỉ nằm trong bộ nhớ và không bao giờ được lưu. Đường đi và màu sắc của câu chuyện đang hoạt động tự hết hạn sau 10 phút nếu không có hình mới. Bản đồ lưu vùng vào và ra, thời gian di chuyển và số lượt trên máy này cho đến khi bạn tắt mục này."
         }
         Key::SettingsMapAutoScan => "Tự xoay để quét",
         Key::SettingsMapAutoScanHint => {

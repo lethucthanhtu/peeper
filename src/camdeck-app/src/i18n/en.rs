@@ -1737,7 +1737,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         // --- lane mapp0b ---
         Key::SettingsStoryTrackingHint => {
-            "Follows people, vehicles and animals across cameras. May compare colours in the box around a person, live and in map pictures. Tracks and colours stay in memory and are never saved. Live tracks and colours expire after 10 minutes without a new frame. The map saves entry and exit zones, travel times and counts on this PC until you turn this off."
+            "Follows people, vehicles and animals across cameras. May compare colours in the box around a person, live and in map pictures. Tracks and colours stay in memory and are never saved. Live story tracks and colours expire after 10 minutes without a new frame. The map saves entry and exit zones, travel times and counts on this PC until you turn this off."
         }
         Key::SettingsMapAutoScan => "Auto-turn to scan",
         Key::SettingsMapAutoScanHint => {
