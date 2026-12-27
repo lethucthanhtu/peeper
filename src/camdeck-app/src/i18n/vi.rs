@@ -1634,7 +1634,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::StoryTitle => "Theo dõi di chuyển",
         Key::StoryEmpty => "Hiện không theo dõi ai.",
         Key::StoryRamNote => {
-            "Các lượt theo dõi chỉ nằm trong RAM và tự xóa sau 10 phút. Peeper chỉ giữ số lượt người đi giữa các camera, trên máy này, cho đến khi bạn tắt theo dõi."
+            "Các lượt theo dõi chỉ nằm trong RAM và tự xóa sau 10 phút. Peeper chỉ giữ số lượt người đi giữa các camera trên máy này cho đến khi bạn tắt theo dõi."
         }
         Key::StoryPerson => "Người",
         Key::StoryVehicle => "Xe",
@@ -1715,7 +1715,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         // --- lane mapp0b ---
         Key::SettingsStoryTrackingHint => {
-            "Theo dõi người, xe và động vật giữa các camera. Chỉ với người, ứng dụng có thể so màu lấy từ toàn bộ khung bao quanh người, không chỉ quần áo. Đường đi và màu sắc chỉ nằm trong bộ nhớ. Ứng dụng kiểm tra thời hạn 10 phút khi cập nhật camera; màu sắc cũng được kiểm tra khi mở Bản đồ hoặc Câu chuyện. Trên máy này, learned.json lưu số lượt, vùng vào và ra của camera, thời gian di chuyển giữa các camera, thống kê chiều cao và nơi mọi người rời đi, cho đến khi bạn tắt mục này."
+            "Theo dõi người, xe và động vật qua các camera. Ứng dụng có thể so màu trong khung bao quanh một người, cả trong hình trực tiếp và hình trên bản đồ. Đường đi và màu sắc chỉ nằm trong bộ nhớ và không bao giờ được lưu. Đường đi và màu sắc đang hoạt động tự hết hạn sau 10 phút nếu không có hình mới. Bản đồ lưu vùng vào và ra, thời gian di chuyển và số lượt trên máy này cho đến khi bạn tắt mục này."
         }
         Key::SettingsMapAutoScan => "Tự xoay để quét",
         Key::SettingsMapAutoScanHint => {
