@@ -956,7 +956,6 @@ pub(crate) mod tests {
     mod background_tests;
     #[path = "wakeup.rs"]
     mod wakeup;
-
     /// One headless frame with the pointer at `at`, pressed or released.
     pub(crate) fn click_frame(at: egui::Pos2, pressed: bool) -> egui::RawInput {
         egui::RawInput {
