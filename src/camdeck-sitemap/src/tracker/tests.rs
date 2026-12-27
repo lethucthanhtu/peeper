@@ -22,7 +22,12 @@ fn det_of(class: Class, foot: [f32; 2]) -> Det {
 fn sized_det(foot: [f32; 2], scale: f32) -> Det {
     let w = scale.min(0.8);
     Det {
-        rect: [foot[0] - w / 2.0, foot[1] - scale, foot[0] + w / 2.0, foot[1]],
+        rect: [
+            foot[0] - w / 2.0,
+            foot[1] - scale,
+            foot[0] + w / 2.0,
+            foot[1],
+        ],
         class: Class::Person,
         score: 0.9,
     }
@@ -355,18 +360,12 @@ fn continuation_marker_uses_the_cut_tracks_scale() {
     let small = sized_det([0.2, 0.5], 0.1);
     tr.update(&[small], t0);
     tr.update(&[small], t0 + Duration::from_millis(250));
-    tr.update(
-        &[small],
-        t0 + RETENTION - Duration::from_millis(250),
-    );
+    tr.update(&[small], t0 + RETENTION - Duration::from_millis(250));
     tr.expire(t0 + RETENTION);
 
     let large_far = sized_det([0.75, 0.5], 0.8);
     assert!(tr.update(&[large_far], t0 + RETENTION).is_empty());
-    let events = tr.update(
-        &[large_far],
-        t0 + RETENTION + Duration::from_millis(250),
-    );
+    let events = tr.update(&[large_far], t0 + RETENTION + Duration::from_millis(250));
     assert!(matches!(
         events.as_slice(),
         [TrackEvent::Started {
@@ -384,10 +383,7 @@ fn continuation_marker_claims_the_nearest_new_detection_not_input_order() {
     let near = det([0.21, 0.5]);
     assert!(tr.update(&[far, near], t0 + RETENTION).is_empty());
 
-    let events = tr.update(
-        &[far, near],
-        t0 + RETENTION + Duration::from_millis(250),
-    );
+    let events = tr.update(&[far, near], t0 + RETENTION + Duration::from_millis(250));
     assert_eq!(events.len(), 2);
     assert!(events.iter().any(|event| matches!(
         event,
@@ -413,15 +409,16 @@ fn a_ghost_does_not_consume_a_continuation_marker() {
     let mut tr = retention_marker(t0);
     let real = det([0.2, 0.5]);
     assert!(tr.update(&[real], t0 + RETENTION).is_empty());
-    assert!(tr
-        .update(&[], t0 + RETENTION + Duration::from_millis(250))
-        .is_empty());
-    assert!(tr.update(&[real], t0 + RETENTION + Duration::from_millis(500)).is_empty());
-
-    let events = tr.update(
-        &[real],
-        t0 + RETENTION + Duration::from_millis(750),
+    assert!(
+        tr.update(&[], t0 + RETENTION + Duration::from_millis(250))
+            .is_empty()
     );
+    assert!(
+        tr.update(&[real], t0 + RETENTION + Duration::from_millis(500))
+            .is_empty()
+    );
+
+    let events = tr.update(&[real], t0 + RETENTION + Duration::from_millis(750));
     assert!(matches!(
         events.as_slice(),
         [TrackEvent::Started {

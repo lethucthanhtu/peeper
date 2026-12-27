@@ -60,7 +60,9 @@ fn offer_detection_frame_wakes_when_the_worker_queues_story_data() {
     let recorded = std::sync::Arc::clone(&delays);
     ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
 
-    let frame = tiles.take_frame(&watched).expect("fixture provides a frame");
+    let frame = tiles
+        .take_frame(&watched)
+        .expect("fixture provides a frame");
     offer_detection_frame(&st, &mut mem, &watched, frame, &ctx);
     camdeck_core::test_support::wait_until(
         "the worker did not wake after the direct grid offer",

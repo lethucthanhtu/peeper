@@ -189,11 +189,13 @@ impl Tracker {
         }
         for (id, at, class, continuation) in started {
             let retention_continuation = continuation.is_some_and(|continuation| {
-                let claimed = self.continuations.iter().any(|marker| {
-                    marker.id == continuation && marker.claimed_by == Some(id)
-                });
+                let claimed = self
+                    .continuations
+                    .iter()
+                    .any(|marker| marker.id == continuation && marker.claimed_by == Some(id));
                 if claimed {
-                    self.continuations.retain(|marker| marker.id != continuation);
+                    self.continuations
+                        .retain(|marker| marker.id != continuation);
                 }
                 claimed
             });
@@ -243,9 +245,10 @@ impl Tracker {
         for di in fresh {
             if self.tracks.len() < MAX_TRACKS {
                 let mut tr = Track::new(&dets[di], t);
-                if let Some(marker) = claims.iter().find_map(|(claim_di, marker)| {
-                    (*claim_di == di).then_some(*marker)
-                }) {
+                if let Some(marker) = claims
+                    .iter()
+                    .find_map(|(claim_di, marker)| (*claim_di == di).then_some(*marker))
+                {
                     tr.continuation = Some(marker);
                     if let Some(marker) = self.continuations.iter_mut().find(|m| m.id == marker) {
                         marker.claimed_by = Some(tr.id);
