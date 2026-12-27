@@ -4,6 +4,7 @@ use eframe::egui::{self, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
 
 use crate::i18n::map::{predict, predict_view};
 use crate::story::{Assessment, Geometry, Prediction, PredictionState, StoryPrediction, Target};
+use crate::ui::map::view::cards::card;
 use crate::ui::theme;
 
 use super::canvas::Frame;
@@ -269,17 +270,18 @@ fn chip_text(
     }
 }
 
-/// The always-visible status when the layer cannot draw. The explanatory content belongs in the
-/// toolbar's dismissible popover, leaving the side pane for map work.
+/// The card that says why the layer draws nothing: the switch is off, while the counts go on, or
+/// story tracking is off. No card while the layer is on. The toolbar's popover explains the rest.
 pub(super) fn status(ui: &mut egui::Ui, state: &PredictionState) {
-    let title = match state {
-        PredictionState::Off => predict::off(),
-        PredictionState::TrackingOff => return,
-        PredictionState::On(_) => return,
-    };
-    super::panels::heading(ui, title);
-    if matches!(state, PredictionState::Off) {
-        ui.label(predict_view::counts_continue());
+    match state {
+        PredictionState::Off => card(ui, |ui| {
+            super::panels::heading(ui, predict::off());
+            ui.label(predict_view::counts_continue());
+        }),
+        PredictionState::TrackingOff => card(ui, |ui| {
+            super::panels::heading(ui, predict::tracking_off());
+        }),
+        PredictionState::On(_) => {}
     }
 }
 

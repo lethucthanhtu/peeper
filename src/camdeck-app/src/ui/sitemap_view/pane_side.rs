@@ -40,9 +40,7 @@ pub(super) fn show(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            if matches!(prediction_state, PredictionState::Off) {
-                card(ui, |ui| prediction::status(ui, prediction_state));
-            }
+            prediction::status(ui, prediction_state);
             let failed = matches!(cx.state.sitemap.build.state(), BuildState::Failed(_));
             if failed {
                 failed::over_map_cards(ui, cx.state, msgs);

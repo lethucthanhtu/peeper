@@ -32,6 +32,7 @@ fn open_number(harness: &mut egui_kittest::Harness<'static>, fact: &str) {
     harness
         .get_by_role_and_label(Role::Button, &format!("Change {fact} of Gate"))
         .scroll_to_me();
+    harness.run();
     harness
         .get_by_role_and_label(Role::Button, &format!("Change {fact} of Gate"))
         .click();
@@ -354,6 +355,10 @@ fn moving_the_selected_camera_to_the_tray_clears_its_number_draft() {
     rig.harness
         .get_by_role_and_label(Role::Button, &yard)
         .click();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Change field of view of Yard")
+        .scroll_to_me();
     rig.harness.run();
     rig.harness
         .get_by_role_and_label(Role::Button, "Change field of view of Yard")

@@ -84,6 +84,7 @@ not drawn. The prediction frames show the counts of the invented walks, not thos
 | `correct` | `map2d-correct.png` | `S1` | `Kitchen camera selected, guessed outside` | `rendered` |
 | `correct-done` | `map2d-correct-done.png` | `S1` | `Kitchen camera set inside by the owner` | `rendered` |
 | `p-off` | `map2d-p-off.png` | `S2` | `prediction off` | `rendered` |
+| `p-tracking-off` | `map2d-p-off.png` | `S2` | `story tracking off` | `rendered` |
 | `e-scan` | `map2d-e-scan.png` | `S4` | `placed, last rebuild failed` | `rendered` |
 | `e-scan-nomap` | `map2d-e-scan.png` | `S4` | `first build failed, no map` | `rendered` |
 | `e-low` | `map2d-e-low.png` | `S1` | `seven cameras placed, rough scale, Side and Garden cameras unsure` | `rendered` |
@@ -114,6 +115,7 @@ drawn by `ui/map/view/frame.rs`.
 | blind | `sitemap_view/pane_canvas.rs` | Coverage bar with its three figures, area tabs, "maybe hidden" (S6); only the spots the owner named carry a pill; the ones the build found keep a faint tint |
 | predict, predict-en | `sitemap_view/prediction.rs` (arrow, corridor, dashes, chips), `ui/map/view/toolbar.rs` (switch), `ui/map/view/prediction_info.rs` (info popover); words in `i18n/map/predict_view.rs` and `i18n/map/predict.rs` | Compare the kinds of marks, not the numbers. A way ends where people enter the next picture. The demo's wide, steeply tilted cameras see the ground beside themselves, so that point is outside the drawn cone. The list of the same chips is in the side column below the camera's facts, out of view at 1440x900 |
 | p-off | as predict | The same walks with the switch off: no arrow, corridor, dashes or prediction chips. The card that says the prediction is off is the first one in the side column |
+| p-tracking-off | as predict | The mockup has no frame of it. As p-off, but the first card says story tracking is off |
 | correct | `ui/map/view/popover.rs`, `popover/side.rs`, `cards/why.rs`; words in `i18n/map/map2d_why.rs` | The popover opens at the camera, on the side that covers no camera or area name (when no side is free, on one that keeps it on the map). The "Why it matters" card shows only while the question is open. It sits above the camera's facts, wholly in view at 1440x900. See "Departures from the mockup" |
 | correct-done | `ui/map/view/toast.rs`, `undo_icon.rs`, `cards/why.rs` | The "What changes" card shows after the answer, in the same place. The two-line toast has Undo with an icon. See "Departures from the mockup" |
 | e-scan | the site map view over the kept map; `ui/map/view/cards/failed.rs` (banner and cards) | The count "Kept 8 of 22 frames" with its bar, the camera named in the banner, the rows per camera in "What happened", the partial map of the failed run, and the "Retry" card with its consent (ADR-0078 section 4 dropped that step; **Retry** is the banner button only). The map shown is the last saved one, and the card says so. Gate shows its white ring, as the mockup does. See "Departures from the mockup" |

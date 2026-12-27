@@ -21,6 +21,8 @@ pub(super) enum Scene {
     Predict,
     /// The same walks with the prediction switched off.
     PredictOff,
+    /// The same walks with story tracking switched off.
+    TrackingOff,
     /// The built map with three blind spots the owner drew.
     Blind,
     /// The built map with the Kitchen camera selected, the build guessing it is outside.
@@ -168,6 +170,13 @@ pub(super) const FRAMES: &[Frame] = &[
         slice: "S2",
         state: "prediction off",
         status: Status::Rendered(Scene::PredictOff),
+    },
+    Frame {
+        id: "p-tracking-off",
+        mockup: "map2d-p-off.png",
+        slice: "S2",
+        state: "story tracking off",
+        status: Status::Rendered(Scene::TrackingOff),
     },
     Frame {
         id: "e-scan",

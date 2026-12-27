@@ -8,8 +8,8 @@ use super::demo::{CAMS, ROUTES, SIDE};
 use super::drawn::{dashes, drawn, drawn_all, words};
 use super::fixture;
 use super::frames::Scene;
-use crate::i18n::Lang;
-use crate::i18n::map::predict;
+use crate::i18n::map::{predict, predict_view};
+use crate::i18n::{self, Lang};
 use crate::ui::theme;
 
 const YARD: usize = ROUTES[0].0;
@@ -60,12 +60,20 @@ fn the_map_with_prediction_off_draws_no_prediction() {
 /// `words` keeps only the text that lies inside the clip rectangle it is painted with, here that
 /// of the scrolling side column.
 #[test]
-fn the_side_column_says_that_prediction_is_off_without_scrolling() {
-    let shot = fixture::shot(Scene::PredictOff, Lang::En);
-    assert!(shot.view.selected.is_some(), "the camera's facts are open");
-    let (_, shapes) = drawn_all(shot);
-    let said = said(&shapes);
-    assert!(said.iter().any(|t| t == predict::off()), "{said:?}");
+fn the_side_column_says_why_there_is_no_prediction_without_scrolling() {
+    i18n::set_lang(Lang::En);
+    for (scene, why, counts) in [
+        (Scene::PredictOff, predict::off(), true),
+        (Scene::TrackingOff, predict::tracking_off(), false),
+    ] {
+        let shot = fixture::shot(scene, Lang::En);
+        assert!(shot.view.selected.is_some(), "the camera's facts are open");
+        let (_, shapes) = drawn_all(shot);
+        let said = said(&shapes);
+        assert!(said.iter().any(|t| t == why), "{scene:?}: {said:?}");
+        let continues = said.iter().any(|t| t == predict_view::counts_continue());
+        assert_eq!(continues, counts, "{scene:?}: {said:?}");
+    }
 }
 
 #[test]

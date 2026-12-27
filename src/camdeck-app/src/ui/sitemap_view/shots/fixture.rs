@@ -70,16 +70,17 @@ pub(super) fn shot(scene: Scene, lang: Lang) -> Shot {
             built(&mut state, lang, |_| {});
             view.selected = Some(view_of(&state, GATE));
         }
-        Scene::Predict | Scene::PredictOff => {
+        Scene::Predict | Scene::PredictOff | Scene::TrackingOff => {
             built(&mut state, lang, |_| {});
             state.settings.detection.enabled = true;
             state.settings.detection.story_tracking = true;
-            state.settings.map.prediction = scene == Scene::Predict;
+            state.settings.map.prediction = scene != Scene::PredictOff;
             state.settings.learned_file = own_learned_file();
             walks::know_poses(&mut state);
             let routes = ROUTES.map(|(n, walks)| Route { to: dev(n), walks });
             let hub = grid.detect.story();
             walks::walk(hub, &state, &dev(GATE), &routes, &dev(GARDEN));
+            state.settings.detection.story_tracking = scene != Scene::TrackingOff;
             view.selected = Some(view_of(&state, GATE));
         }
         Scene::Blind => built(&mut state, lang, |site| add_blind_spots(site, lang)),

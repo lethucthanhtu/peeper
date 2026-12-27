@@ -114,4 +114,5 @@ fn the_predicted_map_has_no_id_clash() {
 #[test]
 fn the_map_with_prediction_off_has_no_id_clash() {
     assert_no_clash(Scene::PredictOff);
+    assert_no_clash(Scene::TrackingOff);
 }
