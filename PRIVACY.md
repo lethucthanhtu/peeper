@@ -67,12 +67,21 @@ stories and learns no paths. While it is on:
   Peeper also compares the colours of people to tell them apart, on live video and in the pictures
   it takes to build the 2D map. The colours come from the whole box around a person, so skin, hair
   and some of the background are in them. They stay in memory only.
-- **What predictions use:** the zone where someone left a view, the time since then, and two of the
-  counts described below: how often a track ended in that zone, and the travel times from it to
-  other zones. The counts of where a track probably went are not used. From these Peeper works out
-  which camera they may reach next and when. While Peeper cannot follow people on the camera they
-  left, because it was moved or is analysed too slowly, it makes no prediction. A prediction is a
-  guess from past counts. It is not saved.
+- **What predictions use:** the prediction layer on the Map shows two things. For a person in view,
+  it uses the live point where their feet touch the ground, their speed, the frame size of the
+  picture, and the camera's pose (where it stands, its height, direction, tilt, field of view and
+  lens distortion) to show where they may walk in the next 2 seconds. For someone who left a view,
+  it uses the zone where they left, the time since then, the frame size and pose of the cameras,
+  and two of the counts described below: how often a track ended in that zone, and the travel
+  times from it to other zones. The counts of where a track probably went are not used. From these
+  it shows which camera they may reach next and when. While Peeper cannot follow people on a
+  camera, because it was moved or is analysed too slowly, it makes no prediction from that camera.
+  A prediction is a guess.
+- **How long predictions stay:** foot points, speeds and the drawn predictions stay in memory only,
+  for 600 seconds (10 minutes) at most. They are never saved.
+- **How to hide predictions:** the **Prediction** switch on the Map toolbar is on by default, but
+  the layer shows only while story tracking is on. Turning the switch off hides the layer; tracking
+  and the counts below go on until you turn story tracking off.
 
 Peeper writes the counts to `learned.json` in the `sitemap` folder of the data folder, so that it
 still knows the usual paths after a restart.
