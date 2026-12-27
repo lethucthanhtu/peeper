@@ -633,6 +633,25 @@ fn next_expiry_includes_an_unclaimed_continuation_marker() {
 }
 
 #[test]
+fn next_expiry_uses_the_tentative_claimers_limit_before_the_marker_expires() {
+    let t0 = Instant::now();
+    let mut tr = retention_marker(t0);
+    let claimed_at = t0 + RETENTION;
+
+    assert!(tr.update(&[det([0.2, 0.5])], claimed_at).is_empty());
+    assert!(
+        tr.continuations[0].expires > claimed_at,
+        "the claimed marker has not expired yet"
+    );
+    assert!(tr.continuations[0].claimed_by.is_some());
+    assert_eq!(
+        tr.next_expiry(claimed_at),
+        Some(RETENTION),
+        "the tentative claimer's own retention limit is the next expiry"
+    );
+}
+
+#[test]
 fn next_expiry_uses_last_observation_when_its_boundary_is_earlier() {
     let t0 = Instant::now();
     let mut tr = Tracker::new();
