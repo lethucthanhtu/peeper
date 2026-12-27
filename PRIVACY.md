@@ -78,7 +78,7 @@ stories and learns no paths. While it is on:
   camera, because it was moved or is analysed too slowly, it makes no prediction from that camera.
   A prediction is a guess.
 - **How long predictions stay:** foot points, speeds and the drawn predictions stay in memory only,
-  for 600 seconds (10 minutes) at most. They are never saved.
+  for about 10 minutes at most. They are never saved.
 - **How to hide predictions:** the **Prediction** switch on the Map toolbar is on by default, but
   the layer shows only while story tracking is on. Turning the switch off hides the layer; tracking
   and the counts below go on until you turn story tracking off.
