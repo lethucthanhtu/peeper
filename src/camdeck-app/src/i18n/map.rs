@@ -20,6 +20,7 @@ pub mod map2d_place;
 pub mod map2d_sweep;
 pub mod map2d_why;
 pub mod pan_range;
+pub mod predict;
 pub mod scale;
 
 /// Why an area is suggested: its cameras sit close together on the built map.

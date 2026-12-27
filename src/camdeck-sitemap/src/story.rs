@@ -15,7 +15,7 @@ mod expire;
 mod filter;
 mod learned;
 mod sinks;
-use filter::Route;
+use filter::{Route, SHOWN};
 
 /// Most open stories kept; beyond it the oldest is dropped.
 pub const MAX_OPEN: usize = 16;
@@ -63,6 +63,25 @@ pub enum Likelihood {
     Possible,
 }
 
+/// The ordinal display band for a posterior share.
+pub fn band_for_share(share: f32) -> Option<Likelihood> {
+    filter::band(share)
+}
+
+/// One posterior-ranked location for an open story.
+///
+/// The posterior share is ephemeral model output. It is kept with the ordinal band so view-models
+/// can show a consistent percentage without recomputing the filter.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct RankedNode {
+    /// The location ranked by the filter.
+    pub node: Node,
+    /// Posterior probability mass, from zero through one.
+    pub share: f32,
+    /// The ordinal wording for [`Self::share`].
+    pub band: Likelihood,
+}
+
 /// Why a new track was linked to an open story.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum LinkReason {
@@ -97,9 +116,13 @@ pub enum StoryState {
     Ended,
 }
 
+/// Round a nominal transit window the same way every story surface does: down at the start and
+/// up at the end, so the whole-second range still contains the measured window.
+pub fn rounded_window(window_s: (f32, f32)) -> (u32, u32) {
+    (window_s.0.floor() as u32, window_s.1.ceil() as u32)
+}
+
 /// A person who left a camera's view and where they probably are now.
-///
-/// Holds no floating-point number: likelihood is ordinal and times are whole seconds.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Story {
     /// Stable id.
@@ -114,8 +137,12 @@ pub struct Story {
     pub toward: Option<CameraKey>,
     /// Where the story stands.
     pub state: StoryState,
+    /// Seconds since the person left, used only for transient map geometry.
+    pub elapsed_s: f32,
     /// The most likely places, best first, at most three.
-    pub top: Vec<(Node, Likelihood)>,
+    pub top: Vec<RankedNode>,
+    /// Candidates above the posterior threshold before the visible cap.
+    pub candidates: Vec<RankedNode>,
 }
 
 /// Owns the zone, transit and appearance state and turns track events into stories.
@@ -167,6 +194,14 @@ impl StoryEngine {
         &self.transit
     }
 
+    /// Exit zone of an open story, if it is still retained by this engine.
+    pub fn exit_zone(&self, id: StoryId) -> Option<ZoneId> {
+        self.open
+            .iter()
+            .find(|open| open.id == id)
+            .map(|open| open.exit)
+    }
+
     /// The appearance store, to switch it on or off or clear it.
     pub fn appearance_mut(&mut self) -> &mut AppearanceStore {
         &mut self.appearance
@@ -182,6 +217,17 @@ impl StoryEngine {
         hist: Option<Hist>,
         t: Instant,
     ) -> Option<StoryId> {
+        self.on_end_at(view, ev, hist.map(|hist| (hist, t)), t)
+    }
+
+    /// Opens a story while retaining the original capture time of an appearance histogram.
+    pub fn on_end_at(
+        &mut self,
+        view: &ViewKey,
+        ev: &TrackEvent,
+        hist: Option<(Hist, Instant)>,
+        t: Instant,
+    ) -> Option<StoryId> {
         self.expire(t);
         let TrackEvent::Ended {
             id: track, class, ..
@@ -195,8 +241,8 @@ impl StoryEngine {
         let exit = self.zones.observe(view, ev, t)?;
         self.transit.exit(exit);
         let sink = self.classify(exit, ev);
-        if let Some(h) = hist {
-            self.appearance.put(*track, h, t);
+        if let Some((h, at)) = hist {
+            self.appearance.put(*track, h, at);
         }
         if self.open.len() >= MAX_OPEN {
             self.open.remove(0);
@@ -226,19 +272,36 @@ impl StoryEngine {
         hist: Option<Hist>,
         t: Instant,
     ) -> Option<(StoryId, LinkReason)> {
+        self.on_start_at(view, ev, hist.map(|hist| (hist, t)), t)
+    }
+
+    /// Handles a track start while retaining the original capture time of an appearance histogram.
+    pub fn on_start_at(
+        &mut self,
+        view: &ViewKey,
+        ev: &TrackEvent,
+        hist: Option<(Hist, Instant)>,
+        t: Instant,
+    ) -> Option<(StoryId, LinkReason)> {
         self.expire(t);
         let TrackEvent::Started {
-            id: track, class, ..
+            id: track,
+            class,
+            retention_continuation,
+            ..
         } = ev
         else {
             return None;
         };
+        if *retention_continuation {
+            return None;
+        }
         if self.paused.contains(&view.camera) {
             return None;
         }
         let entry = self.zones.observe(view, ev, t)?;
-        if let Some(h) = hist {
-            self.appearance.put(*track, h, t);
+        if let Some((h, at)) = hist {
+            self.appearance.put(*track, h, at);
         }
         let cands: Vec<usize> = (0..self.open.len())
             .filter(|&i| self.can_link(&self.open[i], view, *class, entry, t))
@@ -268,7 +331,14 @@ impl StoryEngine {
         for o in std::mem::take(&mut self.open) {
             if t.saturating_duration_since(o.opened) >= RETENTION {
                 self.settle(&o);
-                out.push(Self::story(&o, StoryState::Ended, None, Vec::new()));
+                out.push(Self::story(
+                    &o,
+                    StoryState::Ended,
+                    None,
+                    t.saturating_duration_since(o.opened).as_secs_f32(),
+                    Vec::new(),
+                    Vec::new(),
+                ));
             } else {
                 out.push(self.describe(&o, t));
                 keep.push(o);
@@ -276,6 +346,23 @@ impl StoryEngine {
         }
         self.open = keep;
         out
+    }
+
+    /// Delay until the next retained story or appearance entry expires.
+    pub fn next_expiry(&self, now: Instant) -> Option<Duration> {
+        let stories = self.open.iter().flat_map(|open| {
+            let retained = RETENTION.saturating_sub(now.saturating_duration_since(open.opened));
+            let arrived = open.arrived.as_ref().map(|(at, _)| {
+                ARRIVED_LINGER
+                    .saturating_add(Duration::from_nanos(1))
+                    .saturating_sub(now.saturating_duration_since(*at))
+            });
+            [Some(retained), arrived]
+                .into_iter()
+                .flatten()
+                .filter(|remaining| !remaining.is_zero())
+        });
+        stories.chain(self.appearance.next_expiry(now)).min()
     }
 
     /// Stop producing expectations for `camera`: its stories show as paused and it learns
@@ -332,11 +419,19 @@ impl StoryEngine {
 
     /// What an open story says at `t`.
     fn describe(&self, o: &Open, t: Instant) -> Story {
+        let elapsed = t.saturating_duration_since(o.opened).as_secs_f32();
         if self.paused.contains(&o.from.camera) {
-            return Self::story(o, StoryState::Paused, None, Vec::new());
+            return Self::story(o, StoryState::Paused, None, elapsed, Vec::new(), Vec::new());
         }
         if let Some((_, cam)) = &o.arrived {
-            return Self::story(o, StoryState::Arrived, Some(cam.clone()), Vec::new());
+            return Self::story(
+                o,
+                StoryState::Arrived,
+                Some(cam.clone()),
+                elapsed,
+                Vec::new(),
+                Vec::new(),
+            );
         }
         let ready: Vec<(ZoneId, f32, (f32, f32), f32)> = self
             .transit
@@ -356,9 +451,15 @@ impl StoryEngine {
             .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
         else {
             let k = self.transit.learning_progress(o.exit);
-            return Self::story(o, StoryState::Learning { k, n: LEARN_N }, None, Vec::new());
+            return Self::story(
+                o,
+                StoryState::Learning { k, n: LEARN_N },
+                None,
+                elapsed,
+                Vec::new(),
+                Vec::new(),
+            );
         };
-        let elapsed = t.saturating_duration_since(o.opened).as_secs_f32();
         let routes: Vec<Route> = ready
             .iter()
             .map(|&(zone, share, ..)| Route {
@@ -368,23 +469,26 @@ impl StoryEngine {
             })
             .collect();
         let blind = self.blind.get(&o.exit).map_or(&[][..], Vec::as_slice);
-        let top = filter::rank(&filter::posterior(&routes, blind));
+        let candidates = filter::rank_all(&filter::posterior(&routes, blind));
+        let top = candidates.iter().copied().take(SHOWN).collect();
         let state = if elapsed > main.3 {
             StoryState::Overdue
         } else {
             StoryState::Expected {
-                window_s: (main.2.0.floor() as u32, main.2.1.ceil() as u32),
+                window_s: rounded_window(main.2),
             }
         };
         let toward = self.zones.view_of(main.0).map(|v| v.camera.clone());
-        Self::story(o, state, toward, top)
+        Self::story(o, state, toward, elapsed, top, candidates)
     }
 
     fn story(
         o: &Open,
         state: StoryState,
         toward: Option<CameraKey>,
-        top: Vec<(Node, Likelihood)>,
+        elapsed_s: f32,
+        top: Vec<RankedNode>,
+        candidates: Vec<RankedNode>,
     ) -> Story {
         Story {
             id: o.id,
@@ -393,7 +497,9 @@ impl StoryEngine {
             from: o.from.camera.clone(),
             toward,
             state,
+            elapsed_s,
             top,
+            candidates,
         }
     }
 }

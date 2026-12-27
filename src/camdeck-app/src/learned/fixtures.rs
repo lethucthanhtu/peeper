@@ -154,5 +154,5 @@ pub(super) fn best_guess(e: &mut StoryEngine, from: &str, t: Instant) -> Option<
     let id = e.on_end(&vk(from), &ev, None, t)?;
     let stories = e.tick(secs(t, 5));
     let story = stories.into_iter().find(|s| s.id == id)?;
-    story.top.first().map(|(node, _)| *node)
+    story.top.first().map(|ranked| ranked.node)
 }

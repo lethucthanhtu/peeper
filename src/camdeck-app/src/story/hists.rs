@@ -32,13 +32,13 @@ impl TrackHists {
     }
 
     /// `track`'s appearance, if one was taken.
-    pub(super) fn get(&self, track: &TrackId) -> Option<&Hist> {
-        self.map.get(track).map(|(h, _)| h)
+    pub(super) fn get(&self, track: &TrackId) -> Option<&(Hist, Instant)> {
+        self.map.get(track)
     }
 
     /// Take `track`'s appearance out.
-    pub(super) fn remove(&mut self, track: &TrackId) -> Option<Hist> {
-        self.map.remove(track).map(|(h, _)| h)
+    pub(super) fn remove(&mut self, track: &TrackId) -> Option<(Hist, Instant)> {
+        self.map.remove(track)
     }
 
     /// Keep only the tracks for which `live` holds.
@@ -49,7 +49,15 @@ impl TrackHists {
     /// Drop histograms taken more than [`RETENTION`] before `t`.
     pub(super) fn expire(&mut self, t: Instant) {
         self.map
-            .retain(|_, (_, at)| t.saturating_duration_since(*at) <= RETENTION);
+            .retain(|_, (_, at)| t.saturating_duration_since(*at) < RETENTION);
+    }
+
+    pub(super) fn next_expiry(&self, now: Instant) -> Option<std::time::Duration> {
+        self.map
+            .values()
+            .map(|(_, at)| RETENTION.saturating_sub(now.saturating_duration_since(*at)))
+            .filter(|remaining| !remaining.is_zero())
+            .min()
     }
 
     /// Drop everything.

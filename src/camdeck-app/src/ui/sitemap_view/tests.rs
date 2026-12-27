@@ -306,7 +306,9 @@ fn story() -> camdeck_sitemap::Story {
         from: key(0),
         toward: Some(key(1)),
         state: StoryState::Overdue,
+        elapsed_s: 0.0,
         top: Vec::new(),
+        candidates: Vec::new(),
     }
 }
 

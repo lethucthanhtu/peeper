@@ -128,7 +128,7 @@ fn export_then_restore_keeps_counts_and_the_top_answer() {
     let was = only(e.tick(secs(now, 5)));
     let is = only(r.tick(secs(now, 5)));
     assert_eq!(is.top, was.top);
-    assert_eq!(is.top.first().map(|t| t.0), Some(Node::Zone(b)));
+    assert_eq!(is.top.first().map(|t| t.node), Some(Node::Zone(b)));
     assert_eq!(is.state, was.state);
 }
 

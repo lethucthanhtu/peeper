@@ -41,6 +41,9 @@ impl TrackId {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ContinuationId(u64);
+
 /// One detection in a frame.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Det {
@@ -74,6 +77,8 @@ pub enum TrackEvent {
         at: [f32; 2],
         /// Object class.
         class: Class,
+        /// This is a short-lived successor to an identity cut only by retention, not an arrival.
+        retention_continuation: bool,
     },
     /// A confirmed track was not seen for the maximum age.
     Ended {
@@ -100,6 +105,18 @@ pub enum TrackEvent {
 pub struct Tracker {
     tracks: Vec<Track>,
     assignments: Vec<(usize, TrackId)>,
+    continuations: Vec<Continuation>,
+    next_continuation: u64,
+}
+
+/// The last point of a track forgotten only for the retention contract.
+struct Continuation {
+    id: ContinuationId,
+    at: [f32; 2],
+    class: Class,
+    scale: f32,
+    expires: Instant,
+    claimed_by: Option<TrackId>,
 }
 
 impl Tracker {
@@ -108,6 +125,8 @@ impl Tracker {
         Self {
             tracks: Vec::new(),
             assignments: Vec::new(),
+            continuations: Vec::new(),
+            next_continuation: 0,
         }
     }
 
@@ -115,14 +134,11 @@ impl Tracker {
     /// tracks can end. Returns the track events this frame caused.
     pub fn update(&mut self, dets: &[Det], t: Instant) -> Vec<TrackEvent> {
         self.assignments.clear();
-        self.tracks.retain(|tr| {
-            t.saturating_duration_since(tr.born) <= RETENTION
-                && t.saturating_duration_since(tr.last_obs) <= RETENTION
-        });
+        self.expire(t);
+        let mut events = Vec::new();
         for tr in &mut self.tracks {
             tr.predict(t);
         }
-        let mut events = Vec::new();
         let mut det_free: Vec<bool> = dets.iter().map(valid).collect();
         let mut matched = vec![false; self.tracks.len()];
 
@@ -162,17 +178,33 @@ impl Tracker {
         );
         self.apply(&m3, dets, t, true, &mut matched, &mut det_free);
 
+        let mut started = Vec::new();
         for (i, tr) in self.tracks.iter_mut().enumerate() {
             if !matched[i] {
                 tr.misses += 1;
             } else if !tr.confirmed && tr.hits >= CONFIRM_HITS {
                 tr.confirmed = true;
-                events.push(TrackEvent::Started {
-                    id: tr.id,
-                    at: tr.start,
-                    class: tr.class,
-                });
+                started.push((tr.id, tr.start, tr.class, tr.continuation));
             }
+        }
+        for (id, at, class, continuation) in started {
+            let retention_continuation = continuation.is_some_and(|continuation| {
+                let claimed = self
+                    .continuations
+                    .iter()
+                    .any(|marker| marker.id == continuation && marker.claimed_by == Some(id));
+                if claimed {
+                    self.continuations
+                        .retain(|marker| marker.id != continuation);
+                }
+                claimed
+            });
+            events.push(TrackEvent::Started {
+                id,
+                at,
+                class,
+                retention_continuation,
+            });
         }
         self.tracks.retain(|tr| {
             if tr.misses == 0 {
@@ -193,16 +225,133 @@ impl Tracker {
             });
             false
         });
+        self.reconcile_continuations(t);
 
         // Unmatched confident detections start new tracks.
-        for (di, d) in dets.iter().enumerate() {
-            if det_free[di] && d.score >= HIGH_SCORE && self.tracks.len() < MAX_TRACKS {
-                let tr = Track::new(d, t);
+        let fresh: Vec<usize> = dets
+            .iter()
+            .enumerate()
+            .filter_map(|(di, d)| (det_free[di] && d.score >= HIGH_SCORE).then_some(di))
+            .collect();
+        let claims = self.continuation_claims(dets, &fresh, t);
+        for di in fresh {
+            if self.tracks.len() < MAX_TRACKS {
+                let mut tr = Track::new(&dets[di], t);
+                if let Some(marker) = claims
+                    .iter()
+                    .find_map(|(claim_di, marker)| (*claim_di == di).then_some(*marker))
+                {
+                    tr.continuation = Some(marker);
+                    if let Some(marker) = self.continuations.iter_mut().find(|m| m.id == marker) {
+                        marker.claimed_by = Some(tr.id);
+                    }
+                }
                 self.assignments.push((di, tr.id));
                 self.tracks.push(tr);
             }
         }
         events
+    }
+
+    /// Forget tracks at their birth or last-observation retention boundary, whichever comes
+    /// first. Retention is not evidence that a person left the view, so this emits no `Ended`.
+    pub fn expire(&mut self, t: Instant) {
+        let mut live = Vec::with_capacity(self.tracks.len());
+        for track in self.tracks.drain(..) {
+            let retained = t.saturating_duration_since(track.born) < RETENTION
+                && t.saturating_duration_since(track.last_obs) < RETENTION;
+            if retained {
+                live.push(track);
+            } else if track.confirmed && t.saturating_duration_since(track.last_obs) < MAX_AGE {
+                self.continuations.push(Continuation {
+                    id: ContinuationId(self.next_continuation),
+                    at: track.last_foot(),
+                    class: track.class,
+                    scale: track.scale(),
+                    expires: track.last_obs + MAX_AGE,
+                    claimed_by: None,
+                });
+                self.next_continuation = self.next_continuation.wrapping_add(1);
+            }
+        }
+        self.tracks = live;
+        self.reconcile_continuations(t);
+        self.assignments.clear();
+    }
+
+    fn reconcile_continuations(&mut self, t: Instant) {
+        for marker in &mut self.continuations {
+            if !Self::continuation_claim_is_live(&self.tracks, marker) {
+                marker.claimed_by = None;
+            }
+        }
+        self.continuations
+            .retain(|marker| marker.expires > t || marker.claimed_by.is_some());
+    }
+
+    fn continuation_claim_is_live(tracks: &[Track], marker: &Continuation) -> bool {
+        marker.claimed_by.is_some_and(|claimer| {
+            tracks.iter().any(|track| {
+                track.id == claimer && track.continuation.is_some_and(|id| id == marker.id)
+            })
+        })
+    }
+
+    fn continuation_claims(
+        &self,
+        dets: &[Det],
+        fresh: &[usize],
+        t: Instant,
+    ) -> Vec<(usize, ContinuationId)> {
+        let mut costs = Vec::new();
+        for marker in &self.continuations {
+            if marker.expires <= t || marker.claimed_by.is_some() {
+                continue;
+            }
+            for &di in fresh {
+                let det = &dets[di];
+                if marker.class != det.class {
+                    continue;
+                }
+                let at = track::foot(det.rect);
+                let cost = (marker.at[0] - at[0]).hypot(marker.at[1] - at[1]) / marker.scale;
+                if cost <= GATE {
+                    costs.push((cost, di, marker.id));
+                }
+            }
+        }
+        costs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut used_detections = Vec::new();
+        let mut used_markers = Vec::new();
+        let mut claims = Vec::new();
+        for (_, di, marker) in costs {
+            if !used_detections.contains(&di) && !used_markers.contains(&marker) {
+                used_detections.push(di);
+                used_markers.push(marker);
+                claims.push((di, marker));
+            }
+        }
+        claims
+    }
+
+    /// Delay until the next retained track or unclaimed continuation marker expires.
+    pub fn next_expiry(&self, now: Instant) -> Option<Duration> {
+        self.tracks
+            .iter()
+            .map(|track| {
+                RETENTION
+                    .saturating_sub(now.saturating_duration_since(track.born))
+                    .min(RETENTION.saturating_sub(now.saturating_duration_since(track.last_obs)))
+            })
+            .filter(|remaining| !remaining.is_zero())
+            .chain(
+                self.continuations
+                    .iter()
+                    .filter(|marker| marker.claimed_by.is_none())
+                    .map(|marker| marker.expires.saturating_duration_since(now))
+                    .filter(|remaining| !remaining.is_zero()),
+            )
+            .min()
     }
 
     /// Apply matches: update the tracks and remember the detection-to-track assignments.
@@ -233,6 +382,11 @@ impl Tracker {
     /// time between its observations (a new track).
     pub fn motion(&self, id: TrackId) -> Option<TrackMotion> {
         self.tracks.iter().find(|tr| tr.id == id)?.motion()
+    }
+
+    /// Class of live track `id`.
+    pub fn class(&self, id: TrackId) -> Option<Class> {
+        self.tracks.iter().find(|tr| tr.id == id).map(|tr| tr.class)
     }
 
     /// Ids of the live tracks.

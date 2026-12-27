@@ -30,6 +30,7 @@ pub(super) fn started(at: [f32; 2], class: Class) -> TrackEvent {
         id: TrackId::fresh(),
         at,
         class,
+        retention_continuation: false,
     }
 }
 
@@ -70,16 +71,26 @@ pub(super) fn only(stories: Vec<Story>) -> Story {
 #[test]
 fn expected_window_then_overdue() {
     let mut e = StoryEngine::new();
-    let (_, b, t0) = train(&mut e, Instant::now());
-    e.on_end(&vk("front"), &ended(EXIT, Class::Person), None, t0)
+    let (a, b, t0) = train(&mut e, Instant::now());
+    let id = e
+        .on_end(&vk("front"), &ended(EXIT, Class::Person), None, t0)
         .unwrap();
+    assert_eq!(e.exit_zone(id), Some(a));
     let s = only(e.tick(secs(t0, 5)));
     assert_eq!(s.state, StoryState::Expected { window_s: (8, 15) });
-    assert_eq!(s.top, vec![(Node::Zone(b), Likelihood::Likely)]);
+    assert_eq!(s.top[0].node, Node::Zone(b));
+    assert_eq!(s.top[0].band, Likelihood::Likely);
     assert_eq!(s.toward, Some(cam("back")));
     assert_eq!(s.from, cam("front"));
     assert!(!s.linked);
     assert_eq!(only(e.tick(secs(t0, 25))).state, StoryState::Overdue);
+    assert_eq!(only(e.tick(secs(t0, 601))).state, StoryState::Ended);
+    assert_eq!(e.exit_zone(id), None);
+}
+
+#[test]
+fn rounded_window_is_shared_and_contains_the_measured_range() {
+    assert_eq!(super::rounded_window((8.1, 14.01)), (8, 15));
 }
 
 #[test]
@@ -95,6 +106,66 @@ fn untrained_story_is_learning() {
 }
 
 #[test]
+fn story_expiry_wakeup_has_bounds_and_exact_boundary() {
+    let mut e = StoryEngine::new();
+    let t0 = Instant::now();
+    e.on_end(&vk("front"), &ended(EXIT, Class::Person), None, t0)
+        .unwrap();
+
+    let delay = e
+        .next_expiry(secs(t0, 599))
+        .expect("the open story has a retention deadline");
+    assert!(delay > Duration::from_millis(1) && delay <= Duration::from_secs(1));
+    assert_eq!(delay, Duration::from_secs(1));
+    assert_eq!(e.next_expiry(secs(t0, 600)), None);
+}
+
+#[test]
+fn appearance_only_expiry_is_included_in_engine_wakeup() {
+    let mut e = StoryEngine::new();
+    let t0 = Instant::now();
+    let pixels = vec![128u8; 16 * 16 * 4];
+    let hist = Hist::from_bgra(&pixels, 16, 16, 64, [0.0, 0.0, 1.0, 1.0])
+        .expect("fixture has a valid histogram");
+    e.appearance_mut().put(TrackId::fresh(), hist, t0);
+
+    let delay = e
+        .next_expiry(secs(t0, 599))
+        .expect("appearance without an open story still needs a wake-up");
+    assert!(delay > Duration::from_millis(1) && delay <= Duration::from_secs(1));
+    assert_eq!(delay, Duration::from_secs(1));
+    assert_eq!(e.next_expiry(secs(t0, 600)), None);
+}
+
+#[test]
+fn retention_continuation_does_not_create_an_arrival() {
+    let mut e = StoryEngine::new();
+    let t0 = Instant::now();
+    let candidate = e
+        .on_end(&vk("front"), &ended(EXIT, Class::Person), None, t0)
+        .expect("the exit opens a candidate story");
+    let continuation = TrackEvent::Started {
+        id: TrackId::fresh(),
+        at: ENTRY,
+        class: Class::Person,
+        retention_continuation: true,
+    };
+    let transit_before = e.transit().stats();
+
+    assert_eq!(
+        e.on_start(&vk("back"), &continuation, None, secs(t0, 1)),
+        None
+    );
+    assert!(e.zones().zones(&vk("back")).is_empty());
+    assert_eq!(e.transit().stats(), transit_before);
+    assert!(
+        e.tick(secs(t0, 1))
+            .iter()
+            .any(|story| story.id == candidate && !story.linked)
+    );
+}
+
+#[test]
 fn quiet_pair_drifts_to_sinks_not_blind_spot() {
     let mut e = StoryEngine::new();
     let (a, _, t0) = train(&mut e, Instant::now());
@@ -102,7 +173,7 @@ fn quiet_pair_drifts_to_sinks_not_blind_spot() {
     e.on_end(&vk("front"), &ended(EXIT, Class::Person), None, t0)
         .unwrap();
     let s = only(e.tick(secs(t0, 45)));
-    let nodes: Vec<Node> = s.top.iter().map(|(n, _)| *n).collect();
+    let nodes: Vec<Node> = s.top.iter().map(|ranked| ranked.node).collect();
     assert!(
         nodes.contains(&Node::LeftSite) && nodes.contains(&Node::Indoors),
         "{nodes:?}"
@@ -118,15 +189,19 @@ fn blind_spot_shares_mass_while_arrival_is_due() {
     e.on_end(&vk("front"), &ended(EXIT, Class::Person), None, t0)
         .unwrap();
     let s = only(e.tick(secs(t0, 5)));
-    let nodes: Vec<Node> = s.top.iter().map(|(n, _)| *n).collect();
+    let nodes: Vec<Node> = s.top.iter().map(|ranked| ranked.node).collect();
     assert_eq!(nodes, vec![Node::Zone(b), Node::BlindSpot(7)]);
-    assert!(s.top.iter().all(|(_, l)| *l == Likelihood::Possible));
+    assert!(
+        s.top
+            .iter()
+            .all(|ranked| ranked.band == Likelihood::Possible)
+    );
 }
 
 #[test]
 fn likelihood_is_ordinal() {
-    // Adding a float field to Story or StoryState breaks this destructuring on purpose: the
-    // story carries words and whole seconds only.
+    // Adding a float field to StoryState breaks this destructuring on purpose: its state carries
+    // only words and whole seconds.
     fn check(s: Story) {
         let Story {
             id,
@@ -136,10 +211,12 @@ fn likelihood_is_ordinal() {
             toward,
             state,
             top,
+            elapsed_s: _,
+            candidates: _,
         } = s;
         let _: (StoryId, Class, bool, CameraKey, Option<CameraKey>) =
             (id, class, linked, from, toward);
-        let _: Vec<(Node, Likelihood)> = top;
+        let _: Vec<crate::story::RankedNode> = top;
         match state {
             StoryState::Learning { k, n } => {
                 let _: (u32, u32) = (k, n);
@@ -157,8 +234,11 @@ fn likelihood_is_ordinal() {
     let stories = e.tick(secs(t0, 5));
     assert!(!stories.is_empty());
     for s in stories {
-        for (_, l) in &s.top {
-            assert!(matches!(l, Likelihood::Likely | Likelihood::Possible));
+        for ranked in &s.top {
+            assert!(matches!(
+                ranked.band,
+                Likelihood::Likely | Likelihood::Possible
+            ));
         }
         check(s);
     }
@@ -189,6 +269,36 @@ fn single_candidate_links_by_time_and_direction_and_teaches() {
     assert!(
         e.tick(secs(t0, 60)).is_empty(),
         "arrived stories do not linger"
+    );
+}
+
+#[test]
+fn arrived_linger_wakeup_has_bounds_and_exact_boundary() {
+    let mut e = StoryEngine::new();
+    let t0 = Instant::now();
+    e.on_end(&vk("front"), &ended(EXIT, Class::Person), None, t0)
+        .unwrap();
+    e.on_start(
+        &vk("back"),
+        &started(ENTRY, Class::Person),
+        None,
+        secs(t0, 10),
+    )
+    .expect("the only open story links to the arrival");
+    let arrived = secs(t0, 10);
+
+    let delay = e
+        .next_expiry(arrived)
+        .expect("the arrived story has a linger deadline");
+    let expected = Duration::from_secs(30) + Duration::from_nanos(1);
+    assert!(delay > Duration::from_millis(1) && delay <= expected);
+    assert_eq!(delay, expected);
+    let after_linger = arrived + expected;
+    assert!(e.tick(after_linger).is_empty());
+    assert_eq!(
+        e.next_expiry(after_linger),
+        None,
+        "the arrived story leaves at the exact linger boundary"
     );
 }
 

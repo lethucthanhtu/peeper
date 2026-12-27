@@ -98,8 +98,8 @@ impl Hub {
             stories
                 .iter()
                 .flat_map(|s| &s.top)
-                .filter_map(|(n, _)| match n {
-                    Node::Zone(z) => Some(*z),
+                .filter_map(|ranked| match ranked.node {
+                    Node::Zone(z) => Some(z),
                     _ => None,
                 }),
         );

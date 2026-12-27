@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::time::Instant;
 
 use super::kalman::Axis;
-use super::{Det, TrackId, TrackMotion};
+use super::{ContinuationId, Det, TrackId, TrackMotion};
 use crate::key::Class;
 
 /// Observations kept for the observation-based velocity and the heading.
@@ -21,18 +21,21 @@ pub(super) fn foot(rect: [f32; 4]) -> [f32; 2] {
 pub(super) struct Track {
     pub(super) id: TrackId,
     pub(super) class: Class,
+    /// Time this identity first appeared. A continuously observed person still expires after
+    /// the in-memory retention window.
+    pub(super) born: Instant,
     x: Axis,
     y: Axis,
     w: f32,
     h: f32,
     /// Time the filter state refers to.
     clock: Instant,
-    pub(super) born: Instant,
     pub(super) last_obs: Instant,
     pub(super) hits: u32,
     /// Frames since the last match (0 = matched in the last frame).
     pub(super) misses: u32,
     pub(super) start: [f32; 2],
+    pub(super) continuation: Option<ContinuationId>,
     pub(super) confirmed: bool,
     recent: VecDeque<(Instant, [f32; 2])>,
 }
@@ -45,16 +48,17 @@ impl Track {
         Self {
             id: TrackId::fresh(),
             class: det.class,
+            born: t,
             x: Axis::new(f[0]),
             y: Axis::new(f[1]),
             w: det.rect[2] - det.rect[0],
             h: det.rect[3] - det.rect[1],
             clock: t,
-            born: t,
             last_obs: t,
             hits: 1,
             misses: 0,
             start: f,
+            continuation: None,
             confirmed: false,
             recent,
         }

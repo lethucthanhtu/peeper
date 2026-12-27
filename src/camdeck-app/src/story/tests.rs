@@ -22,11 +22,15 @@ pub(crate) fn serial() -> MutexGuard<'static, ()> {
 }
 
 mod confidence;
+mod prediction_paths;
+mod prediction_states;
+#[path = "retention_contract.rs"]
+mod retention_contract;
 
 const FAST: Duration = Duration::from_millis(250);
 const SLOW: Duration = Duration::from_secs(1);
 
-fn state_with(ids: &[DeviceId], cam: CameraDetection) -> AppState {
+pub(crate) fn state_with(ids: &[DeviceId], cam: CameraDetection) -> AppState {
     let dir = crate::test_home::data_dir();
     let mut cfg = Config::default();
     for id in ids {
@@ -49,8 +53,85 @@ fn state_with(ids: &[DeviceId], cam: CameraDetection) -> AppState {
     AppState::new(&dir, &cfg, Layout::default())
 }
 
+pub(crate) fn add_story(
+    hub: &mut Hub,
+    state: &AppState,
+    source: &DeviceId,
+    at: Instant,
+) -> camdeck_sitemap::StoryId {
+    hub.engine_mut()
+        .on_end(
+            &camdeck_sitemap::ViewKey {
+                camera: key_of(state, source),
+                view: camdeck_sitemap::View::Home,
+            },
+            &camdeck_sitemap::TrackEvent::Ended {
+                id: camdeck_sitemap::TrackId::fresh(),
+                at: [0.5, 0.5],
+                heading: 0.0,
+                speed: 0.0,
+                class: Class::Person,
+            },
+            None,
+            at,
+        )
+        .expect("a camera exit opens a story")
+}
+
+pub(crate) fn add_appearance(hub: &mut Hub, at: Instant) {
+    let pixels = vec![128u8; 16 * 16 * 4];
+    let hist = camdeck_sitemap::Hist::from_bgra(&pixels, 16, 16, 64, [0.0, 0.0, 1.0, 1.0])
+        .expect("fixture has a valid histogram");
+    hub.engine_mut()
+        .appearance_mut()
+        .put(camdeck_sitemap::TrackId::fresh(), hist, at);
+}
+
+pub(super) fn trained_open_story() -> (AppState, [DeviceId; 2], Hub, Instant) {
+    let (mut state, ids) = confidence::world();
+    let mut hub = Hub::default();
+    let mut now = Instant::now();
+    for _ in 0..20 {
+        now = confidence::transit(&mut hub, &state, &ids, now);
+    }
+    now = confidence::ticks(&mut hub, &state, &ids, Some(0), 8, now);
+    now = confidence::ticks(&mut hub, &state, &ids, None, 20, now);
+    hub.tick(&state, now);
+
+    let from = key_of(&state, &ids[0]);
+    let toward = key_of(&state, &ids[1]);
+    prediction_paths::set_pose(
+        &mut state,
+        &from,
+        camdeck_sitemap::View::Home,
+        prediction_paths::pose([0.0, 0.0], 37.0),
+    );
+    prediction_paths::set_pose(
+        &mut state,
+        &toward,
+        camdeck_sitemap::View::Home,
+        prediction_paths::pose([20.0, 0.0], 37.0),
+    );
+    (state, ids, hub, now)
+}
+
+pub(super) fn story_with_learning_route() -> (AppState, [DeviceId; 3], Hub, Instant) {
+    let (mut state, ids) = confidence::world_three();
+    let mut hub = Hub::default();
+    let mut now = Instant::now();
+    for _ in 0..20 {
+        now = confidence::transit_three(&mut hub, &state, &ids, 1, now);
+    }
+    now = confidence::transit_three(&mut hub, &state, &ids, 2, now);
+    confidence::place_three(&mut state, &ids);
+    now = confidence::ticks_three(&mut hub, &state, &ids, Some(0), 8, now);
+    now = confidence::ticks_three(&mut hub, &state, &ids, None, 20, now);
+    hub.tick(&state, now);
+    (state, ids, hub, now)
+}
+
 /// Objects mode where only vehicles raise alarms.
-fn vehicles_only() -> CameraDetection {
+pub(crate) fn vehicles_only() -> CameraDetection {
     CameraDetection {
         mode: camdeck_config::model::DetectMode::Objects,
         person: false,
@@ -59,7 +140,7 @@ fn vehicles_only() -> CameraDetection {
     }
 }
 
-fn person_at(x: f32) -> Detection {
+pub(crate) fn person_at(x: f32) -> Detection {
     Detection {
         rect: NormRect::new(x, 0.3, x + 0.1, 0.8),
         class: DetClass::Person,
@@ -70,7 +151,7 @@ fn person_at(x: f32) -> Detection {
 const SIDE: usize = 64;
 
 /// A grey 64x64 frame; the tap only reads pixels when appearance is on.
-fn feed_of(dets: &[Detection]) -> Feed {
+pub(crate) fn feed_of(dets: &[Detection]) -> Feed {
     let data = vec![128u8; SIDE * SIDE * 4];
     let frame = Bgra {
         width: SIDE,
@@ -82,7 +163,7 @@ fn feed_of(dets: &[Detection]) -> Feed {
 }
 
 /// A person walks across `id` at 4 fps and leaves; returns the time after they are gone.
-fn walk_through(hub: &mut Hub, state: &AppState, id: &DeviceId, t0: Instant) -> Instant {
+pub(crate) fn walk_through(hub: &mut Hub, state: &AppState, id: &DeviceId, t0: Instant) -> Instant {
     let mut t = t0;
     for i in 0..8u8 {
         hub.feed(state, id, feed_of(&[person_at(0.1 * f32::from(i))]), t);
@@ -136,6 +217,7 @@ fn tap_skips_motion_regions_and_takes_no_histogram_while_appearance_is_off() {
     tap::set_appearance(false);
     let feed = feed_of(&[motion, person_at(0.5)]);
     assert_eq!(feed.seen.len(), 1);
+    assert_eq!(feed.image_px, Some([SIDE as f32, SIDE as f32]));
     assert!(feed.seen[0].hist.is_none());
     assert_eq!(format!("{feed:?}"), "Feed { seen: 1 }");
 }
@@ -231,6 +313,79 @@ fn a_camera_moved_off_its_preset_has_no_view() {
 }
 
 #[test]
+fn a_changed_view_does_not_reuse_the_previous_frame_size_or_tracks() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+    let mut hub = Hub::default();
+    let now = Instant::now();
+    hub.feed(&state, &id, feed_of(&[person_at(0.4)]), now);
+    assert_eq!(
+        hub.prediction_cameras(&state, now)
+            .next()
+            .and_then(|camera| camera.image_px),
+        Some([SIDE as f32, SIDE as f32])
+    );
+
+    state.ptz_moves.insert(id.clone(), 1);
+    assert_eq!(
+        hub.prediction_cameras(&state, now)
+            .next()
+            .map(|camera| camera.view),
+        Some(None),
+        "a camera moving after its last frame has no usable view"
+    );
+    state.ptz_moves.clear();
+    state
+        .active_preset
+        .insert(id.clone(), camdeck_core::ids::PresetId::new("3"));
+    hub.feed(&state, &id, Feed::default(), now + FAST);
+    let camera = hub.prediction_cameras(&state, now + FAST).next().unwrap();
+    assert_eq!(camera.view, Some(camdeck_sitemap::View::Preset(3)));
+    assert_eq!(camera.image_px, None);
+    assert_eq!(camera.tracker.ids().count(), 0);
+}
+
+#[test]
+fn a_missing_size_keeps_the_matching_view_size_but_age_only_stales_paths() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let state = state_with(std::slice::from_ref(&id), vehicles_only());
+    let mut hub = Hub::default();
+    let now = Instant::now();
+    hub.feed(&state, &id, feed_of(&[]), now);
+    hub.feed(&state, &id, Feed::default(), now + FAST);
+
+    let camera = hub
+        .prediction_cameras(&state, now + Duration::from_secs(2))
+        .next()
+        .unwrap();
+    assert!(camera.fresh);
+    assert_eq!(camera.image_px, Some([SIDE as f32, SIDE as f32]));
+    let camera = hub
+        .prediction_cameras(&state, now + Duration::from_secs(4))
+        .next()
+        .unwrap();
+    assert!(!camera.fresh);
+    assert_eq!(camera.image_px, Some([SIDE as f32, SIDE as f32]));
+}
+
+#[test]
+fn removed_cameras_are_dropped_from_the_hub() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+    let mut hub = Hub::default();
+    let now = Instant::now();
+    hub.feed(&state, &id, feed_of(&[]), now);
+    assert_eq!(hub.camera_keys().count(), 1);
+    state.cameras.clear();
+    hub.tick(&state, now + FAST);
+    assert_eq!(hub.camera_keys().count(), 0);
+    assert!(hub.prediction_cameras(&state, now + FAST).next().is_none());
+}
+
+#[test]
 fn story_never_written_to_alarm_history() {
     let _turn = serial();
     let id = DeviceId::lan("gate");
@@ -238,7 +393,7 @@ fn story_never_written_to_alarm_history() {
     let before = state.notifications.alarms.len();
     let mut hub = Hub::default();
     let t = walk_through(&mut hub, &state, &id, Instant::now());
-    hub.tick(t + Duration::from_secs(30));
+    hub.tick(&state, t + Duration::from_secs(30));
     assert!(!hub.stories().is_empty());
     // The hub only ever borrows the state: it has no way to add an alarm.
     assert_eq!(state.notifications.alarms.len(), before);
@@ -337,7 +492,7 @@ fn switching_story_tracking_off_wipes_everything() {
     assert!(hub.stories().is_empty());
     assert_eq!(hub.camera_keys().count(), 0);
     assert_eq!(hub.held_hists(), 0);
-    hub.tick(t + Duration::from_secs(1));
+    hub.tick(&state, t + Duration::from_secs(1));
     assert!(hub.stories().is_empty());
 }
 

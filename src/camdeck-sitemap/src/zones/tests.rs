@@ -27,6 +27,7 @@ fn started(at: [f32; 2]) -> TrackEvent {
         id: TrackId::fresh(),
         at,
         class: Class::Person,
+        retention_continuation: false,
     }
 }
 

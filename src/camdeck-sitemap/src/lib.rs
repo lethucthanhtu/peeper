@@ -10,7 +10,8 @@
 //! - tracks, stories and appearance histograms live in RAM only and are wiped after
 //!   [`RETENTION`] (10 minutes);
 //! - [`Hist`] and [`AppearanceStore`] implement neither `Serialize` nor `Debug`;
-//! - likelihood is ordinal ([`Likelihood`]), no story type carries a floating-point number;
+//! - likelihood is ordinal ([`Likelihood`]); transient story geometry may carry floating-point
+//!   positions and elapsed seconds, but no persisted per-person data does;
 //! - the only serialisable learned data are aggregates ([`TransitStats`], [`Zone`]) without
 //!   timestamps or per-person rows.
 
