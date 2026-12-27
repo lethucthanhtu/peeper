@@ -13,7 +13,7 @@
 1531 src/camdeck-app/src/composition/ptz_observer.rs
 1002 src/camdeck-app/src/composition/runtime.rs
 1180 src/camdeck-app/src/composition/tiles.rs
-1397 src/camdeck-app/src/detect/worker.rs
+1395 src/camdeck-app/src/detect/worker.rs
 1797 src/camdeck-app/src/i18n/en.rs
 4094 src/camdeck-app/src/i18n/mod.rs
 1775 src/camdeck-app/src/i18n/vi.rs
