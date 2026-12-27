@@ -953,6 +953,7 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     use super::*;
+    mod background_tests;
     #[path = "wakeup.rs"]
     mod wakeup;
 
