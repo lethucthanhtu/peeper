@@ -1,8 +1,8 @@
 # map_eval: first-build budget and perf under a build
 
 `map_eval` is a developer binary in `camdeck-app` (feature `dev-eval`). Besides the placement
-evaluation (`--synthetic`, clip modes) it runs the accuracy gates of the 2D map (`--gates`) and
-measures the 3D site map's first build against the
+evaluation (`--synthetic`; `--clips` is not implemented) it runs the accuracy gates of the 2D map
+(`--gates`) and measures the 3D site map's first build against the
 budgets of [ADR-0073](adr/0073-3d-site-map.md). It uses synthetic sites only: no camera, no
 network, no real capture.
 
@@ -41,12 +41,13 @@ Each gate has an owning slice and an enforced flag:
 | `BELOW (S<n>)` | an unenforced gate missed; slice S<n> owns it | 0 |
 | `NOT BUILT (S<n>)` | no estimator yet; never a pass | 0 (1 if enforced) |
 
-Only the gates that pass at S0 are enforced (a ratchet). A slice that makes its gate pass sets
-`enforced: true` in the same change, so it can never slip back.
+Only gates that pass are enforced (a ratchet): three since S0, three more since S2. A slice
+that makes its gate pass sets `enforced: true` in the same change, so it can never slip back.
 
 ### The gates and their baselines
 
-Measured at S0 on the 120 held-out seeds (bound = one-sided 95%). G runs on geometry-only
+Measured at S0 on the 120 held-out seeds, except the four S2 rows (see below the table; bound =
+one-sided 95%). G runs on geometry-only
 synthetic yards, I on the seeded image fixture.
 
 | Class | Gate | Target | n | Value | Bound | Abstain | Enforced | Slice |

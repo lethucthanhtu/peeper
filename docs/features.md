@@ -1,8 +1,9 @@
 # Feature status
 
 This page says which Peeper features exist, and where: in the Windows app, in the new look
-of that app, and in the phone apps. It was checked against the code on 2026-12-23. The
-latest release is `v0.5.50`; `main` is at 0.5.60, which has no release yet.
+of that app, and in the phone apps. It was checked against the code on 2026-12-23;
+the rows about map prediction, camera values and the tracking story were checked on 2026-12-27.
+The latest release is `v0.5.50`; `main` is at 0.5.61, which has no release yet.
 The page lists the main features; it is not exhaustive.
 
 ## How to read the table
@@ -97,7 +98,7 @@ build and an unsigned iOS build, and neither has a recorded test on a real phone
 | Summary of missed alerts at startup | Released | Not checked | Not yet | Not yet |
 | Detection on this PC: people, vehicles, motion ([ADR-0025](adr/0025-local-object-detection.md)) | Released | Partly: the controls in Settings, not the boxes on the picture | Not yet | Not yet |
 | Tracking story across cameras ([ADR-0064](adr/0064-spatial-map-and-blind-spot-tracking.md)) | Released | Not checked | Not yet | Not yet |
-| Story: match by appearance | Partly: works, but only a line in the config file turns it on, and only while the tracking story is on | – | Not yet | Not yet |
+| Story: match by appearance | Partly: works, but has no switch in Settings. On `main` a first install turns it on; otherwise only a line in the config file does. Needs the tracking story on | – | Not yet | Not yet |
 | Story: alerts | Not yet: the config field exists, nothing reads it | – | Not yet | Not yet |
 | Learned paths, kept after a restart ([ADR-0078](adr/0078-2d-map-automatic-calibration.md)) | On main (not released) | – | Not yet | Not yet |
 | Speech alert, captions, lowering other sound ([ADR-0079](adr/0079-audio-intelligence-talk-detection-captions-ducking.md)) | Not yet | – | Not yet | Not yet |
@@ -113,6 +114,8 @@ build and an unsigned iOS build, and neither has a recorded test on a real phone
 | Walls found automatically for the 2D map | Stopped (2026-12-24), not planned | – | Not planned | Not planned |
 | Set a known distance between two cameras | Released | Not checked | Not yet | Not yet |
 | Confirm or change a camera's position and direction ([ADR-0078](adr/0078-2d-map-automatic-calibration.md)) | On main (not released) | Not checked | Not yet | Not yet |
+| Confirm or change a camera's field of view and reach; no way back to the automatic value ([ADR-0078](adr/0078-2d-map-automatic-calibration.md)) | On main (not released) | Not checked | Not yet | Not yet |
+| Prediction on the 2D map: where a person may go next ([ADR-0078](adr/0078-2d-map-automatic-calibration.md)) | On main (not released); not tested on a real camera | Not checked | Not yet | Not yet |
 
 **The 3D build is dropped from the next release** (owner, 2026-12-24). In `v0.5.50` any user can start it from the
 Map, if the PC passes the hardware check and is not on battery, a 2D map is already built and
@@ -159,10 +162,11 @@ This table describes `main`. "Stops the work" means that Peeper no longer does t
 | Feature | Switch | Default | What off does |
 |---------|--------|---------|---------------|
 | Detection on this PC | Settings, and a mode per camera | Off | Stops the work and frees the model. |
-| Tracking story | Settings | Off | Stops the work and clears what it held in memory. |
-| Learned paths (on `main` only) | The tracking story switch | Off | Stops the work and deletes the saved file. |
+| Tracking story | Settings | On for a first install; an update keeps your setting | Stops the work and clears what it held in memory. |
+| Learned paths (on `main` only) | The tracking story switch | Same as the tracking story | Stops the work and deletes the saved file. |
 | Map: auto-turn to scan (on `main` only) ([ADR-0088](adr/0088-map-auto-scan-setting.md)) | Settings | On | Stops the work: a scan the Map started ends and the camera goes back to its first saved position. Scan data is kept, and scans you start yourself still work. |
-| Story: match by appearance | Config file only; also needs the tracking story on | Off | Stops the work. |
+| Map: prediction (on `main` only) ([ADR-0078](adr/0078-2d-map-automatic-calibration.md)) | **Prediction** on the Map toolbar | On, but needs the tracking story on | Only silences: the predictions are hidden, and tracking and learning go on. |
+| Story: match by appearance | Config file only; also needs the tracking story on | On for a first install; an update keeps your setting | Stops the work. |
 | Cloud sync | Settings, only while you are signed out | On | Stops the work. Sign out first to turn it off. |
 | Sync of passwords and cloud sign-ins (on `main` only) | Settings | On | Stops sending and receiving them. Copies already on the server stay, and the list of accounts still syncs. |
 | Each cloud (EZVIZ, Imou) | Settings | Set per cloud | Stops the work: its cameras, alarms and helper process end. |

@@ -85,7 +85,8 @@ percent until measured, so the map must not be a prerequisite for the story.
 9. **Privacy.** Everything local.
    - Appearance vectors (colour histograms) and tracks live in RAM for at most 10 minutes and are
      never written, logged or synced; the appearance type is neither `Serialize` nor `Debug`.
-     A setting turns appearance matching off (default on).
+     Fresh-install loading enables appearance matching; existing installs keep their value.
+     There is no separate Settings switch for `story_appearance` (amended 2026-12-27).
    - Story text is never written to the alarm history.
    - No MCP tool or agent reads tracks, stories, appearance or the map; none of it is synced.
    - `site.json` holds geometry only; `learned.json` holds aggregates only (zones, transit
@@ -164,9 +165,14 @@ P1 is built as an opt-in step before Build map. The owner decided that the map u
 
 - **Phase order (decision 2).** Autonomy no longer comes last. For the 2D map the build order is ADR-0078's slices S0 to S8: an honest screen, transit persistence, prediction, live facing and the PTZ scan, notification pictures, then blind spots and placement. Prediction comes before PTZ because it needs no camera movement and no consent. 3D (P3) stays paused until 2D is complete.
 - **PTZ wording (decision 10).** The approval is one tap per PTZ camera per scan, in the scan card on the Map, not one approval per session. There is no standing opt-in: P2's standing per-camera opt-in with quiet hours is not taken, so ADR-0046 requirement 1 holds for the map without the P2 exception. A camera is scanned once; a re-scan is only offered, never started. ADR-0046 budgets, aborts, masking, alert quieting and park are unchanged.
-- **Percent rule (decision 11).** "Likelihood is ordinal, never a percentage" is replaced. A camera pair with at least 20 transits shows a rounded percentage and a time range, the nominal 80% window (for example "8 in 10 arrive within 12-25 s"). A pair below 20 shows "Learning k of 20" with no number. The rule applies per pair.
-- **Story default.** `story_tracking` and `story_appearance` default to on, for cameras that are already decoded and running detection. One Map toolbar switch turns the prediction layer off. Background detection for hidden cameras (O8) stays off by default.
+- **Percent rule (decision 11).** "Likelihood is ordinal, never a percentage" is replaced. A camera pair with at least 20 transits shows a rounded percentage and a time range, the nominal 80% window (for example "At least 8 in 10 arrive within 12-25 s"). A pair below 20 shows "Learning k of 20" with no number. The rule applies per pair.
+- **Story default.** On a fresh install only, `story_tracking` and `story_appearance` are on for cameras that are already decoded and running detection. Existing installs keep their values. One Map toolbar switch turns the prediction layer off. Background detection for hidden cameras (O8) stays off by default. (The original decision is amended below.)
 
 ## Amendment 2026-12-23: PTZ cameras scan by themselves (ADR-0078)
 
 The approval wording of decision 10, and the "PTZ wording" item of the 2026-12-13 amendment, no longer apply to the 2D map. [ADR-0078](0078-2d-map-automatic-calibration.md) section 4 replaces them: PTZ cameras that are due scan by themselves while the Map screen is open. The rest of decision 10 still applies, including no start by an agent or MCP tool, the aborts, the park and the alert quieting. Its check "not while a story involves the camera" is still not built.
+
+## Amendment 2026-12-27: prediction defaults and window wording
+
+- **Defaults.** The earlier story-default text applies only to a fresh install, where the data folder is missing or empty. Existing installs keep their saved values. The Map prediction setting defaults to on. `story_appearance` has no Settings switch.
+- **Window wording.** A pair with at least 20 transits shows a rounded percentage and a whole-second window, worded "At least 8 in 10 arrive within 12-25 s". Before 20 transits it shows "Learning k of 20".

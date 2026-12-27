@@ -2,7 +2,7 @@
 
 Current state and next step for the project. Update this file at the end of each wave.
 
-Last update: 2026-12-25.
+Last update: 2026-12-27.
 
 Audit result (2026-12-15): the Peeper account sync bug came back because the account and credential layer has no single owner and no per-item status, not because of the sync engine. The owner decided to keep the engine and rebuild that layer ([ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md)). EZVIZ device keys now sync, `bridge_account` records are added, mobile is out of scope for this wave, and LAN cameras across networks need Tailscale or a VPN.
 
@@ -19,7 +19,7 @@ Rules and acceptance sentences: [CRITICAL.md](CRITICAL.md).
 ## Current release
 
 - Latest release: tag `v0.5.50`.
-- `main` is at version 0.5.60. It is not released and not tagged. `origin/main` is at `ecb9b95f` (pushed 2026-12-26). Each push needs its own owner OK.
+- The version is 0.5.61. It is not released and not tagged. `origin/main` is at `ecb9b95f` (pushed 2026-12-26). Each push needs its own owner OK.
 - The next release drops the 3D map (owner, 2026-12-24). The line is in [CHANGELOG.md](../CHANGELOG.md) under Unreleased.
 
 ## Owner priorities (2026-12-14)
@@ -52,10 +52,10 @@ ADR-0078:
 
 1. PTZ scan: every PTZ camera scans by itself while the map is built (changed 2026-12-23; before: one tap per camera per scan). The owner can switch this off (ADR-0088).
 2. Notification pictures: use pictures already cached on the PC, once; nothing is fetched or indexed. `PRIVACY.md` changes in the slice that ships it.
-3. Prediction is on by default (tracking and appearance).
+3. Prediction: tracking and appearance are on for a fresh install only; an existing install keeps its values. The prediction layer (`map.prediction`) is on by default ([ADR-0091](adr/0091-owner-answers-fov-reach-and-s2-prediction.md)).
 4. Numbers: a rounded percent and a time range after 20 transits per pair; "Learning" before that.
 5. Accuracy gates stand as written in the ADR.
-6. Real-site check: one field test at the end of S7, with the owner present and asked first.
+6. Real cameras: one S2 and S4 session with the owner before release; the later S8 check remains after S7.
 7. The area sketch is retired; the map has one metric canvas.
 
 ADR-0079:
@@ -73,53 +73,25 @@ ADR-0079:
 - The 2D map ships in release builds. Looks for a map build are taken only while story tracking is on.
 - EZVIZ cloud live audio: the bridge logs the audio codec and why audio is dropped; G.711 over RTP goes to the audio path.
 
-## Done in W23 (0.5.60)
+## 2D Map (0.5.61, not released)
 
-- 2D map: the owner's inside/outside answer is kept after a restart or a new map build.
-- 2D map: the canvas, the side card, the legend, the scale and the chips are closer to the mockup. The box that looked like a room wall is gone.
+| Slice | Status |
+|---|---|
+| S0, S1, S1b | Built |
+| S2 | Built; needs a real-camera try with the owner |
+| S3 | Not started |
+| S4 | Built; needs a real-camera try with the owner |
+| S5 | Not started |
+| S6 | Stopped; hand-drawn walls are not built and will be reconsidered after S7 |
+| S7, S8 | Not started |
 
-The screenshot check of 0.5.60 against the mockup did not pass for every frame. W24 fixed those frames, see below.
+**M2D-04:** Field of view and Reach have **Confirm** for an automatic value and **Change** for an owner value. The answer is saved through rebuilds; it cannot be reset to automatic ([ADR-0091](adr/0091-owner-answers-fov-reach-and-s2-prediction.md)).
 
-Known limits of the 2D map:
+**Prediction:** within-view paths and cross-camera chips show people only. A pair says **Learning k of 20** below 20 transits, then shows a rounded percentage and whole-second window. The toolbar switch hides the layer without stopping tracking or learning. Fresh installs enable tracking and appearance; existing installs keep their values. The prediction setting defaults to on.
 
-- The reason behind a badge shows on mouse hover only, so keyboard and touch users do not get it. ADR-0078 asks for a tooltip.
-- An owner edit made while a map build runs is lost when the build ends.
-- A 3D section in `site.json` that is empty but holds an inside/outside answer reads as a 2D map. Settle this before anything writes `cues`; it needs a new field.
-- When the map is zoomed, the name of an area that is partly out of view moves to the edge of the canvas and may sit next to another area.
+**Limits:** S2 has automated-test and synthetic-picture coverage, not real-camera testing. A moved PTZ camera has no prediction path until Re-scan or restart. The S2 gate currently uses 20 of the 120 held-out seeds; its unrounded upper-window result is 88.8% with a 91.8% bootstrap bound and is not enforced ([map-eval](map-eval.md)).
 
-## Done in W24 (not released)
-
-ADR-0078 S1: every frame of the slice was compared with the mockup in Vietnamese and English. Each one passes, except for the differences listed in [map2d-output-check](design/map2d-output-check.md). The owner accepted these three on 2026-12-24:
-
-- A view cone is cut at the edge of the map, as the mockup draws it. M2D-03 now says so.
-- **Field of view** and **Reach** have no **Confirm** or **Change** (M2D-04). The app has no place to save the owner's answer. A later slice of its own adds both.
-- The empty map has no "Start scan" or "Place by hand" button. The map starts to build by itself. No button is added.
-
-The check used pictures of a demo map, not the running app or a real camera.
-
-ADR-0078 S4 is built. It is not yet checked on a real camera.
-
-- While the Map is open, each PTZ camera that is due scans by itself, one at a time. **Auto-turn to scan** in Settings > Local detection (`map.auto_scan`, on by default) switches this off. Eco mode holds the scans back; when it ends with the Map open, a waiting scan can start. **Stop** ends the scan, and the camera goes back to its first saved position.
-- After a scan, a live picture is compared with the panorama to confirm that the camera is back. When they cannot be compared, the PTZ scan window says "could not be checked"; the Map screen does not say it.
-- The Map keeps showing where a PTZ camera looks when the camera does not report its position. For this it opens the camera's stream for a moment about once a minute, and never in Eco mode.
-- A camera with a measured turning range shows it as an amber wedge under its cone, with a "Turning range" row in its card.
-- A scan keeps the saved map on screen, view only, beside the progress card.
-
-Limits of S4:
-
-- It was tested with automated tests and synthetic pictures only, not with a real camera. An installed build turns real cameras when the Map opens, unless **Auto-turn to scan** is off.
-- A camera with no saved position that Peeper can read never scans by itself. This can include EZVIZ cameras that are reached only through the cloud.
-- If the app closes after a scan is stopped and before the camera is back, the camera is not sent back later.
-
-## Done in W25 (not released)
-
-- **Auto-turn to scan** ([ADR-0088](adr/0088-map-auto-scan-setting.md)): the switch described under W24. A value in the config that cannot be read no longer resets the rest of the config.
-- The step loop of the app runs without a window, in `Engine` ([ADR-0089](adr/0089-engine-seam.md)), so tests can run its steps headless.
-- The core does not import the UI, and `scripts/check-deps.ps1` fails when it does ([ADR-0090](adr/0090-core-stays-ui-free.md)). The rule reads text: it misses a glob import of the crate root and a renamed `crate`.
-- The single-instance guard is held until the UI and Tokio are gone.
-- The Android Robolectric tests run offline.
-
-The full local gate passed on the merged code on 2026-12-25 (6,717 tests passed, 10 skipped; the web build was skipped). Nothing in W25 was checked on a real camera.
+**Next:** one real-camera session for S2 and S4 with the owner. Do not release a 2D Map version before S2 has been tried on real cameras.
 
 ## Next step
 
@@ -128,15 +100,13 @@ The account login is provisionally accepted. Next, in this order:
 1. Off-LAN EZVIZ audio: read the 0.5.59 logs from a machine off the LAN and fix the cause.
 2. Family share and sign-in by email code. Family share v1 is an encrypted file with a passphrase, on the LAN, for desktop: [ADR-0086](adr/0086-family-share-v1-encrypted-file-and-passphrase.md) has the owner's answers of 2026-12-24. Its code starts after the 2D map work, which the owner put first. Sign-in by email code gets ADR-0087, not yet written.
 3. EZVIZ talk off the LAN: the owner chose a live probe. It waits for a time when the owner is at the PC.
-4. ADR-0078 S4: a check on a real camera, with the owner asked first. S6, walls: automatic walls are stopped, because a small error in the camera angle gives false walls. If walls come, the user draws them by hand; that is not built and not planned now. The two trial branches (`lethucthanhtu/s6l1-reader`, `lethucthanhtu/s6r2-walls`) are kept, and no new wall work starts.
-5. ADR-0078 S2: the predicted path on the map, with its accuracy gate.
-6. Login follow-ups: a full two-device test, and the small review items that are still open.
-7. **Confirm** and **Change** for Field of view and Reach on the map (M2D-04), in a slice of its own.
-8. A release with the owner's OK.
+4. ADR-0078 S2 and S4: one session on real cameras with the owner, asked first. S6, walls: automatic walls are stopped, because a small error in the camera angle gives false walls. Walls drawn by hand are not built; the owner looks at them again after S7. The two trial branches (`lethucthanhtu/s6l1-reader`, `lethucthanhtu/s6r2-walls`) are kept, and no new wall work starts.
+5. Login follow-ups: a full two-device test, and the small review items that are still open.
+6. A release with the owner's OK, after S2 was tried on real cameras (owner, 2026-12-27).
 
 ## Open gates
 
-- Release: no tag or release without the owner's OK. 0.5.51 to 0.5.60 are not released.
+- Release: no tag or release without the owner's OK. 0.5.51 to 0.5.61 are not released. No version with the 2D map is released before S2 was tried on real cameras ([ADR-0091](adr/0091-owner-answers-fov-reach-and-s2-prediction.md)).
 - Account login: provisionally accepted. A real-device check on host, Sandbox and PC2 is still open.
 - Server-held data: the [legal to-do](legal-todo.md) is done before any user other than the owner gets sync.
 - Deferred (2D map, audio intelligence), when they come back:

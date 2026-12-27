@@ -1269,12 +1269,15 @@ some cameras to **Motion**.
 
 ### Tracking story
 
-The tracking story is part of the normal download and is off until you turn it on.
+The tracking story is part of the normal download. It is on when you install Peeper for the first
+time. An update keeps the setting you had.
 
 Peeper can follow a person, vehicle or animal that leaves one camera and say where they are
-likely to turn up next. Tracking is off until you turn on **Tracking story** in **Settings > Detection**;
-turning it off again forgets everything it learned. Open it
-with the **Tracking story** button in the rail; it never opens by itself. Detection must be on and the cameras set to **Motion** or **Objects** (see above).
+likely to turn up next. Turn it on or off with **Tracking story** in **Settings > Local detection**;
+turning it off forgets everything it learned. Open it with the **Tracking story** button in the
+rail; it never opens by itself. Detection must be on and the cameras set to **Motion** or
+**Objects** (see above). Detection is off in a new install, so nothing is followed until you turn
+it on.
 Objects are followed even when that camera only alerts on other classes or outside its preset
 area.
 
@@ -1288,16 +1291,17 @@ Each card reads like "Person left Gate" and then where the story stands:
   a camera is off its preset or below 2 frames a second.
 
 Below that, the likely places are listed with a word, never a percentage: "At Yard (likely)",
-"Between Gate and Yard (possible)", "May have left the site (possible)".
+"Between Gate and Yard (possible)", "May have left the site (possible)". The Map shows the same
+people with percentages and times, see [Predictions on the map](#predictions-on-the-map).
 
 The **Cameras** section draws the cameras in a circle: a solid line joins two cameras whose
 walking time Peeper has learned, a dashed line a pair it is still learning, and a camera in a
 warning colour is moved or too slow. The lines under the drawing say the same in words.
 
-The stories in this window stay in memory only and are cleared after 10 minutes. Peeper keeps
-only counts of how people walk between cameras, on this PC, until you turn **Tracking story**
-off. Nothing here is synced, added to notifications or shown to AI agents. Nothing pops up or
-makes a sound.
+The stories in this window stay in memory only and are cleared after 10 minutes. Peeper keeps only
+what it learned about how people walk between cameras (the places where they enter and leave a
+picture, travel times and counts), on this PC, until you turn **Tracking story** off. Nothing here
+is synced, added to notifications or shown to AI agents. Nothing pops up or makes a sound.
 
 ## Eco mode
 
@@ -1453,15 +1457,15 @@ is live, Peeper starts it by itself (not when the map file is look-only, see
 yet" and waits.
 
 - **Scanning:** The card shows how many cameras are done, for example "2 of 4 cameras", and a
-  progress bar. Cameras that can turn may look around first (see
-  [Cameras that turn by themselves](#cameras-that-turn-by-themselves)). Peeper then takes a few
-  pictures from each camera, places the cameras and draws the map. With no saved map, the map appears
-  when the scan is done. With a saved map (a **Re-scan**, or a scan after a camera was added), that
-  map stays on the screen while the scan runs, and you can only look at it: zoom and pan work, but
-  moving a camera, placing one by hand, changing a heading, **Undo** and zone edits do not, and an
-  edit that is open on the map ends without saving. The card with **Stop scan** is beside the map
-  and says so. Click **Stop scan** to cancel. A cancelled scan does not start again by itself until
-  a camera goes live that was not live when it started.
+  progress bar. Cameras that can turn may look around first (see [Cameras that turn by
+  themselves](#cameras-that-turn-by-themselves)). Peeper then takes a few pictures from each
+  camera, places the cameras and draws the map. With no saved map, the map appears when the scan
+  is done. With a saved map (a **Re-scan**, or a scan after a camera was added), that map stays on
+  the screen while the scan runs, and you can only look at it: zoom and pan work, but moving a
+  camera, placing one by hand, changing a heading, field of view or reach, **Undo** and zone edits
+  do not, and an edit that is open on the map ends without saving. The card with **Stop scan** is
+  beside the map and says so. Click **Stop scan** to cancel. A cancelled scan does not start again
+  by itself until a camera goes live that was not live when it started.
 - **Result:** The card says how many cameras were placed, for example "Placed 3 of 4 cameras."
   It also says how many were offline and skipped, had night pictures, gave no picture, or did not
   show enough ground. A camera that gave no picture may need to be opened once in Peeper first.
@@ -1530,9 +1534,11 @@ The map is drawn in relative coordinates, not on a street map.
   blind spots. Under the legend, a line says "Up = reference direction · Relative
   coordinates": up on the map is the home direction of the camera the map starts from,
   not north.
-- **Cameras:** Each camera is a chip with its name. A "Fair" or "Low" pill shows how sure Peeper is
-  of its place. Drag a camera to move it, or select it and use the arrow keys. An arrow shows
-  which way the camera looks; it is dashed and faded when Peeper only guesses.
+- **Cameras:** Each camera is a chip with its name. "Fair" on the chip means that its place is an
+  estimate; "100%" means that you set or confirmed it. A camera whose place is too unsure is not
+  drawn: it waits under **Not on the map yet**. Drag a camera to move it, or select it and use the
+  arrow keys. An arrow shows which way the camera looks; it is dashed and faded when Peeper only
+  guesses.
 - **PTZ cameras:** The arrow follows the camera when Peeper reads its pan, for example after a
   saved position that is on the map. After a move Peeper cannot follow (a manual move, tap to
   point, or a scan step between saved positions) the camera shows a "?" and a grey cone, and says
@@ -1553,13 +1559,13 @@ The map is drawn in relative coordinates, not on a street map.
 #### Cards beside the map
 
 - **Low confidence:** Shown when the scale is unknown. The far part of every view is dashed and
-  the scale bar is hidden. The card names the cameras whose reach Peeper is least sure of.
+  the scale bar is hidden. The card can name the cameras whose reach Peeper is least sure of.
 - **Summary:** "N/M cameras placed", how many need a look, and how many have a good, fair or low
-  position.
+  position. A camera with a low position is not drawn; it is under **Not on the map yet**.
 - **Camera:** Shows the selected camera, or the first one on the map. The title ends in "PTZ" for a
   camera that can turn, and that camera has a dashed ring on the map. **Position** says whether
-  the place is **Auto**, **Owner** or **Default**, and how sure it is (Good, Fair, Low, or 100%
-  for your own answer). Click **Confirm** to accept it, or **Change** to select the camera so you
+  the place is **Auto**, **Owner** or **Default**, and how sure it is (Fair, or 100% for your
+  own answer). Click **Confirm** to accept it, or **Change** to select the camera so you
   can drag it or use the arrow keys.
   **Heading** says which way the camera looks on the map, for example "Facing right · 90°". Click
   **Change**, then click the map where the camera looks, or turn the arrow with the arrow keys and
@@ -1568,9 +1574,19 @@ The map is drawn in relative coordinates, not on a street map.
   **Turning range** (PTZ cameras only) says how far the camera turned in the last scan, for example
   "about 180°", with how sure that is and **Auto**, or "unknown". It has no
   **Confirm** or **Change**: it is what the scan measured.
-  **Field of view** and **Reach** have no **Confirm** or **Change**: Peeper has no place to save
-  your own answer for them. When one of them says **Default**, the value is a usual one for a
-  camera, not measured on yours.
+  **Field of view** is how wide the camera sees, in degrees, and **Reach** is how far, in metres.
+  Click **Confirm** to keep the value Peeper shows, or **Change** to type your own: 20° to 130° for
+  the field of view, 3 m to 30 m for the reach. Enter, Tab or a click elsewhere saves the number;
+  Esc cancels. A number outside the range is not saved, and the card says which range is allowed.
+  - Your value says **Owner** and 100%. Peeper uses it instead of its own estimate, and keeps it
+    when the map is built again.
+  - You cannot go back to the automatic value, and there is no **Undo** for these two. To correct
+    a value, click **Change** again and type another number.
+  - When **Field of view** says **Default**, the value is a usual one for a camera, not measured on
+    yours. If Peeper's value is outside the range, there is only **Change**.
+  - While the scale of the map is unknown, **Reach** shows no metres and has no **Confirm** or
+    **Change**. A reach you set earlier is kept.
+
   When the map is unsure of a camera, the card also has **Take more photos** and **Place by
   hand** (see "Not on the map yet").
   **Indoor / outdoor** works the same way: **Confirm** keeps the guess, **Change** opens a
@@ -1599,7 +1615,40 @@ The map is drawn in relative coordinates, not on a street map.
     **Cancel** leaves the map as it was. A camera you placed stays there when the map is built
     again.
 - **Live stories:** With **Tracking story** on, stories that are running show here. See
-  [Tracking story](#tracking-story).
+  [Tracking story](#tracking-story). Where people may go next is described in
+  [Predictions on the map](#predictions-on-the-map).
+
+#### Predictions on the map
+
+The Map can show where a person may go next. It uses the live tracks of your cameras and the paths
+learned by the [tracking story](#tracking-story), so detection and **Tracking story** must be on.
+A prediction is an estimate from earlier walks, not a promise.
+
+- **Turn it on or off:** Use the **Prediction** switch in the Map toolbar. It is on by default and
+  counts for this PC only. Off hides the predictions; Peeper goes on learning. With **Tracking
+  story** off there are no predictions, whatever this switch says. The information button beside
+  it, **About prediction**, explains the state and lists predictions that are not drawn on the map.
+- **Inside one camera's view:** A fading path with an arrow head shows where a person may walk in
+  the next 2 seconds. It is for people only, not for vehicles or animals.
+- **Between cameras:** While Peeper is still learning a path, a dashed line and "Learning 5 of 20"
+  show how many of the 20 walks it needs it has seen. After that a coloured band shows the path,
+  with a label such as "Likely · Yard · 60% · 8-15 s": the share of earlier walks that went there,
+  and how long they usually took. "Possible" is less likely than "Likely".
+- **In the side panel:** The panel lists the same predictions in words. Places that are not a
+  camera show only there: "Maybe in the blind spot near Gate", "Left the site", "Indoors" and
+  "Standing still". One person has at most three predictions.
+- **When a camera's place is rough:** A rough place alone does not stop a prediction, so what is
+  drawn can be as far off as the camera is. To draw a path inside a view, or the exact spot where
+  a person comes in or goes out, Peeper also needs a direction, height, tilt and field of view it
+  trusts. Without them the path inside the view is not drawn, and the label can give the reason
+  "The camera position and viewing direction are not trusted".
+- **When the next camera is not on the map:** That prediction is not drawn. The side panel lists it,
+  beside the camera under **Not on the map yet** if it has a row there.
+- **When nothing is predicted:** Peeper makes no prediction from a camera that was moved off its
+  place or that sends too few frames.
+- **Privacy:** Live predictions stay in memory only, for 10 minutes at most, and are never saved.
+  What Peeper learned about paths is kept on this PC, see
+  [Map privacy and learned paths](#map-privacy-and-learned-paths).
 
 #### Areas
 
@@ -1636,10 +1685,10 @@ measurement stops and the camera is not sent back. The camera must be on the map
   the Map started finishes, Peeper deletes the older scans that the Map started for that camera.
   Until then, pictures of stopped or failed scans stay. Scans you start yourself always stay.
 - **Forget learned paths:** With **Tracking story** on, Peeper learns how people walk between
-  cameras, as counts only. Click **Forget learned paths** in the toolbar, then **Forget** to
-  delete it (**Cancel** or Esc keeps it). Turning **Tracking story** off or removing a camera
-  deletes it too. See [Tracking story](#tracking-story) and "Learned paths" in
-  [PRIVACY.md](../PRIVACY.md).
+  cameras: where they enter and leave a picture, travel times and counts. Click **Forget learned
+  paths** in the toolbar, then **Forget** to delete it (**Cancel** or Esc keeps it). Turning
+  **Tracking story** off or removing a camera deletes it too. See [Tracking
+  story](#tracking-story) and "Learned paths" in [PRIVACY.md](../PRIVACY.md).
 - **Newer or damaged map file:** If the saved map was made by a newer Peeper, you can look at it
   but changes are not saved, **Re-scan** is hidden, and **Confirm**, **Change** and **Retry** are off. If the
   file cannot be read, Peeper says so, leaves it as it is and builds no new map.
