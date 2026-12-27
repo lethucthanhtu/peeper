@@ -181,13 +181,15 @@ fn quitting_after_tracking_is_disabled_wipes_learned_file_before_hub_drop() {
     let tokio = tokio_rt();
     let home = tempfile::tempdir().unwrap();
     let mut app = app(&tokio, home.path());
-    let store = FsLearnedStore::new(app.state.settings.learned_file.clone());
+    let learned_file = app.state.settings.learned_file.clone();
+    let store = FsLearnedStore::new(learned_file);
     store
         .save(&camdeck_sitemap::model::LearnedFile::new())
         .unwrap();
 
     app.state.settings.detection.story_tracking = true;
-    assert!(app.ui.grid.detect.story().follow_settings(&app.state));
+    let state = app.state.clone();
+    assert!(app.ui.grid.detect.story().follow_settings(&state));
     assert!(store.path().exists());
 
     app.state.settings.detection.story_tracking = false;

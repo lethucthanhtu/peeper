@@ -58,21 +58,19 @@ fn the_switch_is_named_tracking_story_and_starts_off() {
 }
 
 #[test]
-fn the_hint_explains_in_memory_storage_and_frame_based_expiry() {
+fn the_hint_pins_the_required_privacy_and_retention_wording() {
     let h = open(false);
     let en = i18n::t(Key::SettingsStoryTrackingHint);
     assert!(
-        en.contains("people, vehicles and animals")
-            && en.contains("colours")
-            && en.contains("live and in map pictures")
-            && en.contains("Tracks and colours")
+        en.contains("Follows people, vehicles and animals across cameras.")
+            && en.contains("colours in the box around a person, live and in map pictures.")
+            && en.contains("Tracks and colours stay in memory and are never saved.")
             && en.contains("memory")
             && en.contains("never saved")
-            && en.contains("10 minutes")
-            && en.contains("new frame")
-            && en.contains("entry and exit zones")
-            && en.contains("travel times")
-            && en.contains("counts")
+            && en.contains("Live ones are removed after about 10 minutes at most.")
+            && en.contains(
+                "entry and exit zones, travel times and counts, including those not seen again"
+            )
             && !en.contains("learned.json")
             && !en.contains("camera updates")
     );
@@ -81,16 +79,11 @@ fn the_hint_explains_in_memory_storage_and_frame_based_expiry() {
     i18n::set_lang(i18n::Lang::Vi);
     let vi = i18n::t(Key::SettingsStoryTrackingHint);
     assert!(
-        vi.contains("người, xe và động vật")
-            && vi.contains("hình trực tiếp và hình trên bản đồ")
-            && vi.contains("Đường đi và màu sắc")
-            && vi.contains("bộ nhớ")
-            && vi.contains("không bao giờ được lưu")
-            && vi.contains("10 phút")
-            && vi.contains("hình mới")
-            && vi.contains("vùng vào và ra")
-            && vi.contains("thời gian di chuyển")
-            && vi.contains("số lượt")
+        vi.contains("Theo dõi người, xe và động vật qua các camera.")
+            && vi.contains("so màu trong khung bao quanh một người, cả trong hình trực tiếp và hình trên bản đồ.")
+            && vi.contains("Đường đi và màu sắc chỉ nằm trong bộ nhớ và không bao giờ được lưu.")
+            && vi.contains("Dữ liệu trực tiếp bị xóa sau tối đa khoảng 10 phút.")
+            && vi.contains("vùng vào và ra, thời gian di chuyển và số lượt, gồm cả số lượt không thấy lại")
             && !vi.contains("learned.json")
             && !vi.contains("cập nhật camera")
     );
