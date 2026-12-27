@@ -15,7 +15,7 @@ mod on {
     use crate::detect::Class as DetClass;
 
     /// Whether the worker takes colour histograms of people. Mirrors the `story_appearance`
-    /// setting (off by default); the hub sets it on every poll.
+    /// setting (off by default; a fresh install turns it on); the hub sets it on every poll.
     static APPEARANCE: AtomicBool = AtomicBool::new(false);
 
     /// Follow the `story_appearance` setting.
