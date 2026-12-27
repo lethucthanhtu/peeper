@@ -12,7 +12,6 @@ use eframe::egui::epaint::{ClippedPrimitive, ImageDelta, Primitive};
 
 use super::fixture::Shot;
 use crate::ui::Chrome;
-use crate::ui::grid::GridMemory;
 use crate::ui::map::sketch::Map2dState;
 use crate::ui::shell::tests::NoTiles;
 use crate::ui::theme::{self, ThemeMode};
@@ -42,7 +41,11 @@ pub(super) struct Picture {
 /// messages the screen sends are dropped: a shot never changes its state. Egui's clock moves one
 /// predicted frame per pass, never the wall clock, so the same shot gives the same pixels.
 pub(super) fn render(shot: Shot) -> io::Result<Picture> {
-    let Shot { state, mut view } = shot;
+    let Shot {
+        state,
+        mut view,
+        mut grid,
+    } = shot;
     theme::set_mode(ThemeMode::Dark);
     let ctx = egui::Context::default();
     // A debug build marks widget id clashes on screen; the shipped app does not.
@@ -51,7 +54,6 @@ pub(super) fn render(shot: Shot) -> io::Result<Picture> {
     theme::install(&ctx);
     crate::ui::map::install(&ctx);
     let mut sketch = Map2dState::default();
-    let mut grid = GridMemory::default();
     let mut renderer = SoftwareRenderer::default();
     let mut textures = HashMap::new();
     let fill = theme::palette().bg_app;

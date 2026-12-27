@@ -3,6 +3,9 @@
 //! goes through the app's own messages, as in the view tests; only the solved poses and the
 //! build's inside-or-outside guesses are set by hand.
 
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use camdeck_config::model::{CameraConfig, Config, Layout};
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_geo::grid::{BlindSpot, CELL_M};
@@ -16,13 +19,15 @@ use camdeck_sitemap::{CameraKey, ViewKey};
 #[cfg(feature = "map-shots")]
 use eframe::egui;
 
-use super::demo::{AREAS, CAMS, GARDEN, GATE, KITCHEN, SPOTS, TURNS};
+use super::demo::{AREAS, CAMS, GARDEN, GATE, KITCHEN, ROUTES, SPOTS, TURNS};
 use super::frames::Scene;
 use super::low;
 use super::place::place;
+use super::walks::{self, Route};
 use crate::i18n::{self, Lang};
 use crate::sitemap::{CameraAnalysis, SitemapEffect, SitemapMsg, build_site, regrid, update};
 use crate::state::{AppState, Effect, Msg};
+use crate::ui::grid::GridMemory;
 use crate::ui::sitemap_view::ViewState;
 #[cfg(feature = "map-shots")]
 use crate::ui::sitemap_view::camera_number::{Fact, NumberEdit};
@@ -31,6 +36,8 @@ use crate::ui::sitemap_view::camera_number::{Fact, NumberEdit};
 pub(super) struct Shot {
     pub state: AppState,
     pub view: ViewState,
+    /// Holds the story hub, which the prediction frames feed.
+    pub grid: GridMemory,
 }
 
 fn dev(n: usize) -> DeviceId {
@@ -46,6 +53,7 @@ pub(super) fn shot(scene: Scene, lang: Lang) -> Shot {
     i18n::set_lang(lang);
     let mut state = cameras(lang);
     let mut view = ViewState::default();
+    let mut grid = GridMemory::default();
     match scene {
         Scene::Empty => {}
         Scene::Scanning => {
@@ -60,6 +68,18 @@ pub(super) fn shot(scene: Scene, lang: Lang) -> Shot {
         }
         Scene::Placed => {
             built(&mut state, lang, |_| {});
+            view.selected = Some(view_of(&state, GATE));
+        }
+        Scene::Predict | Scene::PredictOff => {
+            built(&mut state, lang, |_| {});
+            state.settings.detection.enabled = true;
+            state.settings.detection.story_tracking = true;
+            state.settings.map.prediction = scene == Scene::Predict;
+            state.settings.learned_file = own_learned_file();
+            walks::know_poses(&mut state);
+            let routes = ROUTES.map(|(n, walks)| Route { to: dev(n), walks });
+            let hub = grid.detect.story();
+            walks::walk(hub, &state, &dev(GATE), &routes, &dev(GARDEN));
             view.selected = Some(view_of(&state, GATE));
         }
         Scene::Blind => built(&mut state, lang, |site| add_blind_spots(site, lang)),
@@ -115,7 +135,15 @@ pub(super) fn shot(scene: Scene, lang: Lang) -> Shot {
             view.selected = Some(selected);
         }
     }
-    Shot { state, view }
+    Shot { state, view, grid }
+}
+
+/// A learned file no other shot has: the hub saves its counts when a shot is dropped, and the next
+/// shot on the same test thread would start from them.
+fn own_learned_file() -> PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    crate::test_home::root().join(format!("learned-{n}.json"))
 }
 
 /// A state with the demo cameras and no map.

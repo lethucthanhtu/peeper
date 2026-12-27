@@ -3,9 +3,9 @@
 //! With the `map-shots` feature, the ignored `render_map_shots` test renders each built frame from
 //! the real Map screen and a fixed demo site as a 1440 x 900 dark-theme PNG, then writes a
 //! `manifest.json`. Frames that the code does not render yet are recorded as `not-built`, not
-//! simulated. The main frames use `MAP_SHOTS_LANG`; the four camera-number examples are always
-//! rendered in both English and Vietnamese. Without the feature, the frame table, demo site,
-//! documentation check and state id-clash test still run.
+//! simulated. The main frames use `MAP_SHOTS_LANG`, except `predict-en`, which is always English;
+//! the four camera-number examples are always rendered in both English and Vietnamese. Without
+//! the feature, the frame table, demo site, documentation check and state id-clash test still run.
 //!
 //! - `MAP_SHOTS_DIR`: the output folder (default `<target dir>/map-shots`);
 //! - `MAP_SHOTS_LANG`: `vi` (default) or `en`;
@@ -23,10 +23,12 @@ mod low;
 #[cfg(feature = "map-shots")]
 mod pair;
 mod place;
+mod predicted;
 #[cfg(feature = "map-shots")]
 mod render;
 mod rings;
 pub(super) mod sweep;
+mod walks;
 
 #[cfg(feature = "map-shots")]
 #[test]
@@ -66,7 +68,7 @@ fn render_map_shots() {
         });
         match f.status {
             Status::Rendered(scene) => {
-                let pic = render::render(fixture::shot(scene, lang)).expect("a drawn shot");
+                let pic = render::render(fixture::shot(scene, f.lang(lang))).expect("a drawn shot");
                 let file = format!("{}.png", f.id);
                 pic.image.save(dir.join(&file)).expect("the PNG written");
                 entry["file"] = file.into();

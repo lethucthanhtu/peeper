@@ -30,6 +30,7 @@ cargo test -p camdeck-app --features map-shots --lib render_map_shots -- --ignor
   state, status and size of every frame, and the evidence of each `not-built` frame.
 - `MAP_SHOTS_DIR` defaults to `<target dir>/map-shots`. Keep the PNGs out of the repo.
 - `MAP_SHOTS_LANG=en` draws the English copy; the default is Vietnamese, as the mockup.
+  `predict-en` is always English.
 - `MAP_SHOTS_MOCKUPS=<the approved mockup folder>` also writes `<id>-pair.png`: the mockup on the
   left, the build on the right. Without it the harness writes the build shots only.
 - The `map-shots` feature is off by default. It adds a CPU renderer for egui
@@ -48,10 +49,17 @@ the demo map has no walls and no counts of a scan the code does not run. Egui's 
 frame per pass, never the wall clock, and each frame is drawn until it stops changing, so two
 runs give the same bytes.
 
+The prediction frames set no path, count or time by hand. `shots/walks.rs` feeds invented people to
+the app's own story hub, which learns from them: 26 walks from Gate to Yard and 9 from Gate to Side
+(20 are needed), then one person on the way from Gate while another crosses Garden. Only the live
+poses are set surer of their lens and tilt than the map is (5 degrees), because the prediction
+draws no line from a less certain angle. Each shot keeps its learned counts in a file of its own.
+
 ## Id clashes
 
 `shots/id_clash.rs` draws every state the fixture can build (empty, scanning, a PTZ camera
-turning, failed scan, placed, low confidence, correcting, corrected, blind spots) with egui's
+turning, failed scan, placed, low confidence, correcting, corrected, blind spots, prediction on
+and off) with egui's
 `warn_on_id_clash` on and fails when egui reports a widget id used twice. It runs in the default
 test build, without the `map-shots` feature. Salt every widget id of the Map screen with
 `("map2d", kind, key)`.
@@ -60,8 +68,8 @@ test build, without the `map-shots` feature. Salt every widget id of the Map scr
 
 A `not-built` frame is a state the code does not have yet. The harness does not fake it; the
 manifest gives where to look. The numbers in the mockup that belong to a state that is not built
-(the coverage split of fixed cameras, PTZ and never seen; the prediction counts; the walls and
-the scan counts of S2 and S6) are not drawn.
+(the coverage split of fixed cameras, PTZ and never seen; the walls and the scan counts of S6) are
+not drawn. The prediction frames show the counts of the invented walks, not those of the mockup.
 
 | Frame | Mockup | Slice | Harness state | Status |
 | --- | --- | --- | --- | --- |
@@ -71,11 +79,11 @@ the scan counts of S2 and S6) are not drawn.
 | `scanning-ptz` | `map2d-scanning.png` | `S4` | `Gate camera turning by itself over a saved map, build not started` | `rendered` |
 | `placed` | `map2d-placed.png` | `S1, S3` | `seven cameras placed, two indoors, Gate camera selected` | `rendered` |
 | `blind` | `map2d-blind.png` | `S6` | `placed, three owner-drawn blind spots` | `rendered` |
-| `predict` | `map2d-predict.png` | `S2` | `prediction for the Gate camera` | `not-built` |
-| `predict-en` | `map2d-predict-en.png` | `S2` | `prediction, English` | `not-built` |
+| `predict` | `map2d-predict.png` | `S2` | `prediction for the Gate camera` | `rendered` |
+| `predict-en` | `map2d-predict-en.png` | `S2` | `prediction, English` | `rendered` |
 | `correct` | `map2d-correct.png` | `S1` | `Kitchen camera selected, guessed outside` | `rendered` |
 | `correct-done` | `map2d-correct-done.png` | `S1` | `Kitchen camera set inside by the owner` | `rendered` |
-| `p-off` | `map2d-p-off.png` | `S2` | `prediction off` | `not-built` |
+| `p-off` | `map2d-p-off.png` | `S2` | `prediction off` | `rendered` |
 | `e-scan` | `map2d-e-scan.png` | `S4` | `placed, last rebuild failed` | `rendered` |
 | `e-scan-nomap` | `map2d-e-scan.png` | `S4` | `first build failed, no map` | `rendered` |
 | `e-low` | `map2d-e-low.png` | `S1` | `seven cameras placed, rough scale, Side and Garden cameras unsure` | `rendered` |
@@ -90,7 +98,7 @@ test reads every line that starts with "| `".
 ## Where each frame is drawn
 
 `ui/map/view/` draws the header of every frame, the area chips over a built map (not after a
-failed scan) and picks the state (`router.rs`). A state with no map gets its own canvas and cards
+failed scan, nor while the prediction is on) and picks the state (`router.rs`). A state with no map gets its own canvas and cards
 (`ui/map/view/cards/`). A built map is drawn by the site map view: the canvas by
 `sitemap_view/pane_canvas.rs`, the side column by `sitemap_view/pane_side.rs`. The camera, summary, low-confidence and tray cards, the anchored
 popover and the Undo toast have their seams in `ui/map/view/`. The legend and its caption are
@@ -100,11 +108,12 @@ drawn by `ui/map/view/frame.rs`.
 | --- | --- | --- |
 | index | none | A page of the mockup itself, not a screen of the app |
 | empty | `ui/map/view/cards/empty.rs`, `ui/map/view/frame.rs` (ground, legend and caption); words in `i18n/map/map2d.rs` | The scale bar: nothing is measured yet, so "Scale unknown, scale bar hidden" stands there. The cards "Allow cameras to turn" and "Before you scan", the buttons "Start scan" and "Place by hand", and the mockup's line about 5-15 seconds (the build words it differently). No turning-range wedge: no camera is on the map. See "Departures from the mockup" |
-| scanning | `ui/map/view/cards/scanning.rs`; over a saved map, `sitemap_view.rs` with `sitemap_view/turn_range.rs` | The card "Pictures per camera" (counts per camera), the time left, the footnote about announcements at most every 5 seconds, the words "you can close this panel", the growing map and the predicted map (S2). This frame has no saved map, so its canvas is empty and has no scale and no legend; the saved map that stays while a scan runs is pinned by tests, not drawn by this frame. No selected camera card: the side column holds only the progress card. There is no PTZ consent: ADR-0078 section 4 dropped that step. See "Departures from the mockup" |
+| scanning | `ui/map/view/cards/scanning.rs`; over a saved map, `sitemap_view.rs` with `sitemap_view/turn_range.rs` | The card "Pictures per camera" (counts per camera), the time left, the footnote about announcements at most every 5 seconds, the words "you can close this panel", the growing map and the predicted map. This frame has no saved map, so its canvas is empty and has no scale and no legend; the saved map that stays while a scan runs is pinned by tests, not drawn by this frame. No selected camera card: the side column holds only the progress card. There is no PTZ consent: ADR-0078 section 4 dropped that step. See "Departures from the mockup" |
 | scanning-ptz | `ui/map/view/cards/scanning.rs` | The mockup has no frame of a PTZ camera turning; compare the card and **Stop scan** against `map2d-scanning.png`. The card names the turning camera and has no bar, no counts per camera and no time left. The scan runs over a saved map, so the frame shows that map, view only, with its scale, its legend and the two turning ranges; the progress card is alone in the side column |
-| placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs`, `pane_side/facts.rs`, `pane_side/aim.rs`, `sitemap_view/edit.rs` (the number field of Change) | The header tools "Blind spots" (S6) and "Prediction" (S2). Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
+| placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs`, `pane_side/facts.rs`, `pane_side/aim.rs`, `sitemap_view/edit.rs` (the number field of Change) | The header tool "Blind spots" (S6). Walls and the 50 / +11 / 39 / 48 counts (S6). The "Prediction" switch is on, but story tracking is off in this frame, so no path is drawn; see predict |
 | blind | `sitemap_view/pane_canvas.rs` | Coverage bar with its three figures, area tabs, "maybe hidden" (S6); only the spots the owner named carry a pill; the ones the build found keep a faint tint |
-| predict, predict-en, p-off | none | No prediction view (S2) |
+| predict, predict-en | `sitemap_view/prediction.rs` (arrow, corridor, dashes, chips), `ui/map/view/toolbar.rs` (switch and info popover); words in `i18n/map/predict_view.rs` and `i18n/map/predict.rs` | Compare the kinds of marks, not the numbers. A way ends where people enter the next picture. The demo's wide, steeply tilted cameras see the ground beside themselves, so that point is outside the drawn cone. The list of the same chips is in the side column below the camera's facts, out of view at 1440x900 |
+| p-off | as predict | The same walks with the switch off: no arrow, corridor, dashes or chips, and the area chips are back. The card that says the prediction is off is in the side column below the camera's facts, out of view at 1440x900 |
 | correct | `ui/map/view/popover.rs`, `popover/side.rs`, `cards/why.rs`; words in `i18n/map/map2d_why.rs` | The popover opens at the camera, on the side that covers no camera or area name (when no side is free, on one that keeps it on the map). The "Why it matters" card shows only while the question is open. It sits above the camera's facts, wholly in view at 1440x900. See "Departures from the mockup" |
 | correct-done | `ui/map/view/toast.rs`, `undo_icon.rs`, `cards/why.rs` | The "What changes" card shows after the answer, in the same place. The two-line toast has Undo with an icon. See "Departures from the mockup" |
 | e-scan | the site map view over the kept map; `ui/map/view/cards/failed.rs` (banner and cards) | The count "Kept 8 of 22 frames" with its bar, the camera named in the banner, the rows per camera in "What happened", the partial map of the failed run, and the "Retry" card with its consent (ADR-0078 section 4 dropped that step; **Retry** is the banner button only). The map shown is the last saved one, and the card says so. Gate shows its white ring, as the mockup does. See "Departures from the mockup" |
@@ -208,7 +217,7 @@ The build says or draws these differently from the mockup on purpose.
     turns no further camera (a plain build carries on), so the text would mislead.
   - The selected camera card (`side`, not placed yet): while a scan runs the side column holds the
     progress card only.
-  - The predicted map: no prediction view (S2).
+  - The predicted map: `scanning` has no saved map to draw on, and `scanning-ptz` gets no walks.
   - In `scanning-ptz` the card has no bar: a sweep has no count of cameras done, so it names the
     camera that turns ("k of n") and, for a cloud camera, the note about alerts.
 - **The wedge of the turning range shows wherever a camera has a measured range, also where the

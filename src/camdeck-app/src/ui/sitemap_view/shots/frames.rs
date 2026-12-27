@@ -1,6 +1,9 @@
 //! The frames of the approved 2D map mockup and what the harness draws for each. The same table
 //! is in `docs/design/map2d-output-check.md`; a test keeps the two in step.
 
+#[cfg(feature = "map-shots")]
+use crate::i18n::Lang;
+
 /// A Map screen state the fixture can build from the code as it is today.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Scene {
@@ -13,6 +16,11 @@ pub(super) enum Scene {
     /// A built map: seven cameras placed, two of them indoors, four areas, the Gate camera
     /// selected.
     Placed,
+    /// The built map with story tracking on, after people walked from the Gate camera to the Yard
+    /// and Side cameras: one person is on the way, another crosses the Garden camera.
+    Predict,
+    /// The same walks with the prediction switched off.
+    PredictOff,
     /// The built map with three blind spots the owner drew.
     Blind,
     /// The built map with the Kitchen camera selected, the build guessing it is outside.
@@ -61,6 +69,16 @@ pub(super) struct Frame {
 }
 
 impl Frame {
+    /// The language the frame is drawn in: `run`, or English for the frame that shows English.
+    #[cfg(feature = "map-shots")]
+    pub fn lang(&self, run: Lang) -> Lang {
+        if self.id == "predict-en" {
+            Lang::En
+        } else {
+            run
+        }
+    }
+
     /// `rendered` or `not-built`, as in the manifest and the doc table.
     pub fn status_word(&self) -> &'static str {
         match self.status {
@@ -69,8 +87,6 @@ impl Frame {
         }
     }
 }
-
-const NO_PREDICTION: &str = "no prediction view: no `predict` in `ui/sitemap_view*` or `ui/map*`";
 
 /// Every frame of the mockup, in its order.
 pub(super) const FRAMES: &[Frame] = &[
@@ -123,18 +139,14 @@ pub(super) const FRAMES: &[Frame] = &[
         mockup: "map2d-predict.png",
         slice: "S2",
         state: "prediction for the Gate camera",
-        status: Status::NotBuilt {
-            evidence: NO_PREDICTION,
-        },
+        status: Status::Rendered(Scene::Predict),
     },
     Frame {
         id: "predict-en",
         mockup: "map2d-predict-en.png",
         slice: "S2",
         state: "prediction, English",
-        status: Status::NotBuilt {
-            evidence: NO_PREDICTION,
-        },
+        status: Status::Rendered(Scene::Predict),
     },
     Frame {
         id: "correct",
@@ -155,9 +167,7 @@ pub(super) const FRAMES: &[Frame] = &[
         mockup: "map2d-p-off.png",
         slice: "S2",
         state: "prediction off",
-        status: Status::NotBuilt {
-            evidence: NO_PREDICTION,
-        },
+        status: Status::Rendered(Scene::PredictOff),
     },
     Frame {
         id: "e-scan",

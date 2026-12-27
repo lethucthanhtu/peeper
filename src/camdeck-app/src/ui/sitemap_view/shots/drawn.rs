@@ -18,7 +18,6 @@ use crate::i18n::map::map2d_sweep as sweep;
 use crate::i18n::map::scale;
 use crate::i18n::{self, Lang};
 use crate::sitemap::reach_m;
-use crate::ui::grid::GridMemory;
 use crate::ui::map::sketch::Map2dState;
 use crate::ui::shell::tests::NoTiles;
 use crate::ui::sitemap_view::canvas::{BLIND_ALPHA, EDGE_ALPHA, FOUND_ALPHA};
@@ -35,9 +34,12 @@ pub(super) fn drawn(shot: Shot) -> (Rect, Vec<ClippedShape>) {
 
 /// Every shape of the window in `shot`, and the canvas's rectangle.
 pub(super) fn drawn_all(shot: Shot) -> (Rect, Vec<ClippedShape>) {
-    let Shot { state, mut view } = shot;
+    let Shot {
+        state,
+        mut view,
+        mut grid,
+    } = shot;
     let mut sketch = Map2dState::default();
-    let mut grid = GridMemory::default();
     let mut harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(1440.0, 900.0))
         .with_context_setup(|ctx| {

@@ -8,16 +8,18 @@ use egui::epaint::Shape;
 use super::fixture::{self, Shot};
 use super::frames::Scene;
 use crate::i18n::{self, Lang};
-use crate::ui::grid::GridMemory;
 use crate::ui::map::sketch::Map2dState;
 use crate::ui::shell::tests::NoTiles;
 use crate::ui::theme;
 
 /// The clash warnings egui drew while the Map screen showed `scene`.
 fn clashes(scene: Scene) -> Vec<String> {
-    let Shot { state, mut view } = fixture::shot(scene, Lang::En);
+    let Shot {
+        state,
+        mut view,
+        mut grid,
+    } = fixture::shot(scene, Lang::En);
     let mut sketch = Map2dState::default();
-    let mut grid = GridMemory::default();
     let mut harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(1440.0, 900.0))
         // The warning starts with an emoji the app fonts do not have.
@@ -102,4 +104,14 @@ fn a_corrected_camera_has_no_id_clash() {
 #[test]
 fn the_map_with_blind_spots_has_no_id_clash() {
     assert_no_clash(Scene::Blind);
+}
+
+#[test]
+fn the_predicted_map_has_no_id_clash() {
+    assert_no_clash(Scene::Predict);
+}
+
+#[test]
+fn the_map_with_prediction_off_has_no_id_clash() {
+    assert_no_clash(Scene::PredictOff);
 }

@@ -1,6 +1,6 @@
 //! The demo site of the shots, as the approved mockup draws it: seven invented cameras, five
-//! outside and two inside the house, and four areas outside. No walls, no blind-spot or
-//! prediction numbers: those belong to slices that are not built (S2, S6).
+//! outside and two inside the house, and four areas outside. No walls and no blind-spot numbers:
+//! those belong to a slice that is not built (S6).
 
 /// One demo camera.
 pub(super) struct Cam {
@@ -112,6 +112,10 @@ pub(super) const AREAS: [(&str, &str, &[usize]); 4] = [
     ("Hiên", "Porch", &[2]),
     ("Vườn", "Garden", &[GARDEN]),
 ];
+
+/// Where people walk to from the Gate camera, and how often: the Yard often enough to be learned
+/// (20 walks), the Side camera not yet.
+pub(super) const ROUTES: [(usize, u32); 2] = [(1, 26), (SIDE, 9)];
 
 /// A blind spot the owner named: its names, first cell, width and depth in cells.
 pub(super) struct Spot {
