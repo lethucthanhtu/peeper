@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use camdeck_sitemap::{Hist, RETENTION, TrackId};
+use camdeck_sitemap::{Hist, RETENTION, TrackId, ZoneKind};
 
 use super::*;
 use crate::story::tests::{add_story, feed_of, person_at, serial, state_with, vehicles_only};
@@ -230,6 +230,22 @@ fn retention_rebirth_is_not_a_cross_camera_arrival_but_a_real_arrival_is() {
         })
         .len();
     let transit_before = hub.engine.transit().stats();
+    let zones_before_snapshot = hub
+        .engine
+        .zones()
+        .zones(&camdeck_sitemap::ViewKey {
+            camera: key.clone(),
+            view: View::Home,
+        })
+        .to_vec();
+    assert!(
+        !zones_before_snapshot.iter().any(|zone| {
+            zone.kind == ZoneKind::Entry
+                && (zone.centre[0] - 0.55).abs() < 1e-4
+                && (zone.centre[1] - 0.8).abs() < 1e-4
+        }),
+        "the later arrival point has no entry zone before the real arrival"
+    );
     hub.feed(
         &state,
         target,
@@ -286,16 +302,18 @@ fn retention_rebirth_is_not_a_cross_camera_arrival_but_a_real_arrival_is() {
         feed_of(&[person_at(0.5)]),
         start + RETENTION + Duration::from_millis(4000),
     );
+    let zones_after = hub.engine.zones().zones(&camdeck_sitemap::ViewKey {
+        camera: key.clone(),
+        view: View::Home,
+    });
     assert!(
-        hub.engine
-            .zones()
-            .zones(&camdeck_sitemap::ViewKey {
-                camera: key.clone(),
-                view: View::Home,
-            })
-            .len()
-            > zones_before,
-        "a new person creates an entry zone"
+        zones_after.iter().any(|zone| {
+            zone.kind == ZoneKind::Entry
+                && (zone.centre[0] - 0.55).abs() < 1e-4
+                && (zone.centre[1] - 0.8).abs() < 1e-4
+                && !zones_before_snapshot.iter().any(|old| old.id == zone.id)
+        }),
+        "a new person creates a new entry zone at its start point"
     );
     assert!(
         hub.stories()
