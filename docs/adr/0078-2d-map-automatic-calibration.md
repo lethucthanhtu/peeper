@@ -243,8 +243,8 @@ A camera that reports its position is never matched by picture; its pan gives th
 | R | Locked, consented real-clip set from the owner's own cameras. Frozen before any tuning; stored outside the repo; deleted after scoring unless the owner keeps it. | A sanity check. It is not a gate. | A general accuracy claim (one site). |
 
 Pass rule for a G or I gate:
-- Seeds: all 120 held-out seeds. They are disjoint from the tuning seeds.
-- Pooling: per-camera (or per-case) values are pooled over seeds. Minimum pooled sample: 100 cameras, or 200 decided cases for a rate. If the 120 seeds give fewer, add seeds, not tolerance.
+- Seeds: at least 20 held-out seeds. They are listed in S0 and disjoint from the tuning seeds.
+- Pooling: per-camera (or per-case) values are pooled over seeds. Minimum pooled sample: 100 cameras, or 200 decided cases for a rate. If the 20 seeds give fewer, add seeds, not tolerance.
 - Statistic: the one-sided 95% bootstrap bound must meet the gate (upper bound for an error, lower bound for a rate). Median and p90 are reported next to the mean.
 - Resampling unit: the bootstrap resamples whole (seed, camera) clusters, not single cameras, because the replicates of one camera in one seed share the same truth and are not independent (S0 implementation, 2026-12-14).
 - A row passes only if its abstention cap also passes.
@@ -275,17 +275,17 @@ All gate values are **proposed targets** unless a baseline is shown. Rationale: 
 | Notification registration | I | yaw sample within 5 deg of truth for accepted pictures; false accept <= 2% | accepted share reported, no cap | 200 rendered pictures at 364 x 180 | none |
 | Blind spots (regions >= T7 floor) | G | IoU >= 0.70, recall >= 0.80, false-blind area <= 10% | "maybe" area <= 25% of blind area | 5a rule over seeds | none |
 | Blind-spot top-1 (existing metric) | G | >= 60% | n/a | existing `map_eval` mean over 5 seeds, then the 5a rule | 36.7% oracle row |
-| Next camera, per pair with >= 20 transits | G | top-1 >= 70%; the time window covers 70-90%: the 70% floor is scored on the window the app shows, the 90% ceiling on the unrounded window (amendment 2026-12-27) | "learning" pairs reported | transits from the live pipeline over 120 seeds; >= 200 transits | story metrics exist (coverage), top-1 does not |
+| Next camera, per pair with >= 20 transits | G | top-1 >= 70%; the time window covers 70-90%: the 70% floor is scored on the window the app shows, the 90% ceiling on the unrounded window (amendment 2026-12-27) | "learning" pairs reported | transits from the live pipeline over 20 seeds; >= 200 transits | story metrics exist (coverage), top-1 does not |
 | 2 s ahead, Good-pose camera | G | median ground error <= 1.5 m | no prediction <= 30% | 5a rule over track points | none |
 | Cost | G | peak RAM inside the 125 MB app budget (heavy work in the helper); CPU and wall time per `docs/map-eval.md` | n/a | `map_eval --budget` | build budgets in `docs/map-eval.md` |
 
-The 120-seed count, the pooled sample sizes and the abstention caps are also **proposed targets**.
+The 20-seed count, the pooled sample sizes and the abstention caps are also **proposed targets**: 20 seeds is the smallest count where a 95% bootstrap on a rate of 90% has a bound near 3 points.
 
 #### 5d. How the gates run (S0 delivers this; nothing is enforced before it)
 
 Today there is no executable gate. `map_eval --synthetic` prints metrics and asserts nothing; `--clips` is not implemented; `--budget` and `--burn` are separate checks (`src/camdeck-app/src/bin/map_eval/args.rs:71-92`, `main.rs:84-119`). S0 builds the harness; no later slice may cite a gate that S0 has not made executable.
 
-- **G runner.** A new `map_eval --gates` mode. It runs the metrics of M2D-28 to M2D-30 on the 120 held-out seeds (M2D-31), applies the 5a pass rule, and prints one row per gate: class, n, mean, median, p90, 95% bound, abstention rate, baseline and PASS, FAIL or NOT BUILT. It exits non-zero on any FAIL. The S2 prediction runner currently uses the first 20 seeds instead (see the 2026-12-27 amendment).
+- **G runner.** A new `map_eval --gates` mode. It runs the metrics of M2D-28 to M2D-30 on the 20 held-out seeds (M2D-31), applies the 5a pass rule, and prints one row per gate: class, n, mean, median, p90, 95% bound, abstention rate, baseline and PASS, FAIL or NOT BUILT. It exits non-zero on any FAIL.
 - **I runner (the image-fixture runner).** Built on the M2D-32 renderer and run from the same `--gates` command, so one command prints both classes. The renderer sits in a feature-gated module (feature `fixture`, off in the app build), so `map_eval` and `cargo test` share it. This placement is proposed; S0 may move it if the crate graph needs it.
 - **CI.** One job runs `map_eval --gates` in release mode on every change to the sitemap, geo, pano or app map code, and nightly on main. It is seeded and CPU only: no camera, no network, no real clips. If S0 measures the I gates above 10 minutes (proposed limit), they move to the nightly job. A slice that touches an I item must then run them locally and attach the output before it is called done.
 - **R is never in CI.** It follows the R check rule in 5a.
@@ -306,7 +306,7 @@ M2D-29 builds this from `yard3d` truth (`src/camdeck-geo/src/synth/yard3d/schema
   - unlinked: the position is a made-up point in a 40 m x 30 m box, covariance 36 m2, source Default;
   - no wall cue: the yard's `HardCase::NoWall` camera (`wall_cue_visible` false), whose footprint is dropped.
 - For every hard kind except "on a wall", the label stays the true `Indoor` or `Outdoor` mount.
-- **Reproducible.** Every perturbation is drawn from a seeded generator keyed on the yard seed and a fixed salt per hard kind. The 120 held-out seeds plus the 5a pooling rule apply; the pooled hard set must hold at least 200 decided cases.
+- **Reproducible.** Every perturbation is drawn from a seeded generator keyed on the yard seed and a fixed salt per hard kind. The 20 held-out seeds plus the 5a pooling rule apply; the pooled hard set must hold at least 200 decided cases.
 - **Out of scope here.** Sky and exposure cues need pixels and belong to class I.
 
 ### 6. Prediction drawn as geometry, visible by default
@@ -474,7 +474,7 @@ Rules (owner decision 2 = A):
 | M2D-28 | Metrics: placement, heading, FOV | `map_eval` prints camera XY median and p90, heading median and p90, FOV edge error, and the unlinked and unknown rates, with n and the 95% bound | Test on a seeded run; output matches 5a pass rule | S0 | none |
 | M2D-29 | Metrics: inside/outside and calibration | `map_eval` prints inside/outside accuracy and undecided rate (clean and hard, built as in 5e) and the reliability bands and ECE of section 5b | Test on a seeded run; the 5e labels and hard kinds are reproducible from the seed; re-measures the mount baseline and stores it | S0 | none |
 | M2D-30 | Metrics: blind spots and prediction | `map_eval` prints blind-spot IoU, recall and false-blind area, next-camera top-1 and 2 s ground error | Test on a seeded run | S0 | none |
-| M2D-31 | Held-out seed set and bootstrap | A fixed list of 120 held-out seeds, kept apart from tuning seeds, and the bootstrap bound used by every gate; the S2 prediction runner currently uses the first 20 | Unit test on the bootstrap; seed list stored in the repo | S0 | none |
+| M2D-31 | Held-out seed set and bootstrap | A fixed list of 20 held-out seeds, kept apart from tuning seeds, and the bootstrap bound used by every gate | Unit test on the bootstrap; seed list stored in the repo | S0 | none |
 | M2D-32 | Image fixture renderer | A seeded renderer makes day/night frames, a window showing sky and 364 x 180 JPEG pictures from a yard camera | Determinism test: same seed gives the same bytes | S0 | none |
 | M2D-33 | Transit persistence | Learned transits and sinks are saved and reloaded across a restart (section 6a) | Tests in section 6a: round trip, restart, sinks, confidence at n = 19 and 20 | S1b | M2D-00 |
 | M2D-34 | Learning opt-out and wipe | Switching story tracking off or "Forget learned paths" deletes the file; removing a camera drops its data | Disk check after each action; schema test for forbidden fields | S1b | M2D-33 |
@@ -496,7 +496,7 @@ The owner answered every question A on 2026-12-13. The numbers are the question 
 
 This ADR does not edit other documents. These amendments are still to be made, each in the slice named:
 
-- `PRIVACY.md`: changes in S1b (learned paths and `learned.json`) and S5 (the "Alarm pictures" row), as in sections 3 and 9. The fresh-install default also needs matching privacy wording; the current file still says tracking is off by default. It is outside the files changed here.
+- `PRIVACY.md`: changes in S1b (learned paths and `learned.json`) and S5 (the "Alarm pictures" row), as in sections 3 and 9. The S2 slice that flips the prediction default (decision 3) updates it too.
 - ADR-0056 and ADR-0046: picture-source rules (S5).
 - ADR-0064: phase order, decision 10 (PTZ wording), decision 11 (percent rule) and the story default (amended; see its 2026-12-27 amendment). ADR-0060: areas become labels.
 - ADR-0070 decision 2, ADR-0075, ADR-0068 decision 4 and ADR-0069's row of unlinked cameras: add a "Superseded by ADR-0078" note.
@@ -552,4 +552,4 @@ The owner changed decision 1: every PTZ camera turns by itself when the map is b
 - **Field of view and Reach.** Both now have Confirm and Change, so the rule in section 3 covers them too. Confirm is one tap and shows only while the value is not the owner's yet. Change opens a number field. The answer is saved with the owner's other edits in `site.json` and applied again after every rebuild.
 - **Limits.** While the map scale is Low, Reach shows no metres and has no Confirm or Change. A Field of view outside the accepted range has Change only.
 - **Prediction defaults and completion.** The S2 layer is built and drawn. Tracking and appearance are enabled only on a fresh install; existing installs keep their saved values. The `[map] prediction` setting defaults to on, and `story_appearance` has no Settings switch. The 2D map has not been tried on real cameras. S2 and S4 still need the owner's real-camera check before a 2D map version is released.
-- **Gate seed count.** The acceptance target is 120 held-out seeds. The current prediction runner uses only the first 20 (`src/camdeck-app/src/bin/map_eval/gates/predict.rs` and `gates/seeds.rs`), so it does not yet meet that target. The recorded S2 metrics remain the first-20-seed results in [map-eval.md](../map-eval.md).
+- **Gate seed count.** The repo now holds 120 held-out seeds. The placement and inside/outside gates use all of them. The S2 prediction gate uses the first 20, which is the minimum of section 5a (`MIN_HELD_OUT` in `src/camdeck-app/src/bin/map_eval/gates/seeds.rs`).

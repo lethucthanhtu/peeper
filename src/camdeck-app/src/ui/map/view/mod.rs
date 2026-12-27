@@ -4,8 +4,8 @@
 //!
 //! While it is open, the PTZ cameras that are due are scanned by themselves (ADR-0078 section 4).
 //!
-//! Absent by design until the data exists: coverage predictions and blind spots are not drawn, so
-//! nothing on this screen claims what the app does not know.
+//! Absent by design until the data exists: blind spots are not drawn, so nothing on this screen
+//! claims what the app does not know.
 
 pub(crate) mod cards;
 mod forget;

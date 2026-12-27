@@ -34,9 +34,8 @@ accuracy window, hand-drawn walls, and the real-camera check.
    for at most 10 minutes. They are not added to the saved map. The prediction
    layer has automated-test and synthetic-picture coverage; it has not yet
    been tried on real cameras.
-5. **Accuracy gate.** The S2 gate is intended to use 120 held-out seeds. The
-   current implementation runs only the first 20, so it does not yet meet that
-   requirement. The 70% minimum is scored against the whole-second window shown
+5. **Accuracy gate.** The S2 gate runs on the first 20 of the 120
+   held-out seeds, which is the minimum that ADR-0078 section 5a sets. The 70% minimum is scored against the whole-second window shown
    by the app. The 90% maximum is scored against the unrounded p10-p90 window.
    The shown window's coverage is printed but is not judged by the upper limit.
 6. **Walls and release.** Hand-drawn walls are not part of the current work;

@@ -135,8 +135,8 @@ pub fn geometry_reason_in(lang: Lang, reason: crate::story::GeometryReason) -> &
     }
 }
 
-/// "At least 8 in 10 arrive within 12-25 s": the owner-approved wording (2026-12-27). ADR-0078
-/// decision 4 has it without "At least".
+/// "At least 8 in 10 arrive within 12-25 s": the owner-approved wording (ADR-0078,
+/// amendment 2026-12-27).
 pub fn window_sentence(lo: u32, hi: u32) -> String {
     window_sentence_in(current(), lo, hi)
 }

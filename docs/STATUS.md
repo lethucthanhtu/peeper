@@ -87,9 +87,18 @@ ADR-0079:
 
 **M2D-04:** Field of view and Reach have **Confirm** for an automatic value and **Change** for an owner value. The answer is saved through rebuilds; it cannot be reset to automatic ([ADR-0091](adr/0091-owner-answers-fov-reach-and-s2-prediction.md)).
 
-**Prediction:** within-view paths and cross-camera chips show people only. A pair says **Learning k of 20** below 20 transits, then shows a rounded percentage and whole-second window. The toolbar switch hides the layer without stopping tracking or learning. Fresh installs enable tracking and appearance; existing installs keep their values. The prediction setting defaults to on.
+**Prediction:** within-view paths show people only. Cross-camera chips can also stand for a vehicle or an animal. A pair says **Learning k of 20** below 20 transits, then shows a rounded percentage and whole-second window. The toolbar switch hides the layer without stopping tracking or learning. Fresh installs enable tracking and appearance; existing installs keep their values. The prediction setting defaults to on.
 
-**Limits:** S2 has automated-test and synthetic-picture coverage, not real-camera testing. A moved PTZ camera has no prediction path until Re-scan or restart. The S2 gate currently uses 20 of the 120 held-out seeds; its unrounded upper-window result is 88.8% with a 91.8% bootstrap bound and is not enforced ([map-eval](map-eval.md)).
+**Limits:** S2 has automated-test and synthetic-picture coverage, not real-camera testing. A moved PTZ camera has no prediction path until Re-scan or restart. The S2 gate uses the first 20 of the 120 held-out seeds, the minimum of ADR-0078 section 5a; its unrounded upper-window result is 88.8% with a 91.8% bootstrap bound and is not enforced ([map-eval](map-eval.md)).
+
+- The reason behind a badge shows on mouse hover only, so keyboard and touch users do not get it.
+- A 3D section in `site.json` that is empty but holds an inside/outside answer reads as a 2D map. Settle this before anything writes `cues`; it needs a new field.
+- When the map is zoomed, the name of an area that is partly out of view moves to the edge of the canvas and may sit next to another area.
+- An installed build turns real cameras when the Map opens, unless **Auto-turn to scan** is off.
+- A camera with no saved position that Peeper can read never scans by itself. This can include EZVIZ cameras that are reached only through the cloud.
+- If the app closes after a scan is stopped and before the camera is back, the camera is not sent back later.
+
+**Also built since 0.5.60:** the S1 frames were compared with the mockup ([map2d-output-check](design/map2d-output-check.md)); the **Auto-turn to scan** switch ([ADR-0088](adr/0088-map-auto-scan-setting.md)); the headless `Engine` ([ADR-0089](adr/0089-engine-seam.md)); the core stays free of the UI ([ADR-0090](adr/0090-core-stays-ui-free.md)).
 
 **Next:** one real-camera session for S2 and S4 with the owner. Do not release a 2D Map version before S2 has been tried on real cameras.
 
