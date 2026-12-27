@@ -292,7 +292,7 @@ fn poll_does_not_rewind_hub_for_a_delayed_worker_outcome() {
 }
 
 #[test]
-fn tracking_off_then_on_drops_a_queued_story_payload() {
+fn tracking_off_then_on_drops_a_queued_story_payload_through_advance_story() {
     let _turn = crate::story::tests::serial();
     let (mut state, id) = state_with(objects(), true);
     state.settings.detection.story_tracking = true;
@@ -316,7 +316,12 @@ fn tracking_off_then_on_drops_a_queued_story_payload() {
         });
 
     state.settings.detection.story_tracking = false;
-    detect.poll(&state, &egui::Context::default());
+    crate::ui::story_tick::advance_story(
+        &state,
+        &mut detect,
+        &egui::Context::default(),
+        Instant::now(),
+    );
     state.settings.detection.story_tracking = true;
     detect.poll(&state, &egui::Context::default());
 

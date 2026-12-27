@@ -172,7 +172,7 @@ impl Hub {
                     ..
                 } => {
                     let h = cam.hists.get(id).cloned();
-                    self.engine.on_start(&vk, ev, h, t);
+                    self.engine.on_start_at(&vk, ev, h, t);
                 }
                 TrackEvent::Started { .. } => {}
                 TrackEvent::Ended { id, .. } => {

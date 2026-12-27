@@ -22,9 +22,7 @@ impl DetectUi {
             return Vec::new();
         }
         self.sync_device(cfg);
-        self.sync_story_tracking(cfg.story_tracking);
         self.install_story_wakeup(ctx);
-        let pending_story_expiry = self.expire_pending_story(Instant::now());
         let analysed = self.analysed();
         if let Some((seen, at)) = &mut self.progress
             && (*seen != analysed || now - self.last_poll > POLL_GAP)
@@ -40,6 +38,8 @@ impl DetectUi {
             .as_ref()
             .map(Detector::take)
             .unwrap_or_default();
+        let story_now = Instant::now();
+        let pending_story_expiry = self.expire_pending_story(story_now);
         let on = state
             .cameras
             .iter()
@@ -52,7 +52,10 @@ impl DetectUi {
             if o.mode != cam.mode {
                 continue;
             }
-            if let Some(story) = o.story {
+            if let Some(story) = o
+                .story
+                .filter(|_| story_now.saturating_duration_since(o.at) < camdeck_sitemap::RETENTION)
+            {
                 self.story.feed(state, &o.id, story, o.at);
             }
             if o.scene_jump {
@@ -100,7 +103,7 @@ impl DetectUi {
         }
     }
 
-    fn sync_story_tracking(&mut self, tracking: bool) {
+    pub(crate) fn sync_story_tracking(&mut self, tracking: bool) {
         if let Some(detector) = &self.detector {
             detector.set_story_tracking(tracking);
         }

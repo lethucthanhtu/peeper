@@ -32,8 +32,8 @@ impl TrackHists {
     }
 
     /// `track`'s appearance, if one was taken.
-    pub(super) fn get(&self, track: &TrackId) -> Option<&Hist> {
-        self.map.get(track).map(|(h, _)| h)
+    pub(super) fn get(&self, track: &TrackId) -> Option<&(Hist, Instant)> {
+        self.map.get(track)
     }
 
     /// Take `track`'s appearance out.

@@ -85,6 +85,39 @@ fn an_ended_tracks_appearance_expires_from_its_capture_time() {
 }
 
 #[test]
+fn a_started_tracks_appearance_expires_from_its_capture_time() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+    state.settings.detection.story_appearance = true;
+    let mut hub = Hub::default();
+    let captured = Instant::now();
+    let mut first = feed_of(&[person_at(0.2)]);
+    first.seen[0].hist = Some(hist(0));
+    hub.feed(&state, &id, first, captured);
+
+    let confirmation = captured + Duration::from_millis(250);
+    let mut second = feed_of(&[person_at(0.2)]);
+    second.seen[0].hist = None;
+    hub.feed(&state, &id, second, confirmation);
+    let track = hub
+        .cams
+        .get(&key_of(&state, &id))
+        .and_then(|cam| cam.tracker.ids().next())
+        .expect("the second frame confirms a track");
+    assert!(
+        hub.engine.appearance_mut().get(track).is_some(),
+        "the start keeps the first frame's histogram"
+    );
+
+    hub.tick(&state, captured + RETENTION);
+    assert!(
+        hub.engine.appearance_mut().get(track).is_none(),
+        "a started track expires its appearance from capture, not confirmation"
+    );
+}
+
+#[test]
 fn camera_last_frame_wakeup_has_lower_and_upper_bounds() {
     let _turn = serial();
     let id = DeviceId::lan("gate");

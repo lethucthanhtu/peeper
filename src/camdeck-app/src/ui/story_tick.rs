@@ -11,6 +11,7 @@ pub(crate) fn advance_story(
     ctx: &egui::Context,
     now: Instant,
 ) {
+    detect.sync_story_tracking(state.settings.detection.story_tracking);
     let pending = detect.expire_pending_story(now);
     let hub = detect.story();
     advance_hub(state, hub, ctx, now, pending);
@@ -27,19 +28,6 @@ pub(crate) fn advance_hub(
         hub.tick(state, now);
     }
     request_story_wakeup(hub, ctx, now, pending);
-}
-
-#[cfg(test)]
-pub(crate) fn feed_story(
-    state: &AppState,
-    hub: &mut Hub,
-    ctx: &egui::Context,
-    id: &camdeck_core::ids::DeviceId,
-    feed: crate::story::Feed,
-    at: Instant,
-) {
-    hub.feed(state, id, feed, at);
-    request_story_wakeup(hub, ctx, Instant::now(), None);
 }
 
 /// Requests the next retained-story wake-up after either a clock tick or a newly fed frame.

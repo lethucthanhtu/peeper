@@ -352,7 +352,6 @@ impl Detector {
         std::mem::take(&mut *lock(&self.shared.out))
     }
 
-    /// Installs a UI-independent wake-up and closes the race with a result already queued.
     pub fn model_state(&self) -> ModelState {
         lock(&self.shared.model).clone()
     }

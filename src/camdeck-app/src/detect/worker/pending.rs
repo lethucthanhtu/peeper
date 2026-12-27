@@ -5,11 +5,6 @@ use camdeck_sitemap::RETENTION;
 use super::{Detector, Outcome};
 
 impl Detector {
-    /// Drops every queued story payload while preserving alert and box results.
-    pub fn clear_pending_story(&self) {
-        self.shared.story.clear(&self.shared.out);
-    }
-
     /// Discards expired story payloads without changing alert or box processing, and returns the
     /// next pending story expiry.
     pub fn expire_pending_story(&self, now: Instant) -> Option<Duration> {

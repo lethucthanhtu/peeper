@@ -59,7 +59,7 @@ fn slow_frames_clear_history_but_do_not_extend_track_retention() {
     assert_eq!(
         advance_story(&state, &mut hub, at_expiry),
         Some(FAST),
-        "the last-observation histogram remains for its own retention window"
+        "the retained camera still wakes for its last captured histogram"
     );
     assert!(!has_track(&hub, &state, at_expiry));
     assert_eq!(hub.held_hists(), 0);
@@ -85,7 +85,7 @@ fn a_silent_camera_keeps_history_until_track_retention_expires() {
     assert_eq!(
         advance_story(&state, &mut hub, at_expiry),
         Some(FAST),
-        "the last-observation histogram remains for its own retention window"
+        "the retained camera still wakes for its last captured histogram"
     );
     assert!(!has_track(&hub, &state, at_expiry));
     assert!(
@@ -138,7 +138,9 @@ fn feeding_the_first_item_into_an_empty_hub_requests_its_wakeup() {
     let recorded = Arc::clone(&delays);
     ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
 
-    crate::ui::story_tick::feed_story(&state, &mut hub, &ctx, &id, Feed::default(), Instant::now());
+    let now = Instant::now();
+    hub.feed(&state, &id, Feed::default(), now);
+    crate::ui::story_tick::request_story_wakeup(&hub, &ctx, now, None);
 
     let delay = delays.lock().unwrap()[0];
     assert!(

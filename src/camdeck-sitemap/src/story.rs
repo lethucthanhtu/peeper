@@ -272,6 +272,17 @@ impl StoryEngine {
         hist: Option<Hist>,
         t: Instant,
     ) -> Option<(StoryId, LinkReason)> {
+        self.on_start_at(view, ev, hist.map(|hist| (hist, t)), t)
+    }
+
+    /// Handles a track start while retaining the original capture time of an appearance histogram.
+    pub fn on_start_at(
+        &mut self,
+        view: &ViewKey,
+        ev: &TrackEvent,
+        hist: Option<(Hist, Instant)>,
+        t: Instant,
+    ) -> Option<(StoryId, LinkReason)> {
         self.expire(t);
         let TrackEvent::Started {
             id: track,
@@ -289,8 +300,8 @@ impl StoryEngine {
             return None;
         }
         let entry = self.zones.observe(view, ev, t)?;
-        if let Some(h) = hist {
-            self.appearance.put(*track, h, t);
+        if let Some((h, at)) = hist {
+            self.appearance.put(*track, h, at);
         }
         let cands: Vec<usize> = (0..self.open.len())
             .filter(|&i| self.can_link(&self.open[i], view, *class, entry, t))

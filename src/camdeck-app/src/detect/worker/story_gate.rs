@@ -65,22 +65,15 @@ impl StoryGate {
     }
 
     pub(super) fn notify(&self) {
-        if let Some(wakeup) = lock(&self.wakeup).as_ref() {
+        let wakeup = lock(&self.wakeup).clone();
+        if let Some(wakeup) = wakeup {
             wakeup();
-        }
-    }
-
-    pub(super) fn clear(&self, pending: &Mutex<Vec<Outcome>>) {
-        let mut pending = lock(pending);
-        let mut tracking = lock(&self.tracking);
-        tracking.generation = tracking.generation.wrapping_add(1);
-        for outcome in &mut *pending {
-            outcome.story = None;
         }
     }
 }
 
 impl Detector {
+    /// Installs a UI-independent wake-up and closes the race with a result already queued.
     pub fn set_wakeup(&self, wakeup: Arc<dyn Fn() + Send + Sync>) {
         self.shared.story.set_wakeup(wakeup, &self.shared.out);
     }
@@ -107,6 +100,24 @@ mod tests {
     }
 
     #[test]
+    fn tracking_off_clears_queued_story_payloads() {
+        let gate = StoryGate::default();
+        let pending = Mutex::new(vec![Outcome {
+            id: camdeck_core::ids::DeviceId::new("cam"),
+            at: std::time::Instant::now(),
+            mode: camdeck_config::model::DetectMode::Motion,
+            detections: Vec::new(),
+            preview: None,
+            scene_jump: false,
+            story: Some(crate::story::Feed::default()),
+        }]);
+
+        gate.set_tracking(false, &pending);
+
+        assert!(lock(&pending).iter().all(|outcome| outcome.story.is_none()));
+    }
+
+    #[test]
     fn installing_wakeup_notifies_for_an_already_queued_story() {
         let gate = StoryGate::default();
         let pending = Mutex::new(vec![Outcome {
@@ -129,5 +140,21 @@ mod tests {
         );
 
         assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn notify_releases_the_wakeup_lock_before_calling_back() {
+        let gate = Arc::new(StoryGate::default());
+        let pending = Arc::new(Mutex::new(Vec::new()));
+        let reentrant_gate = Arc::clone(&gate);
+        let reentrant_pending = Arc::clone(&pending);
+        gate.set_wakeup(
+            Arc::new(move || {
+                reentrant_gate.set_wakeup(Arc::new(|| {}), &reentrant_pending);
+            }),
+            &pending,
+        );
+
+        gate.notify();
     }
 }
