@@ -195,8 +195,14 @@ fn poll_ticks_at_real_time_after_feeding_worker_outcomes() {
             scene_jump: false,
             story: Some(crate::story::Feed::default()),
         });
+    delays.lock().unwrap().clear();
+    let schedule_ctx = egui::Context::default();
+    let scheduled = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = std::sync::Arc::clone(&scheduled);
+    schedule_ctx
+        .set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
 
-    detect.poll(&state, &ctx);
+    detect.poll(&state, &schedule_ctx);
 
     let now = Instant::now();
     assert!(
@@ -227,7 +233,7 @@ fn poll_ticks_at_real_time_after_feeding_worker_outcomes() {
         "poll schedules the later story, not the already-due one: {next:?}"
     );
     assert!(
-        delays
+        scheduled
             .lock()
             .unwrap()
             .iter()
