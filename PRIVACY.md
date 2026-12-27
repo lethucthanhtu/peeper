@@ -66,8 +66,9 @@ off, Peeper keeps no tracks or stories and learns no paths. While it is on:
 - **Clothing colours:** used when you install Peeper for the first time; an update does not turn
   this on. While `story_appearance` is on in `config.toml`, Peeper also compares the colours of
   people to tell them apart, on live video and in the pictures it takes to build the 2D map. To
-  stop this, remove `story_appearance` from `config.toml` or turn story tracking off. The colours come from the whole box around a person, so skin, hair
-  and some of the background are in them. They stay in memory only.
+  stop this, remove `story_appearance` from `config.toml` or turn story tracking off. The colours
+  come from the whole box around a person, so skin, hair and some of the background are in them.
+  They stay in memory only.
 - **What predictions use:** the prediction layer on the Map shows two things. For a person in view,
   it uses the live point where their feet touch the ground, their speed, the frame size of the
   picture, and the camera's pose (where it stands, its height, direction, tilt, field of view and
