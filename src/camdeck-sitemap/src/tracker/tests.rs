@@ -354,6 +354,26 @@ fn continuation_marker_expires_from_the_last_observation() {
 }
 
 #[test]
+fn a_claimed_continuation_survives_marker_expiry_until_confirmation() {
+    let t0 = Instant::now();
+    let mut tr = retention_marker(t0);
+    let claim_at = t0 + RETENTION + MAX_AGE - Duration::from_millis(300);
+    let confirm_at = claim_at + Duration::from_millis(250);
+    let detection = det([0.2, 0.5]);
+
+    assert!(tr.update(&[detection], claim_at).is_empty());
+    let events = tr.update(&[detection], confirm_at);
+
+    assert!(matches!(
+        events.as_slice(),
+        [TrackEvent::Started {
+            retention_continuation: true,
+            ..
+        }]
+    ));
+}
+
+#[test]
 fn expire_drops_an_expired_marker_when_its_tentative_claimer_is_removed() {
     let t0 = Instant::now();
     let mut tr = retention_marker(t0);
