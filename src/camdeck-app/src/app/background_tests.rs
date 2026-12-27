@@ -9,6 +9,7 @@ use eframe::egui;
 use crate::app::CamDeckApp;
 use crate::app::Phase;
 use crate::app::tests::{app, tokio_rt};
+use crate::learned::{FsLearnedStore, LearnedStore};
 use crate::sitemap::Visit;
 use crate::state::{PlaybackState, PlaybackStatus};
 use crate::story::Hub;
@@ -172,4 +173,23 @@ fn logic_expires_stories_and_schedules_the_next_wakeup_in_every_window_state() {
              ({recent_story_remaining:?}), observed {wake:?}"
         );
     }
+}
+
+#[test]
+fn quitting_after_tracking_is_disabled_wipes_learned_file_before_hub_drop() {
+    let _turn = serial();
+    let tokio = tokio_rt();
+    let home = tempfile::tempdir().unwrap();
+    let mut app = app(&tokio, home.path());
+    let store = FsLearnedStore::new(app.state.settings.learned_file.clone());
+    store.save(&camdeck_sitemap::model::LearnedFile::new()).unwrap();
+
+    app.state.settings.detection.story_tracking = true;
+    assert!(app.ui.grid.detect.story().follow_settings(&app.state));
+    assert!(store.path().exists());
+
+    app.state.settings.detection.story_tracking = false;
+    eframe::App::on_exit(&mut app, None);
+
+    assert!(!store.path().exists(), "quit runs the real story sync before Hub drops");
 }

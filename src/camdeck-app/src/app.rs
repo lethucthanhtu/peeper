@@ -431,6 +431,14 @@ impl eframe::App for CamDeckApp {
         crate::mcp_clipboard::clear_now_if_unchanged();
         // Remove the tray icon first so it never lingers while streams/bridges shut down.
         self.tray.take();
+        // Settings can change and the user can quit before the next logic pass. Run the same
+        // story sync once more so disabling tracking wipes learned.json before Hub is dropped.
+        ui::story_tick::advance_story(
+            &self.engine.state,
+            &mut self.ui.grid.detect,
+            &egui::Context::default(),
+            std::time::Instant::now(),
+        );
         self.dispatch(vec![Msg::Scan(crate::state::scan::ScanEvent::Shutdown)]);
         self.ui.grid.detect.shutdown();
         self.rt.shutdown();
