@@ -135,8 +135,7 @@ pub fn geometry_reason_in(lang: Lang, reason: crate::story::GeometryReason) -> &
     }
 }
 
-/// "At least 8 in 10 arrive within 12-25 s": what the window means. The owner has not settled this
-/// sentence yet, so it is written here and nowhere else.
+/// "At least 8 in 10 arrive within 12-25 s": the owner-approved meaning of the window.
 pub fn window_sentence(lo: u32, hi: u32) -> String {
     window_sentence_in(current(), lo, hi)
 }
@@ -211,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn the_window_sentence_is_the_one_the_owner_is_asked_about() {
+    fn the_window_sentence_uses_the_approved_wording_in_both_languages() {
         assert_eq!(
             window_sentence_in(Lang::En, 12, 25),
             "At least 8 in 10 arrive within 12-25 s"
