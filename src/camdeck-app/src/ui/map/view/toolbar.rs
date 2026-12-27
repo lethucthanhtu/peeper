@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, accesskit::Role};
 
-use super::cards::tool_button;
+use super::cards::{break_row, text_width, tool_button};
 use super::forget;
 use super::router::MapState;
 use crate::i18n::map::map2d;
@@ -13,7 +13,7 @@ use crate::story::PredictionState;
 use crate::ui::icons::{self, Icon};
 use crate::ui::map::a11y::set_a11y;
 use crate::ui::sitemap_view::prediction_switch;
-use crate::ui::theme::{self, ButtonKind, radius, space};
+use crate::ui::theme::{self, ButtonKind, radius, size, space};
 
 /// Whether Re-scan is offered: only over a built map the owner may change, while nothing runs.
 pub(super) fn offers_rescan(state: &AppState, map: MapState) -> bool {
@@ -39,15 +39,22 @@ pub(super) fn show(
     if forget::offered(state) {
         forget::show(ui, msgs);
     }
-    ui.horizontal(|ui| {
-        ui.label(crate::i18n::map::predict_view::switch());
-        if let Some(msg) = prediction_switch(ui, state) {
-            msgs.push(msg);
-        }
-        if let Some(prediction) = prediction {
-            prediction_info(ui, prediction);
-        }
-    });
+    // The words, the switch and the info button stay together in one row.
+    let words = crate::i18n::map::predict_view::switch();
+    let gap = ui.spacing().item_spacing.x;
+    let group = text_width(ui, words, egui::TextStyle::Body.resolve(ui.style()))
+        + gap
+        + size::TOGGLE_W
+        + gap
+        + size::ICON_BUTTON;
+    break_row(ui, group);
+    ui.label(words);
+    if let Some(msg) = prediction_switch(ui, state) {
+        msgs.push(msg);
+    }
+    if let Some(prediction) = prediction {
+        prediction_info(ui, prediction);
+    }
 }
 
 fn prediction_info(ui: &mut egui::Ui, prediction: &PredictionState) {

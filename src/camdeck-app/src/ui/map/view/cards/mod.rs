@@ -117,8 +117,27 @@ pub(super) fn button(
     resp
 }
 
+/// Starts a new row when `width` no longer fits in this one. Only a wrapping row has a next row.
+pub(super) fn break_row(ui: &mut egui::Ui, width: f32) {
+    let started = ui.cursor().left() > ui.max_rect().left();
+    if ui.layout().main_wrap() && started && ui.available_size_before_wrap().x < width {
+        ui.end_row();
+    }
+}
+
+/// The width of `label` in `font`, on one line.
+pub(super) fn text_width(ui: &egui::Ui, label: &str, font: egui::FontId) -> f32 {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, egui::Color32::PLACEHOLDER);
+    galley.size().x
+}
+
 /// A 32 px toolbar button: radius 10, a 1 px border and 14 px at the sides, with the focus ring.
 pub(crate) fn tool_button(ui: &mut egui::Ui, kind: ButtonKind, label: &str) -> egui::Response {
+    // The button is drawn in a scope, which a wrapping row cannot move: break before it.
+    let words = text_width(ui, label, theme::font_semibold(text::BODY));
+    break_row(ui, words + 2.0 * space::S14);
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = egui::vec2(space::S14, 0.0);
         let btn = theme::button(kind, label).min_size(egui::vec2(0.0, size::MIN_HIT));

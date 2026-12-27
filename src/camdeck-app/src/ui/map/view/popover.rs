@@ -217,7 +217,7 @@ fn popover(
         .accessible_name(question.clone());
     let size = popup.get_expected_size();
     let size = size.unwrap_or(egui::vec2(WIDTH, FIRST_HEIGHT));
-    let (side, gap) = side::pick_side(anchor, size, room.1, room.0);
+    let (side, gap) = side::pick_side(anchor, size, room.1, room.0, ui.ctx().content_rect());
     let shown = popup
         .align(side)
         .gap(gap)

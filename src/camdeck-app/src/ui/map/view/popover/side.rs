@@ -15,12 +15,14 @@ const SMALL_COVER: f32 = 0.1;
 /// below, above, right and left that stays inside `canvas` and covers none of `avoid`; then the
 /// same with the popover centred on the camera, then a little farther away. When none is free,
 /// the place that covers the least of the names, if that is little; else the first that stays
-/// inside; below when none does.
+/// inside. On a map too small for all of them, the first that stays inside `window`: the popover
+/// may run over the header, but never over its camera. Below when even the window is too small.
 pub(super) fn pick_side(
     anchor: Rect,
     size: Vec2,
     avoid: &[Rect],
     canvas: Rect,
+    window: Rect,
 ) -> (RectAlign, f32) {
     let sides = [
         RectAlign::BOTTOM_START,
@@ -55,6 +57,7 @@ pub(super) fn pick_side(
             least.filter(|place| cover(place) <= SMALL_COVER * size.x * size.y)
         })
         .or_else(|| near().find(fits))
+        .or_else(|| near().find(|place| window.contains_rect(at(place))))
         .unwrap_or((RectAlign::BOTTOM_START, GAPS[0]))
 }
 
@@ -78,6 +81,11 @@ mod tests {
         Rect::from_min_size(pos2(100.0, 100.0), vec2(1000.0, 700.0))
     }
 
+    /// The app's window: the canvas and the panes around it.
+    fn window() -> Rect {
+        Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0))
+    }
+
     fn camera() -> Rect {
         Rect::from_min_size(pos2(500.0, 400.0), vec2(60.0, 50.0))
     }
@@ -89,27 +97,27 @@ mod tests {
 
     #[test]
     fn a_free_canvas_opens_it_below() {
-        let (side, gap) = pick_side(camera(), SIZE, &[], canvas());
+        let (side, gap) = pick_side(camera(), SIZE, &[], canvas(), window());
         assert_eq!((side, gap), (RectAlign::BOTTOM_START, GAPS[0]));
     }
 
     #[test]
     fn a_name_below_sends_it_above() {
-        let (side, gap) = pick_side(camera(), SIZE, &[pill(520.0, 500.0)], canvas());
+        let (side, gap) = pick_side(camera(), SIZE, &[pill(520.0, 500.0)], canvas(), window());
         assert_eq!((side, gap), (RectAlign::TOP_START, GAPS[0]));
     }
 
     #[test]
     fn names_below_and_above_send_it_right() {
         let names = [pill(495.0, 500.0), pill(495.0, 300.0)];
-        let (side, gap) = pick_side(camera(), SIZE, &names, canvas());
+        let (side, gap) = pick_side(camera(), SIZE, &names, canvas(), window());
         assert_eq!((side, gap), (RectAlign::RIGHT_START, GAPS[0]));
     }
 
     #[test]
     fn with_the_right_taken_too_it_goes_left() {
         let names = [pill(495.0, 500.0), pill(495.0, 300.0), pill(600.0, 420.0)];
-        let (side, gap) = pick_side(camera(), SIZE, &names, canvas());
+        let (side, gap) = pick_side(camera(), SIZE, &names, canvas(), window());
         assert_eq!((side, gap), (RectAlign::LEFT_START, GAPS[0]));
     }
 
@@ -123,20 +131,20 @@ mod tests {
             pill(600.0, 420.0),
             pill(400.0, 420.0),
         ];
-        let place = pick_side(camera(), SIZE, &names, canvas());
+        let place = pick_side(camera(), SIZE, &names, canvas(), window());
         assert_eq!(place, (RectAlign::BOTTOM_START, GAPS[1]));
     }
 
     #[test]
     fn with_no_side_free_it_opens_below() {
-        let (side, gap) = pick_side(camera(), SIZE, &[canvas()], canvas());
+        let (side, gap) = pick_side(camera(), SIZE, &[canvas()], canvas(), window());
         assert_eq!((side, gap), (RectAlign::BOTTOM_START, GAPS[0]));
     }
 
     #[test]
     fn with_every_side_named_it_still_stays_inside_the_canvas() {
         let corner = Rect::from_min_size(pos2(830.0, 660.0), vec2(60.0, 50.0));
-        let (side, gap) = pick_side(corner, SIZE, &[canvas()], canvas());
+        let (side, gap) = pick_side(corner, SIZE, &[canvas()], canvas(), window());
         assert_eq!((side, gap), (RectAlign::TOP_END, GAPS[0]));
     }
 
@@ -153,7 +161,7 @@ mod tests {
 
     #[test]
     fn with_a_name_at_every_corner_it_opens_in_the_middle() {
-        let place = pick_side(camera(), SIZE, &corners(), canvas());
+        let place = pick_side(camera(), SIZE, &corners(), canvas(), window());
         assert_eq!(place, (RectAlign::BOTTOM, GAPS[0]));
     }
 
@@ -164,7 +172,7 @@ mod tests {
             Rect::from_min_size(pos2(110.0, 452.0), vec2(980.0, 48.0)),
             Rect::from_min_size(pos2(110.0, 210.0), vec2(980.0, 150.0)),
         ];
-        let place = pick_side(camera(), SIZE, &taken, canvas());
+        let place = pick_side(camera(), SIZE, &taken, canvas(), window());
         assert_eq!(place, (RectAlign::BOTTOM_START, FAR_GAP));
     }
 
@@ -176,7 +184,7 @@ mod tests {
             Rect::from_min_max(pos2(100.0, 100.0), pos2(480.0, 380.0)),
             Rect::from_min_max(pos2(100.0, 540.0), pos2(480.0, 800.0)),
         ];
-        let (side, gap) = pick_side(camera(), SIZE, &taken, canvas());
+        let (side, gap) = pick_side(camera(), SIZE, &taken, canvas(), window());
         let cover = |side: RectAlign, gap| covered(side.align_rect(&camera(), SIZE, gap), &taken);
         assert!(cover(side, gap) < 0.25 * cover(RectAlign::BOTTOM_START, GAPS[0]));
     }
@@ -209,7 +217,7 @@ mod tests {
         for seed in 1..4000 {
             let names = scattered(seed);
             let at = scattered(seed + 9000)[0];
-            let place = pick_side(at, SIZE, &names, canvas());
+            let place = pick_side(at, SIZE, &names, canvas(), window());
             let shown = place.0.align_rect(&at, SIZE, place.1);
             assert!(canvas().contains_rect(shown), "{seed}: {shown:?}");
             assert!(!shown.intersects(at), "{seed}: covers its own camera");
@@ -236,10 +244,19 @@ mod tests {
         for x in (0..=94).map(|n| 100.0 + n as f32 * 10.0) {
             for y in (0..=65).map(|n| 100.0 + n as f32 * 10.0) {
                 let at = Rect::from_min_size(pos2(x, y), vec2(60.0, 50.0));
-                let (side, gap) = pick_side(at, SIZE, &[], canvas());
+                let (side, gap) = pick_side(at, SIZE, &[], canvas(), window());
                 let shown = side.align_rect(&at, SIZE, gap);
                 assert!(canvas().contains_rect(shown), "{at:?} {side:?}");
             }
         }
+    }
+
+    #[test]
+    fn on_a_map_lower_than_the_popover_it_opens_on_the_side_the_window_has_room_on() {
+        let low = Rect::from_min_size(pos2(0.0, 220.0), vec2(640.0, 180.0));
+        let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(640.0, 400.0));
+        let at = Rect::from_min_size(pos2(150.0, 260.0), vec2(30.0, 30.0));
+        let (side, gap) = pick_side(at, SIZE, &[], low, window);
+        assert_eq!((side, gap), (RectAlign::TOP_START, GAPS[0]));
     }
 }

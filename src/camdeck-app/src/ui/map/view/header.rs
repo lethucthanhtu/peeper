@@ -1,6 +1,7 @@
 //! The header row of the Map screen: a 44 px bar with the title and its muted subtitle on the
 //! left, then, once a map is drawn, the area actions (New area, Manage areas, Back) and the
-//! toolbar. A 1 px line closes the bar.
+//! toolbar. In a window too narrow for all of them the tools go on in a second row, so the bar
+//! never widens the screen. A 1 px line closes the bar.
 
 use eframe::egui::{self, Align, Layout, RichText};
 
@@ -33,10 +34,12 @@ pub(super) fn show(
     let row = ui
         .allocate_ui_with_layout(
             egui::vec2(ui.available_width(), size::TOOLBAR_H),
-            Layout::left_to_right(Align::Center),
+            Layout::left_to_right(Align::Center).with_main_wrap(true),
             |ui| {
                 ui.set_min_size(egui::vec2(ui.available_width(), size::TOOLBAR_H));
-                ui.spacing_mut().item_spacing.x = space::MD;
+                // A tool that does not fit moves to the next row whole; its words never break.
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                ui.spacing_mut().item_spacing = egui::vec2(space::MD, 0.0);
                 ui.label(
                     RichText::new(map2d::title())
                         .font(theme::font_semibold(text::TITLE))
@@ -48,13 +51,9 @@ pub(super) fn show(
                         .color(pal.text_muted),
                 );
                 if has_tools(map) {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = space::SM;
-                            sketch::actions(ui, mem, msgs);
-                            toolbar::show(ui, state, map, prediction, msgs);
-                        });
-                    });
+                    ui.spacing_mut().item_spacing.x = space::SM;
+                    sketch::actions(ui, mem, msgs);
+                    toolbar::show(ui, state, map, prediction, msgs);
                 }
             },
         )

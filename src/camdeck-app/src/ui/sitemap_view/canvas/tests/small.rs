@@ -2,7 +2,7 @@
 
 use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::model::Mount;
-use eframe::egui::Shape;
+use eframe::egui::{Shape, accesskit::Role};
 use egui_kittest::kittest::Queryable;
 
 use super::*;
@@ -84,5 +84,45 @@ fn in_the_smallest_window_the_popover_stays_in_the_window_and_off_its_camera() {
                 "{case}: {popover:?} covers {marker:?}"
             );
         });
+    }
+}
+
+/// The header's tools go on in a second row instead of running off the window, with "Forget
+/// learned paths" (offered while tracking is on) as well as without it.
+#[test]
+fn in_the_smallest_window_every_header_tool_stays_in_the_window() {
+    let window = Rect::from_min_size(Pos2::ZERO, SMALLEST);
+    for lang in [Lang::Vi, Lang::En] {
+        for tracking in [false, true] {
+            let mut state = spatial_map();
+            i18n::set_lang(lang);
+            state.settings.detection.story_tracking = tracking;
+            let harness = map_screen(state, ViewState::default(), SMALLEST);
+            let mut tools = vec![
+                i18n::t(i18n::Key::MapNewArea),
+                i18n::t(i18n::Key::MapManageAreas),
+                i18n::t(i18n::Key::MapBackToGrid),
+                i18n::map::map2d::rescan(),
+                i18n::map::predict_view::about(),
+            ];
+            if tracking {
+                tools.push(i18n::map::map2d::forget());
+            }
+            let switch = harness
+                .get_by_role_and_label(Role::Switch, i18n::map::predict_view::switch())
+                .rect();
+            let mut boxes: Vec<Rect> = tools
+                .iter()
+                .map(|label| harness.get_by_role_and_label(Role::Button, label).rect())
+                .collect();
+            boxes.push(switch);
+            let case = format!("{lang:?} tracking {tracking}");
+            for (n, tool) in boxes.iter().enumerate() {
+                assert!(window.contains_rect(*tool), "{case}: {tool:?}");
+                for other in &boxes[n + 1..] {
+                    assert!(!tool.intersects(*other), "{case}: {tool:?} over {other:?}");
+                }
+            }
+        }
     }
 }
