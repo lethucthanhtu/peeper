@@ -290,6 +290,22 @@ fn a_second_click_on_the_info_button_closes_its_popover_and_keeps_the_focus() {
     }
 }
 
+/// A key press is no click outside the popover, so only the button itself can close it.
+#[test]
+fn the_keyboard_opens_and_closes_the_info_popover() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    rig.harness
+        .get_by_role_and_label(Role::Button, predict_view::about())
+        .focus();
+    rig.harness.run();
+    for open in [true, false, true] {
+        rig.harness.key_press(eframe::egui::Key::Enter);
+        rig.harness.run();
+        let body = rig.harness.query_by_label(predict_view::panel_body());
+        assert_eq!(body.is_some(), open);
+    }
+}
+
 #[test]
 fn the_area_chips_stay_while_the_prediction_is_on() {
     let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]);

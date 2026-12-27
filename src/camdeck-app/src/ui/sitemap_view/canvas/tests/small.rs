@@ -91,13 +91,25 @@ fn in_the_smallest_window_the_popover_stays_in_the_window_and_off_its_camera() {
 /// learned paths" (offered while tracking is on) as well as without it.
 #[test]
 fn in_the_smallest_window_every_header_tool_stays_in_the_window() {
-    let window = Rect::from_min_size(Pos2::ZERO, SMALLEST);
+    header_tools_fit(SMALLEST);
+}
+
+/// The widths where the last tools move to the second row one after another.
+#[test]
+fn at_every_wider_window_every_header_tool_stays_in_the_window() {
+    for width in (680..=1280).step_by(40) {
+        header_tools_fit(vec2(width as f32, 720.0));
+    }
+}
+
+fn header_tools_fit(size: Vec2) {
+    let window = Rect::from_min_size(Pos2::ZERO, size);
     for lang in [Lang::Vi, Lang::En] {
         for tracking in [false, true] {
             let mut state = spatial_map();
             i18n::set_lang(lang);
             state.settings.detection.story_tracking = tracking;
-            let harness = map_screen(state, ViewState::default(), SMALLEST);
+            let harness = map_screen(state, ViewState::default(), size);
             let mut tools = vec![
                 i18n::t(i18n::Key::MapNewArea),
                 i18n::t(i18n::Key::MapManageAreas),
@@ -116,7 +128,7 @@ fn in_the_smallest_window_every_header_tool_stays_in_the_window() {
                 .map(|label| harness.get_by_role_and_label(Role::Button, label).rect())
                 .collect();
             boxes.push(switch);
-            let case = format!("{lang:?} tracking {tracking}");
+            let case = format!("{size:?} {lang:?} tracking {tracking}");
             for (n, tool) in boxes.iter().enumerate() {
                 assert!(window.contains_rect(*tool), "{case}: {tool:?}");
                 for other in &boxes[n + 1..] {
