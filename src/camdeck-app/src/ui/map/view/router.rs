@@ -208,6 +208,25 @@ mod tests {
         assert_eq!(choose(site().with_correct(&correct)), MapState::Correcting);
     }
 
+    /// The screen relies on this: over a built map it always has a site to predict on and draw.
+    #[test]
+    fn a_map_on_screen_always_has_a_site() {
+        for bits in 0..256_u32 {
+            let bit = |n: u32| bits & (1 << n) != 0;
+            let facts = Facts {
+                read_only: bit(0),
+                sweeping: bit(1),
+                building: bit(2),
+                failed: bit(3),
+                has_site: bit(4),
+                low: bit(5),
+                editing: bit(6),
+                corrected: bit(7),
+            };
+            assert!(!choose(facts).has_map() || facts.has_site, "{facts:?}");
+        }
+    }
+
     #[test]
     fn only_a_built_map_has_chips() {
         for s in [

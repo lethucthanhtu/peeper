@@ -23,7 +23,7 @@
 //! - `iso` has the inside-or-outside guess of each camera, read from the map as shown.
 
 use std::collections::{BTreeSet, HashMap};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use eframe::egui;
 
@@ -222,15 +222,21 @@ fn live_cameras(state: &AppState) -> BTreeSet<CameraKey> {
         .collect()
 }
 
-/// The built map with its zones and its side panel. While a scan or a build runs, the saved map
-/// stays, for viewing only, beside the progress. With no map yet: the progress, or [`prebuild`].
-pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
+/// [`show_with_prediction`] with the prediction of an empty story hub, for the tests of the rest
+/// of the screen.
+#[cfg(test)]
+pub(crate) fn show(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    mem: &mut ViewState,
+    stories: &Site,
+) -> Vec<Msg> {
     let prediction = state
         .sitemap
         .site
         .as_ref()
         .map(|site| {
-            crate::story::Hub::default().prediction(state, Instant::now(), |camera| {
+            crate::story::Hub::default().prediction(state, std::time::Instant::now(), |camera| {
                 badge::drawn_at(site, camera).is_some()
             })
         })
@@ -238,6 +244,8 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
     show_with_prediction(ui, state, mem, stories, &prediction)
 }
 
+/// The built map with its zones and its side panel. While a scan or a build runs, the saved map
+/// stays, for viewing only, beside the progress. With no map yet: the progress, or [`prebuild`].
 pub(crate) fn show_with_prediction(
     ui: &mut egui::Ui,
     state: &AppState,
