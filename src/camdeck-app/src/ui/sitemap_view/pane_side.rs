@@ -1,8 +1,9 @@
-//! The side half of the built Map screen: one column of cards in the order of the mockup. After
-//! a failed scan what happened comes first. Then low confidence when the map is unsure, how many
-//! cameras are placed, why the open camera's side matters while that is asked, the facts of that
-//! camera, the cameras not on the map yet, what the last scan found, the areas with no camera, the
-//! blind spots and the live stories.
+//! The side half of the built Map screen: one column of cards in the order of the mockup. Why
+//! the map draws no prediction comes first, where it is in view without scrolling, then what
+//! happened in a failed scan. Then low confidence when the map is unsure, how many cameras are
+//! placed, why the open camera's side matters while that is asked, the facts of that camera, the
+//! cameras not on the map yet, what the last scan found, the areas with no camera, the
+//! predictions, the blind spots and the live stories.
 
 mod aim;
 mod facts;
@@ -39,6 +40,9 @@ pub(super) fn show(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            if matches!(prediction_state, PredictionState::Off) {
+                card(ui, |ui| prediction::status(ui, prediction_state));
+            }
             let failed = matches!(cx.state.sitemap.build.state(), BuildState::Failed(_));
             if failed {
                 failed::over_map_cards(ui, cx.state, msgs);
@@ -64,9 +68,7 @@ pub(super) fn show(
                     crate::ui::map::side::show(ui, cx.state, cx.unplaced, None, msgs);
                 });
             }
-            if matches!(prediction_state, PredictionState::Off) {
-                card(ui, |ui| prediction::status(ui, prediction_state));
-            } else if prediction::has_panel_entries(prediction_state) {
+            if prediction::has_panel_entries(prediction_state) {
                 card(ui, |ui| {
                     prediction::panel_entries(ui, prediction_state, |camera| cx.name(camera))
                 });

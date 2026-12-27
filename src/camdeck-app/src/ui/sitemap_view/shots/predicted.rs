@@ -5,7 +5,7 @@ use eframe::egui;
 use egui::epaint::{ClippedShape, Shape};
 
 use super::demo::{CAMS, ROUTES, SIDE};
-use super::drawn::{dashes, drawn, words};
+use super::drawn::{dashes, drawn, drawn_all, words};
 use super::fixture;
 use super::frames::Scene;
 use crate::i18n::Lang;
@@ -55,6 +55,17 @@ fn the_map_with_prediction_off_draws_no_prediction() {
     let predicted = |t: &String| t.starts_with(predict::likely()) || *t == side_is_learning();
     assert!(!said.iter().any(predicted), "{said:?}");
     assert_eq!(likely_corridors(&shapes), 0);
+}
+
+/// `words` keeps only the text that lies inside the clip rectangle it is painted with, here that
+/// of the scrolling side column.
+#[test]
+fn the_side_column_says_that_prediction_is_off_without_scrolling() {
+    let shot = fixture::shot(Scene::PredictOff, Lang::En);
+    assert!(shot.view.selected.is_some(), "the camera's facts are open");
+    let (_, shapes) = drawn_all(shot);
+    let said = said(&shapes);
+    assert!(said.iter().any(|t| t == predict::off()), "{said:?}");
 }
 
 #[test]
