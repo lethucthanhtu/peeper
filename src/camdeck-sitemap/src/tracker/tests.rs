@@ -404,6 +404,65 @@ fn continuation_marker_claims_the_nearest_new_detection_not_input_order() {
 }
 
 #[test]
+fn continuation_markers_claim_several_new_detections_one_to_one_by_nearest_distance() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    let original = [det([0.2, 0.5]), det([0.8, 0.5])];
+    tr.update(&original, t0);
+    tr.update(&original, t0 + Duration::from_millis(250));
+    tr.update(&original, t0 + RETENTION - Duration::from_millis(250));
+    tr.expire(t0 + RETENTION);
+
+    let far_left = det([0.27, 0.5]);
+    let near_right = det([0.79, 0.5]);
+    let near_left = det([0.21, 0.5]);
+    let reborn = [far_left, near_right, near_left];
+    assert!(tr.update(&reborn, t0 + RETENTION).is_empty());
+    let events = tr.update(&reborn, t0 + RETENTION + Duration::from_millis(250));
+
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    TrackEvent::Started {
+                        retention_continuation: true,
+                        ..
+                    }
+                )
+            })
+            .count(),
+        2,
+        "each marker continues its nearest new track"
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        TrackEvent::Started {
+            at,
+            retention_continuation: true,
+            ..
+        } if (at[0] - 0.21).abs() < 1e-4
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        TrackEvent::Started {
+            at,
+            retention_continuation: true,
+            ..
+        } if (at[0] - 0.79).abs() < 1e-4
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        TrackEvent::Started {
+            at,
+            retention_continuation: false,
+            ..
+        } if (at[0] - 0.27).abs() < 1e-4
+    )));
+}
+
+#[test]
 fn a_ghost_does_not_consume_a_continuation_marker() {
     let t0 = Instant::now();
     let mut tr = retention_marker(t0);
@@ -426,6 +485,38 @@ fn a_ghost_does_not_consume_a_continuation_marker() {
             ..
         }]
     ));
+}
+
+#[test]
+fn two_tentative_tracks_cannot_both_claim_one_continuation_marker() {
+    let t0 = Instant::now();
+    let mut tr = retention_marker(t0);
+    let first = det([0.21, 0.5]);
+    let second = det([0.22, 0.5]);
+    assert!(
+        tr.update(&[first, second], t0 + RETENTION).is_empty(),
+        "both candidates begin as tentative tracks"
+    );
+    let events = tr.update(
+        &[first, second],
+        t0 + RETENTION + Duration::from_millis(250),
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    TrackEvent::Started {
+                        retention_continuation: true,
+                        ..
+                    }
+                )
+            })
+            .count(),
+        1,
+        "one marker can suppress only one confirmed successor"
+    );
 }
 
 #[test]

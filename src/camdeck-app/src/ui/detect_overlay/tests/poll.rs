@@ -142,6 +142,46 @@ fn poll_drops_story_payloads_that_expired_before_the_poll() {
 }
 
 #[test]
+fn poll_does_not_schedule_an_expiry_for_a_drained_rejected_story() {
+    let _turn = crate::story::tests::serial();
+    let (mut state, id) = state_with(objects(), true);
+    state.settings.detection.story_tracking = true;
+    let mut detect = DetectUi::default();
+    let device = state.settings.detection.device_for(false);
+    detect.detector =
+        Some(Detector::spawn(file_loader(device, None)).expect("detector worker starts"));
+    detect.device = device;
+    detect.poll(&state, &egui::Context::default());
+    let schedule_ctx = egui::Context::default();
+    let delays = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = std::sync::Arc::clone(&delays);
+    schedule_ctx
+        .set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
+
+    detect
+        .detector
+        .as_ref()
+        .expect("poll starts the active detector")
+        .push_outcome_for_test(crate::detect::worker::Outcome {
+            id,
+            at: Instant::now(),
+            mode: DetectMode::Motion,
+            detections: Vec::new(),
+            preview: None,
+            scene_jump: false,
+            story: Some(crate::story::Feed::default()),
+        });
+
+    detect.poll(&state, &schedule_ctx);
+
+    assert!(
+        delays.lock().unwrap().is_empty(),
+        "a drained outcome rejected by mode mismatch leaves no pending story wake"
+    );
+    detect.shutdown();
+}
+
+#[test]
 fn poll_ticks_at_real_time_after_feeding_worker_outcomes() {
     let _turn = crate::story::tests::serial();
     let ids = [
