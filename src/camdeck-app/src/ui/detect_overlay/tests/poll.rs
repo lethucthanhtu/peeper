@@ -73,11 +73,13 @@ fn poll_installs_a_story_wakeup_for_later_worker_results() {
         ])),
     });
 
-    assert!(delays
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|delay| *delay <= Duration::from_millis(1)));
+    assert!(
+        delays
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|delay| *delay <= Duration::from_millis(1))
+    );
     detect.shutdown();
 }
 

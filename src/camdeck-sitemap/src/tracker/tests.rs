@@ -359,7 +359,11 @@ fn expire_drops_an_expired_marker_when_its_tentative_claimer_is_removed() {
     let mut tr = retention_marker(t0);
     let claimed_at = t0 + RETENTION;
     assert!(tr.update(&[det([0.2, 0.5])], claimed_at).is_empty());
-    assert_eq!(tr.continuations.len(), 1, "the tentative track claims the marker");
+    assert_eq!(
+        tr.continuations.len(),
+        1,
+        "the tentative track claims the marker"
+    );
 
     tr.expire(claimed_at + RETENTION);
 
@@ -547,7 +551,10 @@ fn two_tentative_tracks_cannot_both_claim_one_continuation_marker() {
     assert!(tr.update(&[first], t0 + RETENTION).is_empty());
     tr.tracks[0].hits = 0;
 
-    let events = tr.update(&[first, second], t0 + RETENTION + Duration::from_millis(250));
+    let events = tr.update(
+        &[first, second],
+        t0 + RETENTION + Duration::from_millis(250),
+    );
     assert!(events.is_empty(), "both candidates remain tentative");
     assert_eq!(tr.tracks.len(), 2);
     assert_eq!(
