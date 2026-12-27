@@ -387,7 +387,7 @@ mod tests {
         let second_zone = hub
             .engine()
             .zones()
-            .zones(&view)
+            .zones(view)
             .iter()
             .map(|candidate| candidate.id)
             .find(|candidate| *candidate != zone)
