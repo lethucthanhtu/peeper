@@ -1633,7 +1633,8 @@ A prediction is an estimate from earlier walks, not a promise.
 - **Between cameras:** While Peeper is still learning a path, a dashed line and "Learning 5 of 20"
   show how many of the 20 walks it needs it has seen. After that a coloured band shows the path,
   with a label such as "Likely · Yard · 60% · 8-15 s": the share of earlier walks that went there,
-  and how long they usually took. "Possible" is less likely than "Likely".
+  and how long they usually took. "Possible" is less likely than "Likely". When the usual arrival
+  time has passed, the band goes away and an "Overdue" label stands at the next camera.
 - **In the side panel:** The panel lists the same predictions in words. Places that are not a
   camera show only there: "Maybe in the blind spot near Gate", "Left the site", "Indoors" and
   "Standing still". One person has at most three predictions.
@@ -1642,8 +1643,9 @@ A prediction is an estimate from earlier walks, not a promise.
   a person comes in or goes out, Peeper also needs a direction, height, tilt and field of view it
   trusts. Without them the path inside the view is not drawn, and the label can give the reason
   "The camera position and viewing direction are not trusted".
-- **When the next camera is not on the map:** That prediction is not drawn. The side panel lists it,
-  beside the camera under **Not on the map yet** if it has a row there.
+- **When the next camera is not on the map:** That prediction is not drawn on the map. If the
+  camera has a row under **Not on the map yet**, the prediction shows beside that row. If it has no
+  row, the side panel lists it.
 - **When nothing is predicted:** Peeper makes no prediction from a camera that was moved off its
   place or that sends too few frames.
 - **Privacy:** Live predictions stay in memory only, for 10 minutes at most, and are never saved.

@@ -96,6 +96,7 @@ ADR-0079:
 - When the map is zoomed, the name of an area that is partly out of view moves to the edge of the canvas and may sit next to another area.
 - An installed build turns real cameras when the Map opens, unless **Auto-turn to scan** is off.
 - A camera with no saved position that Peeper can read never scans by itself. This can include EZVIZ cameras that are reached only through the cloud.
+- After a scan, a live picture is compared with the panorama to confirm that the camera is back. When they cannot be compared, only the PTZ scan window says that it could not be checked; the Map screen does not say it.
 - If the app closes after a scan is stopped and before the camera is back, the camera is not sent back later.
 
 **Also built since 0.5.60:** the S1 frames were compared with the mockup ([map2d-output-check](design/map2d-output-check.md)); the **Auto-turn to scan** switch ([ADR-0088](adr/0088-map-auto-scan-setting.md)); the headless `Engine` ([ADR-0089](adr/0089-engine-seam.md)); the core stays free of the UI ([ADR-0090](adr/0090-core-stays-ui-free.md)).
