@@ -4,6 +4,11 @@
 all-features = true
 
 [advisories]
+# Reviewed exceptions (ADR-0055). Keep the vulnerability ids equal to those in .cargo/audit.toml
+# and .github/osv-scanner.toml, which also holds the date to look again.
+ignore = [
+    { id = "RUSTSEC-2026-0724", reason = "zbus: local denial of service over D-Bus. Only on the Linux AT-SPI path of accesskit (eframe); not built for Windows, Android or iOS. The fix (6.9.0) is outside the ^5 range accesskit_unix and atspi allow." },
+]
 
 [licenses]
 allow = [

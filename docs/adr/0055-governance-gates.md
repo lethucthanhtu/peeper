@@ -74,8 +74,12 @@ Details:
   or shipped. The Android and iOS apps have no lockfile yet (no Gradle
   lockfile, no `Package.resolved`), so there is nothing to scan there. `.github/osv-scanner.toml`
   ignores four "unmaintained" notices until 2027-03-01, each with a reason: `zvariant`,
-  `zbus_names`, `zvariant_derive` and `basic-toml`. They have no security fix to take. On a pull
-  request from a fork the SARIF upload is skipped, because the token is read-only.
+  `zbus_names`, `zvariant_derive` and `basic-toml`. They have no security fix to take. It also
+  ignores one vulnerability until the same date, RUSTSEC-2026-0724 in `zbus`: the crate is only on
+  the Linux accessibility path of eframe, which we do not build, and the fixed version does not
+  fit what `accesskit_unix` and `atspi` accept. `deny.toml` and `.cargo/audit.toml` ignore the
+  same id. On a pull request from a fork the SARIF upload is skipped, because the token is
+  read-only.
 - **Scorecard** runs with `publish_results: false`, so it needs no `id-token` and the results stay
   in the Security tab. Without a personal access token, the Branch-Protection check is partial;
   that is accepted.
