@@ -58,15 +58,32 @@ fn the_switch_is_named_tracking_story_and_starts_off() {
 }
 
 #[test]
-fn the_hint_explains_in_memory_storage_and_lazy_expiry() {
+fn the_hint_explains_in_memory_storage_and_frame_based_expiry() {
     let h = open(false);
-    let hint = i18n::t(Key::SettingsStoryTrackingHint);
+    let en = i18n::t(Key::SettingsStoryTrackingHint);
     assert!(
-        hint.contains("memory only")
-            && hint.contains("10-minute expiry")
-            && hint.contains("camera updates")
+        en.contains("memory")
+            && en.contains("never saved")
+            && en.contains("10 minutes")
+            && en.contains("new frame")
+            && en.contains("entry and exit zones")
+            && !en.contains("learned.json")
+            && !en.contains("camera updates")
     );
-    h.get_by_label(hint);
+    h.get_by_label(en);
+
+    i18n::set_lang(i18n::Lang::Vi);
+    let vi = i18n::t(Key::SettingsStoryTrackingHint);
+    assert!(
+        vi.contains("bộ nhớ")
+            && vi.contains("không bao giờ được lưu")
+            && vi.contains("10 phút")
+            && vi.contains("hình mới")
+            && vi.contains("vùng vào và ra")
+            && !vi.contains("learned.json")
+            && !vi.contains("cập nhật camera")
+    );
+    i18n::set_lang(i18n::Lang::En);
 }
 
 #[test]
