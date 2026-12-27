@@ -182,7 +182,9 @@ fn quitting_after_tracking_is_disabled_wipes_learned_file_before_hub_drop() {
     let home = tempfile::tempdir().unwrap();
     let mut app = app(&tokio, home.path());
     let store = FsLearnedStore::new(app.state.settings.learned_file.clone());
-    store.save(&camdeck_sitemap::model::LearnedFile::new()).unwrap();
+    store
+        .save(&camdeck_sitemap::model::LearnedFile::new())
+        .unwrap();
 
     app.state.settings.detection.story_tracking = true;
     assert!(app.ui.grid.detect.story().follow_settings(&app.state));
@@ -191,5 +193,8 @@ fn quitting_after_tracking_is_disabled_wipes_learned_file_before_hub_drop() {
     app.state.settings.detection.story_tracking = false;
     eframe::App::on_exit(&mut app, None);
 
-    assert!(!store.path().exists(), "quit runs the real story sync before Hub drops");
+    assert!(
+        !store.path().exists(),
+        "quit runs the real story sync before Hub drops"
+    );
 }

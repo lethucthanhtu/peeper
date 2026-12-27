@@ -36,5 +36,8 @@ fn story_logic_tick_deletes_learned_file_when_tracking_is_off() {
     assert_eq!(std::fs::read(&sentinel).expect("read"), b"sentinel");
     assert!(!own.exists(), "tracking off wipes the fixture's own file");
     drop(hub);
-    assert!(!own.exists(), "quitting after the logic pass does not restore it");
+    assert!(
+        !own.exists(),
+        "quitting after the logic pass does not restore it"
+    );
 }
