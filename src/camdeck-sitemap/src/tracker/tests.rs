@@ -15,6 +15,15 @@ fn det(foot: [f32; 2]) -> Det {
     }
 }
 
+fn sized_det(foot: [f32; 2], scale: f32) -> Det {
+    let w = scale.min(0.8);
+    Det {
+        rect: [foot[0] - w / 2.0, foot[1] - scale, foot[0] + w / 2.0, foot[1]],
+        class: Class::Person,
+        score: 0.9,
+    }
+}
+
 fn at(t0: Instant, frame: u32) -> Instant {
     t0 + Duration::from_secs_f32(FRAME * frame as f32)
 }
@@ -300,6 +309,127 @@ fn retention_rebirth_is_marked_only_for_a_nearby_continuation() {
             ..
         }]
     ));
+}
+
+fn retention_marker(t0: Instant) -> Tracker {
+    let mut tr = Tracker::new();
+    tr.update(&[det([0.2, 0.5])], t0);
+    tr.update(&[det([0.2, 0.5])], t0 + Duration::from_millis(250));
+    tr.update(
+        &[det([0.2, 0.5])],
+        t0 + RETENTION - Duration::from_millis(250),
+    );
+    tr.expire(t0 + RETENTION);
+    assert!(tr.is_empty(), "retention cuts the confirmed track");
+    tr
+}
+
+#[test]
+fn continuation_marker_expires_from_the_last_observation() {
+    let t0 = Instant::now();
+    let mut tr = retention_marker(t0);
+    let marker_expiry = t0 + RETENTION - Duration::from_millis(250) + MAX_AGE;
+
+    assert_eq!(
+        tr.next_expiry(t0 + RETENTION),
+        Some(Duration::from_millis(2750)),
+        "the marker remains only until the retained track's final observation plus MAX_AGE"
+    );
+    tr.expire(marker_expiry);
+    assert_eq!(tr.next_expiry(marker_expiry), None);
+}
+
+#[test]
+fn continuation_marker_uses_the_cut_tracks_scale() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    let small = sized_det([0.2, 0.5], 0.1);
+    tr.update(&[small], t0);
+    tr.update(&[small], t0 + Duration::from_millis(250));
+    tr.update(
+        &[small],
+        t0 + RETENTION - Duration::from_millis(250),
+    );
+    tr.expire(t0 + RETENTION);
+
+    let large_far = sized_det([0.75, 0.5], 0.8);
+    assert!(tr.update(&[large_far], t0 + RETENTION).is_empty());
+    let events = tr.update(
+        &[large_far],
+        t0 + RETENTION + Duration::from_millis(250),
+    );
+    assert!(matches!(
+        events.as_slice(),
+        [TrackEvent::Started {
+            retention_continuation: false,
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn continuation_marker_claims_the_nearest_new_detection_not_input_order() {
+    let t0 = Instant::now();
+    let mut tr = retention_marker(t0);
+    let far = det([0.27, 0.5]);
+    let near = det([0.21, 0.5]);
+    assert!(tr.update(&[far, near], t0 + RETENTION).is_empty());
+
+    let events = tr.update(
+        &[far, near],
+        t0 + RETENTION + Duration::from_millis(250),
+    );
+    assert_eq!(events.len(), 2);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        TrackEvent::Started {
+            at,
+            retention_continuation: false,
+            ..
+        } if (at[0] - 0.27).abs() < 1e-4
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        TrackEvent::Started {
+            at,
+            retention_continuation: true,
+            ..
+        } if (at[0] - 0.21).abs() < 1e-4
+    )));
+}
+
+#[test]
+fn a_ghost_does_not_consume_a_continuation_marker() {
+    let t0 = Instant::now();
+    let mut tr = retention_marker(t0);
+    let real = det([0.2, 0.5]);
+    assert!(tr.update(&[real], t0 + RETENTION).is_empty());
+    assert!(tr
+        .update(&[], t0 + RETENTION + Duration::from_millis(250))
+        .is_empty());
+    assert!(tr.update(&[real], t0 + RETENTION + Duration::from_millis(500)).is_empty());
+
+    let events = tr.update(
+        &[real],
+        t0 + RETENTION + Duration::from_millis(750),
+    );
+    assert!(matches!(
+        events.as_slice(),
+        [TrackEvent::Started {
+            retention_continuation: true,
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn next_expiry_includes_an_unclaimed_continuation_marker() {
+    let t0 = Instant::now();
+    let tr = retention_marker(t0);
+    assert_eq!(
+        tr.next_expiry(t0 + RETENTION),
+        Some(Duration::from_millis(2750))
+    );
 }
 
 #[test]

@@ -41,6 +41,9 @@ impl TrackId {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ContinuationId(u64);
+
 /// One detection in a frame.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Det {
@@ -103,13 +106,17 @@ pub struct Tracker {
     tracks: Vec<Track>,
     assignments: Vec<(usize, TrackId)>,
     continuations: Vec<Continuation>,
+    next_continuation: u64,
 }
 
 /// The last point of a track forgotten only for the retention contract.
 struct Continuation {
+    id: ContinuationId,
     at: [f32; 2],
     class: Class,
+    scale: f32,
     expires: Instant,
+    claimed_by: Option<TrackId>,
 }
 
 impl Tracker {
@@ -119,6 +126,7 @@ impl Tracker {
             tracks: Vec::new(),
             assignments: Vec::new(),
             continuations: Vec::new(),
+            next_continuation: 0,
         }
     }
 
@@ -170,24 +178,39 @@ impl Tracker {
         );
         self.apply(&m3, dets, t, true, &mut matched, &mut det_free);
 
+        let mut started = Vec::new();
         for (i, tr) in self.tracks.iter_mut().enumerate() {
             if !matched[i] {
                 tr.misses += 1;
             } else if !tr.confirmed && tr.hits >= CONFIRM_HITS {
                 tr.confirmed = true;
-                events.push(TrackEvent::Started {
-                    id: tr.id,
-                    at: tr.start,
-                    class: tr.class,
-                    retention_continuation: tr.retention_continuation,
-                });
+                started.push((tr.id, tr.start, tr.class, tr.continuation));
             }
         }
+        for (id, at, class, continuation) in started {
+            let retention_continuation = continuation.is_some_and(|continuation| {
+                let claimed = self.continuations.iter().any(|marker| {
+                    marker.id == continuation && marker.claimed_by == Some(id)
+                });
+                if claimed {
+                    self.continuations.retain(|marker| marker.id != continuation);
+                }
+                claimed
+            });
+            events.push(TrackEvent::Started {
+                id,
+                at,
+                class,
+                retention_continuation,
+            });
+        }
+        let mut released = Vec::new();
         self.tracks.retain(|tr| {
             if tr.misses == 0 {
                 return true;
             }
             if !tr.confirmed {
+                released.extend(tr.continuation);
                 return false; // a ghost seen once never reaches the zone learner
             }
             if t.saturating_duration_since(tr.last_obs) <= MAX_AGE {
@@ -202,11 +225,32 @@ impl Tracker {
             });
             false
         });
+        if !released.is_empty() {
+            for marker in &mut self.continuations {
+                if released.contains(&marker.id) {
+                    marker.claimed_by = None;
+                }
+            }
+        }
 
         // Unmatched confident detections start new tracks.
-        for (di, d) in dets.iter().enumerate() {
-            if det_free[di] && d.score >= HIGH_SCORE && self.tracks.len() < MAX_TRACKS {
-                let tr = Track::new(d, t, self.take_continuation(d, t));
+        let fresh: Vec<usize> = dets
+            .iter()
+            .enumerate()
+            .filter_map(|(di, d)| (det_free[di] && d.score >= HIGH_SCORE).then_some(di))
+            .collect();
+        let claims = self.continuation_claims(dets, &fresh, t);
+        for di in fresh {
+            if self.tracks.len() < MAX_TRACKS {
+                let mut tr = Track::new(&dets[di], t);
+                if let Some(marker) = claims.iter().find_map(|(claim_di, marker)| {
+                    (*claim_di == di).then_some(*marker)
+                }) {
+                    tr.continuation = Some(marker);
+                    if let Some(marker) = self.continuations.iter_mut().find(|m| m.id == marker) {
+                        marker.claimed_by = Some(tr.id);
+                    }
+                }
                 self.assignments.push((di, tr.id));
                 self.tracks.push(tr);
             }
@@ -217,7 +261,8 @@ impl Tracker {
     /// Forget tracks at their birth or last-observation retention boundary, whichever comes
     /// first. Retention is not evidence that a person left the view, so this emits no `Ended`.
     pub fn expire(&mut self, t: Instant) {
-        self.continuations.retain(|marker| marker.expires > t);
+        self.continuations
+            .retain(|marker| marker.expires > t || marker.claimed_by.is_some());
         let mut live = Vec::with_capacity(self.tracks.len());
         for track in self.tracks.drain(..) {
             let retained = t.saturating_duration_since(track.born) < RETENTION
@@ -226,33 +271,58 @@ impl Tracker {
                 live.push(track);
             } else if track.confirmed && t.saturating_duration_since(track.last_obs) < MAX_AGE {
                 self.continuations.push(Continuation {
+                    id: ContinuationId(self.next_continuation),
                     at: track.last_foot(),
                     class: track.class,
-                    expires: t + MAX_AGE,
+                    scale: track.scale(),
+                    expires: track.last_obs + MAX_AGE,
+                    claimed_by: None,
                 });
+                self.next_continuation = self.next_continuation.wrapping_add(1);
             }
         }
         self.tracks = live;
         self.assignments.clear();
     }
 
-    fn take_continuation(&mut self, det: &Det, t: Instant) -> bool {
-        let at = track::foot(det.rect);
-        let scale = (det.rect[2] - det.rect[0])
-            .max(det.rect[3] - det.rect[1])
-            .max(0.05);
-        let marker = self.continuations.iter().position(|marker| {
-            marker.class == det.class
-                && marker.expires > t
-                && (marker.at[0] - at[0]).hypot(marker.at[1] - at[1]) <= GATE * scale
-        });
-        marker.is_some_and(|index| {
-            self.continuations.remove(index);
-            true
-        })
+    fn continuation_claims(
+        &self,
+        dets: &[Det],
+        fresh: &[usize],
+        t: Instant,
+    ) -> Vec<(usize, ContinuationId)> {
+        let mut costs = Vec::new();
+        for marker in &self.continuations {
+            if marker.expires <= t || marker.claimed_by.is_some() {
+                continue;
+            }
+            for &di in fresh {
+                let det = &dets[di];
+                if marker.class != det.class {
+                    continue;
+                }
+                let at = track::foot(det.rect);
+                let cost = (marker.at[0] - at[0]).hypot(marker.at[1] - at[1]) / marker.scale;
+                if cost <= GATE {
+                    costs.push((cost, di, marker.id));
+                }
+            }
+        }
+        costs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut used_detections = Vec::new();
+        let mut used_markers = Vec::new();
+        let mut claims = Vec::new();
+        for (_, di, marker) in costs {
+            if !used_detections.contains(&di) && !used_markers.contains(&marker) {
+                used_detections.push(di);
+                used_markers.push(marker);
+                claims.push((di, marker));
+            }
+        }
+        claims
     }
 
-    /// Delay until the next track reaches its retention boundary.
+    /// Delay until the next retained track or unclaimed continuation marker expires.
     pub fn next_expiry(&self, now: Instant) -> Option<Duration> {
         self.tracks
             .iter()
@@ -262,6 +332,13 @@ impl Tracker {
                     .min(RETENTION.saturating_sub(now.saturating_duration_since(track.last_obs)))
             })
             .filter(|remaining| !remaining.is_zero())
+            .chain(
+                self.continuations
+                    .iter()
+                    .filter(|marker| marker.claimed_by.is_none())
+                    .map(|marker| marker.expires.saturating_duration_since(now))
+                    .filter(|remaining| !remaining.is_zero()),
+            )
             .min()
     }
 
