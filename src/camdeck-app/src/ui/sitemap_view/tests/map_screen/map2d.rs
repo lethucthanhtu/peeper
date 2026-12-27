@@ -268,6 +268,23 @@ fn prediction_off_is_visible_and_its_info_popover_returns_focus_after_escape() {
     rig.harness.get_by_label(map2d::title());
 }
 
+#[test]
+fn the_area_chips_stay_while_the_prediction_is_on() {
+    let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]);
+    make_area(&mut state, "Yard", &[0, 1]);
+    state.settings.detection.story_tracking = true;
+    for on in [true, false] {
+        state.settings.map.prediction = on;
+        let rig = rig(state.clone());
+        assert_eq!(
+            rig.harness.query_by_label(predict::off()).is_none(),
+            on,
+            "the switch drives the layer"
+        );
+        rig.harness.get_by_label(&map2d::zone_chip("Yard", 2));
+    }
+}
+
 /// The texts painted on the last frame, each with its colour.
 pub(super) fn painted(rig: &super::Rig) -> Vec<(String, eframe::egui::Color32)> {
     let shapes = &rig.harness.output().shapes;

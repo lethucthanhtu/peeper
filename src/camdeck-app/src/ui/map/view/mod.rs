@@ -87,7 +87,7 @@ pub(crate) fn show(
     }
     msgs.extend(sitemap_view::auto_scan::tell(state, tiles, site_mem));
     // The area chips belong to a built map; a re-scan shows its progress or its banner instead.
-    if map.has_map() && !matches!(prediction, Some(crate::story::PredictionState::On(_))) {
+    if map.has_map() {
         zone_strip::show(ui, state, site_mem);
     }
     zone_bar::show(ui, state, &mut site_mem.zone, &mut msgs);
