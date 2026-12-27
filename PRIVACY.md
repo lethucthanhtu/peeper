@@ -53,19 +53,20 @@ sent anywhere for detection.
 
 #### Learned paths
 
-Story tracking is off until you turn it on in Settings. While it is off, Peeper keeps no tracks or
-stories and learns no paths. While it is on:
+Story tracking is on when you install Peeper for the first time. An update does not change your
+setting, so it stays off if it was off before. You can turn it on or off in Settings. While it is
+off, Peeper keeps no tracks or stories and learns no paths. While it is on:
 
 - **What it uses:** the boxes that local detection on this PC draws around people, vehicles and
   animals. From them Peeper follows each one through a camera's view (a track) and notes when one
   leaves a view and may have shown up on another camera (a story).
 - **What stays in memory:** tracks and stories. Peeper never writes them to disk. It drops each
-  one after about 10 minutes at most while its camera is being analysed. When a camera is no longer
-  analysed, its last ones can stay in memory until it is analysed again. Turning story tracking
-  off or closing Peeper drops them all.
-- **Clothing colours:** not used by default. If `story_appearance` is turned on in `config.toml`,
-  Peeper also compares the colours of people to tell them apart, on live video and in the pictures
-  it takes to build the 2D map. The colours come from the whole box around a person, so skin, hair
+  one after about 10 minutes at most, also when its camera is no longer analysed. Turning story
+  tracking off or closing Peeper drops them all.
+- **Clothing colours:** used when you install Peeper for the first time; an update does not turn
+  this on. While `story_appearance` is on in `config.toml`, Peeper also compares the colours of
+  people to tell them apart, on live video and in the pictures it takes to build the 2D map. To
+  stop this, remove `story_appearance` from `config.toml` or turn story tracking off. The colours come from the whole box around a person, so skin, hair
   and some of the background are in them. They stay in memory only.
 - **What predictions use:** the prediction layer on the Map shows two things. For a person in view,
   it uses the live point where their feet touch the ground, their speed, the frame size of the
