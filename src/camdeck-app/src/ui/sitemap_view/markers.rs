@@ -14,6 +14,7 @@ use camdeck_sitemap::{CameraKey, ViewKey};
 
 use super::canvas::{self, Frame};
 use super::iso::Place;
+use super::prediction;
 use super::{ViewState, badge, mark, place_label, turn_range, words};
 use crate::i18n::map::{map2d_canvas as say, map2d_sweep};
 use crate::i18n::{self, Key as Text};
@@ -108,7 +109,13 @@ impl Ctx<'_> {
 
 /// The canvas: the ground plane and, on top of it, the blind spots and the
 /// cameras; the zoom stack at its top right; the legend, the caption and the scale under it.
-pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
+pub fn canvas(
+    ui: &mut egui::Ui,
+    cx: &Ctx,
+    mem: &mut ViewState,
+    stories: &Site,
+    prediction_state: &crate::story::PredictionState,
+) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let (whole, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
     let ranges = turn_range::ranges(cx);
@@ -130,6 +137,7 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             ui.set_clip_rect(rect.intersect(ui.clip_rect()));
             let painter = ui.painter_at(rect);
             canvas::paint(&painter, &frame, cx.site, &ranges, cone, stories);
+            prediction::paint(&painter, &frame, prediction_state);
             let to_screen = |p| frame.to_screen(p);
             let selected = mem.zone.as_ref().map(ZoneEdit::area_id);
             let picked = zones::draw(ui, cx.zones, to_screen, selected);
@@ -149,6 +157,9 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             for chip in &named {
                 labels.reserve(chip.rect);
             }
+            prediction::chips(&painter, &frame, prediction_state, cx, |camera| {
+                cx.name(camera)
+            });
             for chip in &named {
                 let mut pills = vec![label::Pill::name(&chip.name, chip.ink)];
                 pills.extend(label::confidence(chip.level));

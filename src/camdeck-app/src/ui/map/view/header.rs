@@ -8,6 +8,7 @@ use super::router::MapState;
 use super::toolbar;
 use crate::i18n::map::map2d;
 use crate::state::{AppState, Msg};
+use crate::story::PredictionState;
 use crate::ui::map::sketch::{self, Map2dState};
 use crate::ui::theme::{self, size, space, text};
 
@@ -25,6 +26,7 @@ pub(super) fn show(
     state: &AppState,
     map: MapState,
     mem: &mut Map2dState,
+    prediction: Option<&PredictionState>,
     msgs: &mut Vec<Msg>,
 ) {
     let pal = theme::palette();
@@ -50,7 +52,7 @@ pub(super) fn show(
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = space::SM;
                             sketch::actions(ui, mem, msgs);
-                            toolbar::show(ui, state, map, msgs);
+                            toolbar::show(ui, state, map, prediction, msgs);
                         });
                     });
                 }

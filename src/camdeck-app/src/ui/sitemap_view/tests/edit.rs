@@ -178,7 +178,14 @@ fn side_pane_takes_input(mut state: AppState) -> [bool; 2] {
                 places: &places,
                 ptz: &ptz,
             };
-            pane_side::show(ui, &cx, &mut mem, &empty_site(), &mut Vec::new());
+            pane_side::show(
+                ui,
+                &cx,
+                &mut mem,
+                &empty_site(),
+                &crate::story::PredictionState::Off,
+                &mut Vec::new(),
+            );
         });
     [
         harness.get_by_role_and_label(Role::ComboBox, PICKER),

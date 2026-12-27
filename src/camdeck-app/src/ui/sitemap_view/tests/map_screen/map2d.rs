@@ -7,6 +7,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use super::super::{effects, key, state_with};
 use super::{built_at, make_area, rig};
 use crate::i18n::map::map2d;
+use crate::i18n::map::predict;
+use crate::i18n::map::predict_view;
 use crate::i18n::{self, Key, Lang};
 use crate::sitemap::SitemapMsg;
 use crate::state::{AppState, Msg};
@@ -212,6 +214,58 @@ fn an_area_chip_paints_its_name_and_a_muted_count_apart() {
     assert_eq!(ink("Yard"), Some(pal.text), "{words:?}");
     assert_eq!(ink(&i18n::areas_camera_count(2)), Some(pal.text_muted));
     assert_eq!(ink(&map2d::zone_chip("Yard", 2)), None, "no joined text");
+}
+
+#[test]
+fn prediction_switch_is_named_and_sends_the_saved_config_change() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    let switch = rig
+        .harness
+        .get_by_role_and_label(Role::Switch, predict_view::switch());
+    assert_eq!(
+        switch.accesskit_node().toggled(),
+        Some(eframe::egui::accesskit::Toggled::True)
+    );
+    switch.click();
+    rig.harness.run();
+    let sent = rig.sent();
+    assert!(
+        sent.iter()
+            .any(|message| message.contains("prediction: false")),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn prediction_off_is_visible_and_its_info_popover_returns_focus_after_escape() {
+    let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]);
+    state.settings.detection.story_tracking = true;
+    state.settings.map.prediction = false;
+    let mut rig = rig(state);
+    rig.harness.get_by_label(predict::off());
+
+    let info = rig
+        .harness
+        .get_by_role_and_label(Role::Button, predict_view::about());
+    info.click();
+    rig.harness.run();
+    rig.harness.get_by_label(predict_view::panel_body());
+
+    rig.harness.key_press(eframe::egui::Key::Escape);
+    rig.harness.run();
+    assert!(
+        rig.harness
+            .query_by_label(predict_view::panel_body())
+            .is_none(),
+        "Escape closes only the prediction popover"
+    );
+    assert!(
+        rig.harness
+            .get_by_role_and_label(Role::Button, predict_view::about())
+            .is_focused(),
+        "Escape returns focus to the info button"
+    );
+    rig.harness.get_by_label(map2d::title());
 }
 
 /// The texts painted on the last frame, each with its colour.

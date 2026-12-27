@@ -19,8 +19,10 @@ use crate::i18n::map::badge::{self as badge_say, Word};
 use crate::i18n::map::{map2d_cards, map2d_why};
 use crate::i18n::{self, Key};
 use crate::state::Msg;
+use crate::story::PredictionState;
 use crate::story::site::Site;
 use crate::ui::map::view::cards::{card, failed, low, summary, why};
+use crate::ui::sitemap_view::prediction;
 use crate::ui::story_card;
 use crate::ui::theme::space;
 
@@ -30,6 +32,7 @@ pub(super) fn show(
     cx: &markers::Ctx<'_>,
     mem: &mut ViewState,
     stories: &Site,
+    prediction_state: &PredictionState,
     msgs: &mut Vec<Msg>,
 ) {
     egui::ScrollArea::vertical()
@@ -52,13 +55,20 @@ pub(super) fn show(
             });
             why_card(ui, cx, mem);
             facts::card(ui, cx, mem, msgs);
-            tray::show(ui, cx, mem);
+            tray::show(ui, cx, mem, prediction_state);
             if !failed {
                 card(ui, |ui| super::result::show(ui, cx.state, msgs));
             }
             if !cx.unplaced.is_empty() {
                 card(ui, |ui| {
                     crate::ui::map::side::show(ui, cx.state, cx.unplaced, None, msgs);
+                });
+            }
+            if matches!(prediction_state, PredictionState::Off) {
+                card(ui, |ui| prediction::status(ui, prediction_state));
+            } else if prediction::has_panel_entries(prediction_state) {
+                card(ui, |ui| {
+                    prediction::panel_entries(ui, prediction_state, |camera| cx.name(camera))
                 });
             }
             card(ui, |ui| edit::blind_spots(ui, cx, mem, msgs));

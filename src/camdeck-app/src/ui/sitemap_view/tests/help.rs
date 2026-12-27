@@ -76,7 +76,14 @@ pub(super) fn side_pane(state: &Rc<RefCell<AppState>>, mut mem: ViewState) -> Ri
                 places: &places,
                 ptz: &ptz,
             };
-            pane_side::show(ui, &cx, &mut mem, &empty_site(), &mut out.borrow_mut());
+            pane_side::show(
+                ui,
+                &cx,
+                &mut mem,
+                &empty_site(),
+                &crate::story::PredictionState::Off,
+                &mut out.borrow_mut(),
+            );
         });
     harness.run();
     Rig { harness, msgs }

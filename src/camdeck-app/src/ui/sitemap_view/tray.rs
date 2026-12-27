@@ -7,7 +7,8 @@ use eframe::egui;
 use camdeck_sitemap::ViewKey;
 
 use super::markers::Ctx;
-use super::{ViewState, badge};
+use super::{ViewState, badge, prediction};
+use crate::story::PredictionState;
 
 /// The cameras in the tray, in map order, each with the line it shows ("name: reason").
 pub fn entries(cx: &Ctx) -> Vec<(ViewKey, String)> {
@@ -26,9 +27,20 @@ pub fn entries(cx: &Ctx) -> Vec<(ViewKey, String)> {
 
 /// The tray card: nothing when every camera is on the map. One focusable row per camera; Enter or
 /// a click opens its card.
-pub fn show(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState) {
+pub fn show(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, prediction_state: &PredictionState) {
     let entries = entries(cx);
-    let lines: Vec<String> = entries.iter().map(|(_, line)| line.clone()).collect();
+    let lines: Vec<String> = entries
+        .iter()
+        .map(|(view, line)| {
+            let labels =
+                prediction::tray_labels(prediction_state, &view.camera, |camera| cx.name(camera));
+            if labels.is_empty() {
+                line.clone()
+            } else {
+                format!("{line}\n{}", labels.join("\n"))
+            }
+        })
+        .collect();
     if let Some(i) = crate::ui::map::view::cards::tray::show(ui, &lines) {
         mem.selected = Some(entries[i].0.clone());
         ui.ctx().request_repaint();

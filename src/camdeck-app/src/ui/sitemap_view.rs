@@ -23,7 +23,7 @@
 //! - `iso` has the inside-or-outside guess of each camera, read from the map as shown.
 
 use std::collections::{BTreeSet, HashMap};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 
@@ -52,6 +52,9 @@ mod pane_side;
 mod panels;
 mod place;
 mod place_label;
+mod prediction;
+pub(crate) use prediction::drawn_at as prediction_drawn_at;
+pub(crate) use prediction::switch as prediction_switch;
 pub(crate) mod result;
 pub(crate) mod sweep;
 mod tray;
@@ -222,6 +225,26 @@ fn live_cameras(state: &AppState) -> BTreeSet<CameraKey> {
 /// The built map with its zones and its side panel. While a scan or a build runs, the saved map
 /// stays, for viewing only, beside the progress. With no map yet: the progress, or [`prebuild`].
 pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
+    let prediction = state
+        .sitemap
+        .site
+        .as_ref()
+        .map(|site| {
+            crate::story::Hub::default().prediction(state, Instant::now(), |camera| {
+                badge::drawn_at(site, camera).is_some()
+            })
+        })
+        .unwrap_or(crate::story::PredictionState::Off);
+    show_with_prediction(ui, state, mem, stories, &prediction)
+}
+
+pub(crate) fn show_with_prediction(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    mem: &mut ViewState,
+    stories: &Site,
+    prediction: &crate::story::PredictionState,
+) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let kept = state.sitemap.site.is_some();
     if state
@@ -256,6 +279,13 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
         }
         return prebuild(ui, state, mem);
     };
+    if matches!(
+        prediction,
+        crate::story::PredictionState::On(model)
+            if !model.paths.is_empty() || !model.stories.is_empty()
+    ) {
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+    }
     let scanning = state.sitemap.is_scanning();
     if !state.sitemap.editable() && mem.number_edit.is_some() {
         mem.end_number_edit(ui.ctx());
@@ -289,7 +319,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
         ui,
         |ui| {
             let mem = &mut mem.borrow_mut();
-            canvas_msgs = pane_canvas::show(ui, &cx, mem, stories);
+            canvas_msgs = pane_canvas::show(ui, &cx, mem, stories, prediction);
             place::show(ui, &cx, mem, &mut canvas_msgs);
         },
         |ui| {
@@ -297,7 +327,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
             if scanning {
                 crate::ui::map::view::cards::scanning::side(ui, state, mem, &mut side_msgs);
             } else {
-                pane_side::show(ui, &cx, mem, stories, &mut side_msgs);
+                pane_side::show(ui, &cx, mem, stories, prediction, &mut side_msgs);
             }
         },
     );

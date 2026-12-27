@@ -60,7 +60,23 @@ pub(crate) fn show(
         return msgs;
     }
     let map = router::choose(Facts::read(state).with_correct(&site_mem.correct));
-    header::show(ui, state, map, sketch_mem, &mut msgs);
+    // The prediction model is deliberately built once for this visible Map frame. Both the
+    // toolbar popover and the site canvas receive this same value.
+    let keeps = matches!(map, MapState::Scanning | MapState::Failed);
+    let over_map = map.has_map() || (keeps && state.sitemap.site.is_some());
+    let hub = grid.detect.story();
+    let prediction = state
+        .sitemap
+        .site
+        .as_ref()
+        .filter(|_| over_map)
+        .map(|site| {
+            hub.prediction(state, std::time::Instant::now(), |camera| {
+                sitemap_view::prediction_drawn_at(site, camera).is_some()
+            })
+        });
+
+    header::show(ui, state, map, sketch_mem, prediction.as_ref(), &mut msgs);
     if header::has_tools(map) {
         sketch::below(ui, state, found, sketch_mem, &mut msgs);
     }
@@ -70,19 +86,16 @@ pub(crate) fn show(
         return msgs;
     }
     msgs.extend(sitemap_view::auto_scan::tell(state, tiles, site_mem));
-    // A running or failed re-scan keeps the saved map on screen, so it counts as a map here.
-    let keeps = matches!(map, MapState::Scanning | MapState::Failed);
-    let over_map = map.has_map() || (keeps && state.sitemap.site.is_some());
     // The area chips belong to a built map; a re-scan shows its progress or its banner instead.
-    if map.has_map() {
+    if map.has_map() && !matches!(prediction, Some(crate::story::PredictionState::On(_))) {
         zone_strip::show(ui, state, site_mem);
     }
     zone_bar::show(ui, state, &mut site_mem.zone, &mut msgs);
-    let hub = grid.detect.story();
     let stories = hub.site(|key| crate::story::site::camera_name(state, key));
-    if over_map {
-        // seam: replaced by lane B/C
-        msgs.extend(sitemap_view::show(ui, state, site_mem, &stories));
+    if let Some(prediction) = prediction.as_ref() {
+        msgs.extend(sitemap_view::show_with_prediction(
+            ui, state, site_mem, &stories, prediction,
+        ));
         return msgs;
     }
     match map {
