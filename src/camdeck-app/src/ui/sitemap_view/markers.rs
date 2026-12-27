@@ -157,9 +157,14 @@ pub fn canvas(
             for chip in &named {
                 labels.reserve(chip.rect);
             }
-            prediction::chips(&painter, &frame, prediction_state, cx, |camera| {
+            let no_room = prediction::chips(&painter, &frame, prediction_state, cx, |camera| {
                 cx.name(camera)
             });
+            if mem.prediction_no_room != no_room {
+                // The toolbar lists these and is drawn before the canvas.
+                mem.prediction_no_room = no_room;
+                ui.ctx().request_repaint();
+            }
             for chip in &named {
                 let mut pills = vec![label::Pill::name(&chip.name, chip.ink)];
                 pills.extend(label::confidence(chip.level));

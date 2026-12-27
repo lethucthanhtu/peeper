@@ -53,7 +53,9 @@ mod panels;
 mod place;
 mod place_label;
 mod prediction;
+pub(crate) use prediction::ChipKey;
 pub(crate) use prediction::drawn_at as prediction_drawn_at;
+pub(crate) use prediction::off_canvas as prediction_off_canvas;
 pub(crate) use prediction::switch as prediction_switch;
 pub(crate) mod result;
 pub(crate) mod sweep;
@@ -111,6 +113,8 @@ pub struct ViewState {
     iso: iso::IsoState,
     /// The inside-or-outside correction: its popover and its Undo toast.
     pub(crate) correct: crate::ui::map::view::popover::Correct,
+    /// The prediction chips the canvas had no room for when it last drew.
+    pub(crate) prediction_no_room: Vec<ChipKey>,
 }
 
 impl ViewState {

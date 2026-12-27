@@ -266,6 +266,28 @@ fn prediction_off_is_visible_and_its_info_popover_returns_focus_after_escape() {
         "Escape returns focus to the info button"
     );
     rig.harness.get_by_label(map2d::title());
+    let sent = rig.sent();
+    assert!(!sent.iter().any(|m| m.contains("CloseMap")), "{sent:?}");
+}
+
+#[test]
+fn a_second_click_on_the_info_button_closes_its_popover_and_keeps_the_focus() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    for open in [true, false, true] {
+        let info = rig
+            .harness
+            .get_by_role_and_label(Role::Button, predict_view::about());
+        info.click();
+        rig.harness.run();
+        let body = rig.harness.query_by_label(predict_view::panel_body());
+        assert_eq!(body.is_some(), open);
+        if !open {
+            let info = rig
+                .harness
+                .get_by_role_and_label(Role::Button, predict_view::about());
+            assert!(info.is_focused(), "closing returns the focus to the button");
+        }
+    }
 }
 
 #[test]

@@ -1,12 +1,25 @@
 //! Drawing for the ephemeral prediction layer on the 2D Map (ADR-0078 S2).
 
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
+use eframe::egui::{self, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
 
 use crate::i18n::map::{predict, predict_view};
-use crate::story::{Assessment, Geometry, PredictionState, Target};
+use crate::story::{Assessment, Geometry, Prediction, PredictionState, StoryPrediction, Target};
 use crate::ui::theme;
 
 use super::canvas::Frame;
+
+/// The space kept free around the point of a camera.
+const CAMERA_BOX: f32 = 26.0;
+/// From the point a chip belongs to to the chip: just clear of a camera at that same point.
+const CHIP_GAP: f32 = CAMERA_BOX / 2.0 + 1.0;
+const CHIP_PAD: f32 = 6.0;
+
+/// Names one chip from frame to frame.
+pub(crate) type ChipKey = (camdeck_sitemap::story::StoryId, Target);
+
+fn chip_key(story: &StoryPrediction, chip: &crate::story::Chip) -> ChipKey {
+    (story.id, chip.target.clone())
+}
 
 /// Whether the saved map actually draws this camera. Prediction placement deliberately follows
 /// the map marker, rather than the live pose state.
@@ -114,39 +127,49 @@ fn arrow_head(painter: &egui::Painter, from: Pos2, to: Pos2, colour: Color32) {
     painter.line_segment([to, to - dir * 8.0 - side * 4.0], Stroke::new(2.0, colour));
 }
 
-/// Paints a compact, non-interactive chip at its map anchor.
+/// Paints a compact, non-interactive chip at its map anchor. Returns the chips that belong on the
+/// canvas and found no free room there.
 pub(super) fn chips(
     painter: &egui::Painter,
     frame: &Frame,
     state: &PredictionState,
     cx: &super::markers::Ctx<'_>,
     names: impl Fn(&camdeck_sitemap::CameraKey) -> String,
-) {
+) -> Vec<ChipKey> {
     let PredictionState::On(model) = state else {
-        return;
+        return Vec::new();
     };
+    let mut no_room = Vec::new();
     let clip = painter.clip_rect();
     let mut occupied: Vec<Rect> = cx
         .site
         .cameras
         .keys()
         .filter_map(|view| {
-            super::badge::drawn_at(cx.site, &view.camera)
-                .map(|point| Rect::from_center_size(frame.to_screen(point), Vec2::splat(26.0)))
+            super::badge::drawn_at(cx.site, &view.camera).map(|point| {
+                Rect::from_center_size(frame.to_screen(point), Vec2::splat(CAMERA_BOX))
+            })
         })
         .filter(|rect| rect.intersects(clip))
         .collect();
     for story in &model.stories {
         for chip in &story.chips {
+            if matches!(chip.geometry, Geometry::Tray { .. } | Geometry::None) {
+                continue;
+            }
             let Some(anchor) = anchor(&chip.geometry, frame, cx.site) else {
+                no_room.push(chip_key(story, chip));
                 continue;
             };
             let text = chip_text(chip, &names);
             if let Some(rect) = paint_chip(painter, clip, anchor, &text, &occupied) {
                 occupied.push(rect);
+            } else {
+                no_room.push(chip_key(story, chip));
             }
         }
     }
+    no_room
 }
 
 fn paint_chip(
@@ -162,12 +185,12 @@ fn paint_chip(
         theme::palette().text,
         (clip.width() - 24.0).clamp(1.0, 220.0),
     );
-    let size = galley.size() + Vec2::splat(12.0);
+    let size = galley.size() + Vec2::splat(2.0 * CHIP_PAD);
     let candidates = [
-        anchor + Vec2::new(8.0, -size.y - 8.0),
-        anchor + Vec2::new(-size.x - 8.0, -size.y - 8.0),
-        anchor + Vec2::new(8.0, 8.0),
-        anchor + Vec2::new(-size.x - 8.0, 8.0),
+        anchor + Vec2::new(CHIP_GAP, -size.y - CHIP_GAP),
+        anchor + Vec2::new(-size.x - CHIP_GAP, -size.y - CHIP_GAP),
+        anchor + Vec2::new(CHIP_GAP, CHIP_GAP),
+        anchor + Vec2::new(-size.x - CHIP_GAP, CHIP_GAP),
     ];
     let rect = candidates.into_iter().find_map(|min| {
         let rect = Rect::from_min_size(min, size);
@@ -186,11 +209,9 @@ fn paint_chip(
         Stroke::new(1.0, theme::palette().border_strong),
         egui::StrokeKind::Inside,
     );
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        text,
-        FontId::proportional(11.0),
+    painter.galley(
+        rect.min + Vec2::splat(CHIP_PAD),
+        galley,
         theme::palette().text,
     );
     Some(rect)
@@ -290,6 +311,24 @@ pub(super) fn panel_entries(
             }
         }
     }
+}
+
+/// The words of every chip the canvas does not show: those with no position on the map, and those
+/// in `no_room`. A chip in the tray is not listed, as it shows there beside its camera.
+pub(crate) fn off_canvas(
+    model: &Prediction,
+    no_room: &[ChipKey],
+    names: impl Fn(&camdeck_sitemap::CameraKey) -> String,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for story in &model.stories {
+        for chip in &story.chips {
+            if matches!(chip.geometry, Geometry::None) || no_room.contains(&chip_key(story, chip)) {
+                out.push(chip_text(chip, &names));
+            }
+        }
+    }
+    out
 }
 
 /// Text appended to the matching camera in the tray, never floated on a made-up map location.

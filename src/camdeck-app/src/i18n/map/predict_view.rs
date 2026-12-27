@@ -57,13 +57,13 @@ pub fn counts_continue_in(lang: Lang) -> &'static str {
     }
 }
 
-pub fn no_map_position() -> &'static str {
-    no_map_position_in(current())
+pub fn not_drawn() -> &'static str {
+    not_drawn_in(current())
 }
 
-pub fn no_map_position_in(lang: Lang) -> &'static str {
+pub fn not_drawn_in(lang: Lang) -> &'static str {
     match lang {
-        Lang::En => "Some possible destinations have no position on this map.",
-        Lang::Vi => "Một số điểm đến có thể chưa có vị trí trên bản đồ này.",
+        Lang::En => "Not drawn on the map (no position there, or no room):",
+        Lang::Vi => "Không vẽ trên bản đồ (chưa có vị trí hoặc không đủ chỗ):",
     }
 }

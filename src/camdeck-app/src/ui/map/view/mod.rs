@@ -13,6 +13,7 @@ pub(crate) mod frame;
 mod header;
 pub(crate) mod pill;
 pub(crate) mod popover;
+mod prediction_info;
 pub(crate) mod router;
 pub(crate) mod summary_list;
 pub(crate) mod toast;
@@ -76,7 +77,11 @@ pub(crate) fn show(
             })
         });
 
-    header::show(ui, state, map, sketch_mem, prediction.as_ref(), &mut msgs);
+    let shown = prediction.as_ref().map(|state| prediction_info::Shown {
+        state,
+        no_room: &site_mem.prediction_no_room,
+    });
+    header::show(ui, state, map, sketch_mem, shown, &mut msgs);
     if header::has_tools(map) {
         sketch::below(ui, state, found, sketch_mem, &mut msgs);
     }

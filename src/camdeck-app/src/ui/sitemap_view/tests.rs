@@ -42,6 +42,7 @@ mod map_screen;
 mod measure;
 mod mount;
 mod place;
+mod predicted;
 mod rearm;
 mod result;
 mod sweep;
