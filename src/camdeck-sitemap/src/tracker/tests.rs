@@ -15,6 +15,10 @@ fn det(foot: [f32; 2]) -> Det {
     }
 }
 
+fn det_of(class: Class, foot: [f32; 2]) -> Det {
+    Det { class, ..det(foot) }
+}
+
 fn sized_det(foot: [f32; 2], scale: f32) -> Det {
     let w = scale.min(0.8);
     Det {
@@ -267,43 +271,48 @@ fn continuously_observed_track_is_forgotten_without_an_exit_at_birth_retention()
 #[test]
 fn retention_rebirth_is_marked_only_for_a_nearby_continuation() {
     let t0 = Instant::now();
-    let mut tr = Tracker::new();
-    tr.update(&[det([0.2, 0.5])], at(t0, 0));
-    tr.update(&[det([0.2, 0.5])], at(t0, 1));
-    tr.update(
-        &[det([0.2, 0.5])],
-        t0 + RETENTION - Duration::from_millis(250),
-    );
-    tr.update(&[det([0.2, 0.5])], t0 + RETENTION);
-    let events = tr.update(
-        &[det([0.2, 0.5])],
-        t0 + RETENTION + Duration::from_millis(250),
-    );
+    let confirm = |tr: &mut Tracker, d: Det, at: Instant| {
+        assert!(tr.update(&[d], at).is_empty());
+        tr.update(&[d], at + Duration::from_millis(250))
+    };
+
+    let mut nearby = retention_marker(t0);
     assert!(matches!(
-        events.as_slice(),
+        confirm(&mut nearby, det([0.2, 0.5]), t0 + RETENTION).as_slice(),
         [TrackEvent::Started {
             retention_continuation: true,
             ..
         }]
     ));
 
-    let mut tr = Tracker::new();
-    tr.update(&[det([0.2, 0.5])], t0);
-    tr.update(&[det([0.2, 0.5])], at(t0, 1));
-    tr.update(
-        &[det([0.2, 0.5])],
-        t0 + RETENTION - Duration::from_millis(250),
-    );
-    tr.update(
-        &[det([0.2, 0.5])],
-        t0 + RETENTION + MAX_AGE + Duration::from_secs(1),
-    );
-    let events = tr.update(
-        &[det([0.2, 0.5])],
-        t0 + RETENTION + MAX_AGE + Duration::from_secs(1) + Duration::from_millis(250),
-    );
+    let mut distant = retention_marker(t0);
     assert!(matches!(
-        events.as_slice(),
+        confirm(&mut distant, det([0.8, 0.5]), t0 + RETENTION).as_slice(),
+        [TrackEvent::Started {
+            retention_continuation: false,
+            ..
+        }]
+    ));
+
+    let mut wrong_class = retention_marker(t0);
+    assert!(matches!(
+        confirm(
+            &mut wrong_class,
+            det_of(Class::Vehicle, [0.2, 0.5]),
+            t0 + RETENTION
+        )
+        .as_slice(),
+        [TrackEvent::Started {
+            retention_continuation: false,
+            ..
+        }]
+    ));
+
+    let mut expired = retention_marker(t0);
+    let after_marker = t0 + RETENTION + MAX_AGE;
+    expired.expire(after_marker);
+    assert!(matches!(
+        confirm(&mut expired, det([0.2, 0.5]), after_marker).as_slice(),
         [TrackEvent::Started {
             retention_continuation: false,
             ..
