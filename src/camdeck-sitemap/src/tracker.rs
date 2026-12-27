@@ -206,13 +206,11 @@ impl Tracker {
                 retention_continuation,
             });
         }
-        let mut released = Vec::new();
         self.tracks.retain(|tr| {
             if tr.misses == 0 {
                 return true;
             }
             if !tr.confirmed {
-                released.extend(tr.continuation);
                 return false; // a ghost seen once never reaches the zone learner
             }
             if t.saturating_duration_since(tr.last_obs) <= MAX_AGE {
@@ -227,13 +225,7 @@ impl Tracker {
             });
             false
         });
-        if !released.is_empty() {
-            for marker in &mut self.continuations {
-                if released.contains(&marker.id) {
-                    marker.claimed_by = None;
-                }
-            }
-        }
+        self.reconcile_continuations(t);
 
         // Unmatched confident detections start new tracks.
         let fresh: Vec<usize> = dets
@@ -264,8 +256,6 @@ impl Tracker {
     /// Forget tracks at their birth or last-observation retention boundary, whichever comes
     /// first. Retention is not evidence that a person left the view, so this emits no `Ended`.
     pub fn expire(&mut self, t: Instant) {
-        self.continuations
-            .retain(|marker| marker.expires > t || marker.claimed_by.is_some());
         let mut live = Vec::with_capacity(self.tracks.len());
         for track in self.tracks.drain(..) {
             let retained = t.saturating_duration_since(track.born) < RETENTION
@@ -285,7 +275,26 @@ impl Tracker {
             }
         }
         self.tracks = live;
+        self.reconcile_continuations(t);
         self.assignments.clear();
+    }
+
+    fn reconcile_continuations(&mut self, t: Instant) {
+        for marker in &mut self.continuations {
+            if !Self::continuation_claim_is_live(&self.tracks, marker) {
+                marker.claimed_by = None;
+            }
+        }
+        self.continuations
+            .retain(|marker| marker.expires > t || marker.claimed_by.is_some());
+    }
+
+    fn continuation_claim_is_live(tracks: &[Track], marker: &Continuation) -> bool {
+        marker.claimed_by.is_some_and(|claimer| {
+            tracks.iter().any(|track| {
+                track.id == claimer && track.continuation.is_some_and(|id| id == marker.id)
+            })
+        })
     }
 
     fn continuation_claims(

@@ -354,6 +354,39 @@ fn continuation_marker_expires_from_the_last_observation() {
 }
 
 #[test]
+fn expire_drops_an_expired_marker_when_its_tentative_claimer_is_removed() {
+    let t0 = Instant::now();
+    let mut tr = retention_marker(t0);
+    let claimed_at = t0 + RETENTION;
+    assert!(tr.update(&[det([0.2, 0.5])], claimed_at).is_empty());
+    assert_eq!(tr.continuations.len(), 1, "the tentative track claims the marker");
+
+    tr.expire(claimed_at + RETENTION);
+
+    assert!(
+        tr.continuations.is_empty(),
+        "a marker whose tentative claimer expired follows its own expiry"
+    );
+}
+
+#[test]
+fn expire_dropping_a_tentative_claimer_leaves_no_marker_wakeup() {
+    let t0 = Instant::now();
+    let mut tr = retention_marker(t0);
+    let claimed_at = t0 + RETENTION;
+    assert!(tr.update(&[det([0.2, 0.5])], claimed_at).is_empty());
+    let expired_at = claimed_at + RETENTION;
+
+    tr.expire(expired_at);
+
+    assert_eq!(
+        tr.next_expiry(expired_at),
+        None,
+        "the removed claim cannot keep an expired marker out of the expiry schedule"
+    );
+}
+
+#[test]
 fn continuation_marker_uses_the_cut_tracks_scale() {
     let t0 = Instant::now();
     let mut tr = Tracker::new();
