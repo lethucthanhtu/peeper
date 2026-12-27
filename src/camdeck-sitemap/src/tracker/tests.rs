@@ -408,7 +408,10 @@ fn expire_dropping_a_tentative_claimer_restores_marker_wakeup() {
         Some(Duration::from_millis(2500)),
         "the marker's own expiry remains scheduled after its tentative claimer is removed"
     );
-    assert!(tr.update(&[det([0.2, 0.5])], dropped_at + Duration::from_millis(250)).is_empty());
+    assert!(
+        tr.update(&[det([0.2, 0.5])], dropped_at + Duration::from_millis(250))
+            .is_empty()
+    );
     assert!(
         tr.continuations[0].claimed_by.is_some(),
         "a new track at the same place can reclaim the released marker"
