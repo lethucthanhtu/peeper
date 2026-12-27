@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use camdeck_geo::synth::SynthDetection;
+use camdeck_sitemap::story::rounded_window;
 use camdeck_sitemap::{
-    CameraKey, Class, Det, Hist, StoryEngine, StoryId, StoryState, TrackEvent, TrackId,
-    TrackMotion, Tracker, View, ViewKey,
+    CameraKey, Class, Det, Hist, PairState, Story, StoryEngine, StoryId, StoryState, TrackEvent,
+    TrackId, TrackMotion, Tracker, View, ViewKey,
 };
 
 use crate::scenario::{IMAGE_PX, Scenario};
@@ -66,6 +67,8 @@ pub struct StoryRec {
     pub states: Vec<(f32, StoryState)>,
     /// The camera the story pointed at, from each time it changed on.
     pub toward: Vec<(f32, Option<usize>)>,
+    /// The selected route's unrounded p10-p90 window, from each time it changed on.
+    pub raw_windows: Vec<(f32, Option<(f32, f32)>)>,
     /// First time the story said "overdue".
     pub first_overdue: Option<f32>,
 }
@@ -82,6 +85,16 @@ impl StoryRec {
         let closed = self.states.iter().find(|(_, s)| *s == StoryState::Arrived);
         let t = closed.map_or(t, |(at, _)| t.min(*at));
         Some((self.state_before(t)?, before(&self.toward, t).flatten()))
+    }
+
+    /// The raw p10-p90 window paired with the last forecast before time `t`.
+    pub fn raw_window_before(&self, t: f32) -> Option<(f32, f32)> {
+        let closed = self
+            .states
+            .iter()
+            .find(|(_, state)| *state == StoryState::Arrived);
+        let t = closed.map_or(t, |(at, _)| t.min(*at));
+        before(&self.raw_windows, t).flatten()
     }
 }
 
@@ -265,6 +278,7 @@ impl Driver {
                         opened: t_s,
                         states: Vec::new(),
                         toward: Vec::new(),
+                        raw_windows: Vec::new(),
                         first_overdue: None,
                     });
                 }
@@ -293,11 +307,51 @@ impl Driver {
             if rec.toward.last().is_none_or(|(_, c)| *c != toward) {
                 rec.toward.push((t_s, toward));
             }
+            let raw_window = raw_window(&self.engine, &story);
+            if let StoryState::Expected { window_s } = story.state {
+                // `raw_window` picks the route again: stop if it is not the one the app shows.
+                assert_eq!(
+                    raw_window.map(rounded_window),
+                    Some(window_s),
+                    "the unrounded window is not the one the story shows"
+                );
+            }
+            if rec
+                .raw_windows
+                .last()
+                .is_none_or(|(_, previous)| *previous != raw_window)
+            {
+                rec.raw_windows.push((t_s, raw_window));
+            }
             if story.state == StoryState::Overdue && rec.first_overdue.is_none() {
                 rec.first_overdue = Some(t_s);
             }
         }
     }
+}
+
+/// The unrounded window of the route selected as the story's `toward` camera.
+fn raw_window(engine: &StoryEngine, story: &Story) -> Option<(f32, f32)> {
+    let exit = engine.exit_zone(story.id)?;
+    let toward = story.toward.as_ref()?;
+    engine
+        .transit()
+        .routes_from(exit)
+        .into_iter()
+        .filter_map(|(zone, state)| match state {
+            PairState::Ready {
+                window_s, share, ..
+            } if engine
+                .zones()
+                .view_of(zone)
+                .is_some_and(|view| view.camera == *toward) =>
+            {
+                Some((zone, share, window_s))
+            }
+            PairState::Ready { .. } | PairState::Learning { .. } => None,
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
+        .map(|(_, _, window)| window)
 }
 
 /// The detection as the tracker takes it: normalised corners.
@@ -366,6 +420,7 @@ pub fn one_transit(toward: Option<usize>, at: f32) -> Run {
             opened: 0.0,
             states: vec![(0.0, state)],
             toward: vec![(0.0, toward)],
+            raw_windows: toward.map_or_else(Vec::new, |_| vec![(0.0, Some((5.0, 15.0)))]),
             first_overdue: None,
         }],
         ..Run::default()

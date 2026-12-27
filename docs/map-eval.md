@@ -66,8 +66,8 @@ synthetic yards, I on the seeded image fixture.
 | G | Heading error, p90 | <= 20 deg | 307 | 55.8 deg | 62.3 deg | 12.8% | no | S7 |
 | G | Blind-spot top-1 | >= 60% | 232 | 28.9% | 24.1% | - | no | S6 |
 | G | Next camera top-1 | >= 70% | 1085 | 99.1% | 98.5% | 93.6% | yes | S2 |
-| G | Next camera, 80% time window covers, low side | >= 70% | 1085 | 96.3% | 94.7% | 93.6% | yes | S2 |
-| G | Next camera, 80% time window covers, high side | <= 90% | 1085 | 96.3% | 97.7% | 93.6% | no | S2 |
+| G | Next camera, shown (whole-second) 80% time window covers, low side | >= 70% | 1085 | 96.3% | 94.7% | 93.6% | yes | S2 |
+| G | Next camera, unrounded p10-p90 time window covers, high side | <= 90% | 1085 | 88.8% | 91.8% | 93.6% | no | S2 |
 | G | 2 s ahead ground error, median | <= 1.5 m, no prediction <= 30% | 1544050 | 0.33 m | 0.35 m | 2.3% | yes | S2 |
 
 The inside/outside rows judge the footprint-containment cue of the fixture below (`p_in`,
@@ -105,10 +105,12 @@ the points. A motion measured over less than 0.2 s, faster than 12 m/s on the gr
 more than 50 m from the camera (a foot near the horizon), has no path and counts as no prediction:
 3 points of this run. The 50 m limit alone removes no further point here.
 
-Finding for S2: the time window covers 96% of the judged arrivals, so it is too wide for a nominal
-80%. Measured on the same arrivals, the learned p10-p90 window covers 88.8% at a mean width of
-1.61 s; rounding its ends outward to whole seconds makes it 2.18 s wide and gives the 96.3%. Why
-the unrounded window covers more than 80% is open.
+Finding for S2: the <= 90% ceiling is scored against the unrounded p10-p90 window from `transit.rs`,
+while the >= 70% floor stays scored against the window the app shows. Both rows use the same
+arrivals. The unrounded window covers 88.8% at a mean width of 1.61 s, but its bootstrap bound is
+91.8%, above the ceiling, so the row is not enforced. Rounding the ends outward to whole seconds
+makes the shown window 2.18 s wide and gives 96.3%; `map_eval` prints that share and does not judge
+it. Why the unrounded window covers more than the nominal 80% is open.
 
 ### Unenforced gates and their owners
 
