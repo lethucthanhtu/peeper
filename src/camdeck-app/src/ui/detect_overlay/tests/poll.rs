@@ -45,6 +45,43 @@ fn first_offered_frame_has_a_story_wakeup_before_worker_submission() {
 }
 
 #[test]
+fn poll_installs_a_story_wakeup_for_later_worker_results() {
+    let _turn = crate::story::tests::serial();
+    let (mut state, id) = state_with(objects(), true);
+    state.settings.detection.story_tracking = true;
+    let mut detect = DetectUi::default();
+    let device = state.settings.detection.device_for(false);
+    detect.detector =
+        Some(Detector::spawn(file_loader(device, None)).expect("detector worker starts"));
+    detect.device = device;
+    let ctx = egui::Context::default();
+    let delays = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = std::sync::Arc::clone(&delays);
+    ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
+    detect.poll(&state, &ctx);
+    delays.lock().unwrap().clear();
+
+    detect.push_outcome_for_test(crate::detect::worker::Outcome {
+        id,
+        at: Instant::now(),
+        mode: DetectMode::Objects,
+        detections: Vec::new(),
+        preview: None,
+        scene_jump: false,
+        story: Some(crate::story::tests::feed_of(&[
+            crate::story::tests::person_at(0.2),
+        ])),
+    });
+
+    assert!(delays
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|delay| *delay <= Duration::from_millis(1)));
+    detect.shutdown();
+}
+
+#[test]
 fn poll_feeds_pending_story_at_worker_time_and_schedules_its_expiry() {
     let _turn = crate::story::tests::serial();
     let (mut state, id) = state_with(objects(), true);

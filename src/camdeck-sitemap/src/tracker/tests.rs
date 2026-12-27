@@ -437,6 +437,24 @@ fn continuation_marker_claims_the_nearest_new_detection_not_input_order() {
 }
 
 #[test]
+fn confirming_a_continuation_consumes_its_marker() {
+    let t0 = Instant::now();
+    let mut tr = retention_marker(t0);
+    let first = det([0.2, 0.5]);
+    assert!(tr.update(&[first], t0 + RETENTION).is_empty());
+    let events = tr.update(&[first], t0 + RETENTION + Duration::from_millis(250));
+
+    assert!(matches!(
+        events.as_slice(),
+        [TrackEvent::Started {
+            retention_continuation: true,
+            ..
+        }]
+    ));
+    assert!(tr.continuations.is_empty());
+}
+
+#[test]
 fn continuation_markers_claim_several_new_detections_one_to_one_by_nearest_distance() {
     let t0 = Instant::now();
     let mut tr = Tracker::new();
