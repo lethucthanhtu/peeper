@@ -272,11 +272,16 @@ pub fn gates(p: &Pooled) -> Vec<(Gate, Measure)> {
                 u.total(),
                 false,
             );
-            let shown = p.window.values.iter().sum::<f64>() / p.window.values.len().max(1) as f64;
+            let shown = match p.window.values.len() {
+                0 => "-".to_string(),
+                n => format!(
+                    "{:.1}%",
+                    p.window.values.iter().sum::<f64>() / n as f64 * 100.0
+                ),
+            };
             high.baseline = format!(
-                "{}; shown rounded window high-side coverage {:.1}% (not judged)",
-                high.baseline,
-                shown * 100.0
+                "{}; shown rounded window high-side coverage {shown} (not judged)",
+                high.baseline
             );
             (high, measure)
         },
@@ -445,6 +450,23 @@ mod tests {
             (vec![1.0], vec![1.0], vec![0.0], 0),
             "rounded-window assertion: the transit is shown as inside"
         );
+    }
+
+    #[test]
+    fn the_floor_judges_the_shown_window_and_the_ceiling_the_unrounded_one() {
+        let rows = |shown: f64, unrounded: f64| {
+            let p = Pooled {
+                window: Sample::of(vec![shown; 300], 0),
+                window_unrounded: Sample::of(vec![unrounded; 300], 0),
+                ..Pooled::default()
+            };
+            [
+                verdict(&p, "next camera window coverage, low side"),
+                verdict(&p, "next camera window coverage, high side"),
+            ]
+        };
+        assert_eq!(rows(1.0, 0.0), [Verdict::Pass, Verdict::Pass]);
+        assert_eq!(rows(0.0, 1.0), [Verdict::Fail, Verdict::Fail]);
     }
 
     #[test]

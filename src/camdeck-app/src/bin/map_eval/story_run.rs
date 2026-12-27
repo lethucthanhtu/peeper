@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use camdeck_geo::synth::SynthDetection;
+use camdeck_sitemap::story::rounded_window;
 use camdeck_sitemap::{
     CameraKey, Class, Det, Hist, PairState, Story, StoryEngine, StoryId, StoryState, TrackEvent,
     TrackId, TrackMotion, Tracker, View, ViewKey,
@@ -307,6 +308,14 @@ impl Driver {
                 rec.toward.push((t_s, toward));
             }
             let raw_window = raw_window(&self.engine, &story);
+            if let StoryState::Expected { window_s } = story.state {
+                // `raw_window` picks the route again: stop if it is not the one the app shows.
+                assert_eq!(
+                    raw_window.map(rounded_window),
+                    Some(window_s),
+                    "the unrounded window is not the one the story shows"
+                );
+            }
             if rec
                 .raw_windows
                 .last()

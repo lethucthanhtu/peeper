@@ -66,7 +66,7 @@ synthetic yards, I on the seeded image fixture.
 | G | Heading error, p90 | <= 20 deg | 307 | 55.8 deg | 62.3 deg | 12.8% | no | S7 |
 | G | Blind-spot top-1 | >= 60% | 232 | 28.9% | 24.1% | - | no | S6 |
 | G | Next camera top-1 | >= 70% | 1085 | 99.1% | 98.5% | 93.6% | yes | S2 |
-| G | Next camera, 80% time window covers, low side | >= 70% | 1085 | 96.3% | 94.7% | 93.6% | yes | S2 |
+| G | Next camera, shown (whole-second) 80% time window covers, low side | >= 70% | 1085 | 96.3% | 94.7% | 93.6% | yes | S2 |
 | G | Next camera, unrounded p10-p90 time window covers, high side | <= 90% | 1085 | 88.8% | 91.8% | 93.6% | no | S2 |
 | G | 2 s ahead ground error, median | <= 1.5 m, no prediction <= 30% | 1544050 | 0.33 m | 0.35 m | 2.3% | yes | S2 |
 
