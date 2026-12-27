@@ -73,6 +73,8 @@ pub struct Pooled {
     next: Sample,
     /// 1 for each true transit that arrived inside the story's window, else 0.
     window: Sample,
+    /// 1 for each true transit that arrived inside the unrounded p10-p90 window, else 0.
+    window_unrounded: Sample,
     /// Distance between the predicted and the true ground position 2 s ahead, metres.
     ahead: Sample,
     /// True transits no row scores, by cause.
@@ -120,19 +122,24 @@ impl Pooled {
         for (h, s) in story_metrics::eligible(run, &oracle) {
             let (story, to) = (&run.stories[s], &run.tracks[h.to]);
             let cluster = cluster_id(seed, story.cam);
+            let arrival = to.started;
             let forecast = to.started.and_then(|at| {
                 let (state, toward) = story.forecast_before(at)?;
                 Some((state, toward, at - story.opened))
             });
-            let (inside, toward) = match forecast {
+            let (inside, raw_inside, toward) = match forecast {
                 Some((StoryState::Expected { window_s: (lo, hi) }, toward, dt)) => {
-                    (dt >= lo as f32 && dt <= hi as f32, toward)
+                    let raw_inside = arrival
+                        .and_then(|at| story.raw_window_before(at))
+                        .is_some_and(|(raw_lo, raw_hi)| dt >= raw_lo && dt <= raw_hi);
+                    (dt >= lo as f32 && dt <= hi as f32, raw_inside, toward)
                 }
-                Some((StoryState::Overdue, toward, _)) => (false, toward),
-                Some((StoryState::Paused | StoryState::Ended, ..)) => (false, None),
+                Some((StoryState::Overdue, toward, _)) => (false, false, toward),
+                Some((StoryState::Paused | StoryState::Ended, ..)) => (false, false, None),
                 Some((StoryState::Learning { .. }, ..)) => {
                     self.next.abstain(cluster);
                     self.window.abstain(cluster);
+                    self.window_unrounded.abstain(cluster);
                     continue;
                 }
                 // `forecast_before` looks before the story closed, so it never answers Arrived.
@@ -143,6 +150,7 @@ impl Pooled {
             };
             self.next.add(cluster, hit(toward == Some(to.cam)), false);
             self.window.add(cluster, hit(inside), false);
+            self.window_unrounded.add(cluster, hit(raw_inside), false);
         }
     }
 
@@ -222,7 +230,7 @@ pub fn gates(p: &Pooled) -> Vec<(Gate, Measure)> {
         "prediction G: {} track points had no truth 2 s later",
         p.no_truth
     );
-    // `enforced` marks the rows that pass (the ratchet): the time window is too wide for its cap.
+    // The unrounded window misses the ceiling on its bootstrap bound, so it is not enforced.
     let row = |name, stat, goal, abstain_cap, sample: &Sample, left_out, enforced| {
         (
             Gate {
@@ -254,15 +262,24 @@ pub fn gates(p: &Pooled) -> Vec<(Gate, Measure)> {
             u.total(),
             true,
         ),
-        row(
-            "next camera window coverage, high side",
-            Stat::Mean,
-            Goal::AtMost(0.90),
-            None,
-            &p.window,
-            u.total(),
-            false,
-        ),
+        {
+            let (mut high, measure) = row(
+                "next camera window coverage, high side (unrounded)",
+                Stat::Mean,
+                Goal::AtMost(0.90),
+                None,
+                &p.window_unrounded,
+                u.total(),
+                false,
+            );
+            let shown = p.window.values.iter().sum::<f64>() / p.window.values.len().max(1) as f64;
+            high.baseline = format!(
+                "{}; shown rounded window high-side coverage {:.1}% (not judged)",
+                high.baseline,
+                shown * 100.0
+            );
+            (high, measure)
+        },
         row(
             "2 s ahead ground error, m (median)",
             Stat::Median,
@@ -372,6 +389,14 @@ mod tests {
             (learning.window.values.len(), learning.window.abstained()),
             (0, 300)
         );
+        assert_eq!(
+            (
+                learning.window_unrounded.values.len(),
+                learning.window_unrounded.abstained()
+            ),
+            (0, 300),
+            "unrounded-window assertion: learning abstains"
+        );
         // The story of `one_transit` starts to point at the camera at 0 s: not before 0 s.
         let too_late = transits(Some(1), 0.0);
         assert_eq!(
@@ -381,23 +406,59 @@ mod tests {
         assert_eq!(too_late.unscored.unanswered, 300);
     }
 
-    /// The next-camera and window scores of one transit after `change` edited its story.
-    fn scores(at: f32, change: impl Fn(&mut StoryRec)) -> (Vec<f64>, Vec<f64>, usize) {
+    /// The next-camera and both window scores after `change` edits one transit's story.
+    fn scores(at: f32, change: impl Fn(&mut StoryRec)) -> (Vec<f64>, Vec<f64>, Vec<f64>, usize) {
         let mut run = story_run::one_transit(Some(1), at);
         change(&mut run.stories[0]);
         let mut out = Pooled::default();
         out.add_transits(1, &run);
         let abstained = out.next.abstained();
-        (out.next.values, out.window.values, abstained)
+        (
+            out.next.values,
+            out.window.values,
+            out.window_unrounded.values,
+            abstained,
+        )
     }
 
     #[test]
-    fn the_window_includes_its_edges_and_an_overdue_story_missed_it() {
+    fn both_windows_include_their_edges_and_an_overdue_story_misses_both() {
         for (at, inside) in [(4.9, 0.0), (5.0, 1.0), (15.0, 1.0), (15.1, 0.0)] {
-            assert_eq!(scores(at, |_| {}), (vec![1.0], vec![inside], 0), "at {at}");
+            assert_eq!(
+                scores(at, |_| {}),
+                (vec![1.0], vec![inside], vec![inside], 0),
+                "at {at}"
+            );
         }
         let overdue = scores(12.0, |s| s.states.push((11.0, StoryState::Overdue)));
-        assert_eq!(overdue, (vec![1.0], vec![0.0], 0));
+        assert_eq!(overdue, (vec![1.0], vec![0.0], vec![0.0], 0));
+    }
+
+    #[test]
+    fn an_arrival_in_the_rounded_window_but_outside_the_raw_window_is_only_a_shown_hit() {
+        let at = 14.8;
+        let scores = scores(at, |story| {
+            story.raw_windows = vec![(0.0, Some((5.2, 14.6)))];
+        });
+        assert_eq!(
+            scores,
+            (vec![1.0], vec![1.0], vec![0.0], 0),
+            "rounded-window assertion: the transit is shown as inside"
+        );
+    }
+
+    #[test]
+    fn raw_window_edges_are_included() {
+        for at in [5.2, 14.6] {
+            let scores = scores(at, |story| {
+                story.raw_windows = vec![(0.0, Some((5.2, 14.6)))];
+            });
+            assert_eq!(
+                (scores.1, scores.2),
+                (vec![1.0], vec![1.0]),
+                "raw-window edge assertion: transit at {at}"
+            );
+        }
     }
 
     #[test]
@@ -406,20 +467,20 @@ mod tests {
             s.states.push((8.0, StoryState::Arrived));
             s.toward.push((8.0, Some(2)));
         };
-        assert_eq!(scores(10.0, close), (vec![1.0], vec![1.0], 0));
-        assert_eq!(scores(20.0, close), (vec![1.0], vec![0.0], 0));
+        assert_eq!(scores(10.0, close), (vec![1.0], vec![1.0], vec![1.0], 0));
+        assert_eq!(scores(20.0, close), (vec![1.0], vec![0.0], vec![0.0], 0));
         let wrong_camera = scores(10.0, |s| {
             s.toward = vec![(0.0, Some(2))];
             s.states.push((8.0, StoryState::Arrived));
             s.toward.push((8.0, Some(1)));
         });
-        assert_eq!(wrong_camera, (vec![0.0], vec![1.0], 0));
+        assert_eq!(wrong_camera, (vec![0.0], vec![1.0], vec![1.0], 0));
         let learning = scores(10.0, |s| {
             s.states = vec![(0.0, StoryState::Learning { k: 0, n: 20 })];
             s.toward = vec![(0.0, None)];
             close(s);
         });
-        assert_eq!(learning, (vec![], vec![], 1));
+        assert_eq!(learning, (vec![], vec![], vec![], 1));
     }
 
     #[test]
@@ -442,22 +503,26 @@ mod tests {
     #[test]
     fn a_forecast_without_a_camera_is_a_miss() {
         let nowhere = scores(10.0, |s| s.toward = vec![(0.0, None)]);
-        assert_eq!(nowhere, (vec![0.0], vec![1.0], 0));
+        assert_eq!(nowhere, (vec![0.0], vec![1.0], vec![1.0], 0));
         for state in [StoryState::Paused, StoryState::Ended] {
             let gave_up = scores(10.0, |s| {
                 s.states.push((8.0, state));
                 s.toward.push((8.0, None));
             });
-            assert_eq!(gave_up, (vec![0.0], vec![0.0], 0), "{state:?}");
+            assert_eq!(gave_up, (vec![0.0], vec![0.0], vec![0.0], 0), "{state:?}");
             // The camera it pointed at before it gave up does not count either.
             let still_pointing = scores(10.0, |s| s.states.push((8.0, state)));
-            assert_eq!(still_pointing, (vec![0.0], vec![0.0], 0), "{state:?}");
+            assert_eq!(
+                still_pointing,
+                (vec![0.0], vec![0.0], vec![0.0], 0),
+                "{state:?}"
+            );
         }
     }
 
-    /// The time window is too wide for its cap (docs/map-eval.md), so only that row may miss.
+    /// The raw-window bootstrap bound exceeds its cap (docs/map-eval.md), so that row is not enforced.
     #[test]
-    fn every_row_but_the_window_cap_is_enforced() {
+    fn every_row_except_the_window_ceiling_is_enforced() {
         let rows: Vec<(String, bool)> = gates(&Pooled::default())
             .into_iter()
             .map(|(g, _)| (g.name.to_string(), g.enforced))
@@ -465,7 +530,7 @@ mod tests {
         let expected = [
             ("next camera top-1", true),
             ("next camera window coverage, low side", true),
-            ("next camera window coverage, high side", false),
+            ("next camera window coverage, high side (unrounded)", false),
             ("2 s ahead ground error, m (median)", true),
         ];
         assert_eq!(rows, expected.map(|(name, on)| (name.to_string(), on)));
@@ -486,6 +551,7 @@ mod tests {
         let pooled = Pooled {
             next: Sample::of(vec![1.0; 30], 50),
             window: Sample::of(vec![1.0; 30], 50),
+            window_unrounded: Sample::of(vec![0.9; 30], 50),
             ahead: Sample::of(vec![0.3; 300], 100),
             unscored: Unscored {
                 no_story: 1,
@@ -504,7 +570,7 @@ mod tests {
             [
                 "judged 30 of 100 (30.0%), enforced",
                 "judged 30 of 100 (30.0%), enforced",
-                "judged 30 of 100 (30.0%), NOT enforced",
+                "judged 30 of 100 (30.0%), NOT enforced; shown rounded window high-side coverage 100.0% (not judged)",
                 "judged 300 of 600 (50.0%), enforced",
             ]
         );
