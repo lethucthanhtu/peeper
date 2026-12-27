@@ -525,14 +525,31 @@ fn two_tentative_tracks_cannot_both_claim_one_continuation_marker() {
     let t0 = Instant::now();
     let mut tr = retention_marker(t0);
     let first = det([0.21, 0.5]);
-    let second = det([0.22, 0.5]);
-    assert!(
-        tr.update(&[first, second], t0 + RETENTION).is_empty(),
-        "both candidates begin as tentative tracks"
+    let second = det([0.27, 0.5]);
+    assert!(tr.update(&[first], t0 + RETENTION).is_empty());
+    tr.tracks[0].hits = 0;
+
+    let events = tr.update(&[first, second], t0 + RETENTION + Duration::from_millis(250));
+    assert!(events.is_empty(), "both candidates remain tentative");
+    assert_eq!(tr.tracks.len(), 2);
+    assert_eq!(
+        tr.continuations
+            .iter()
+            .filter(|marker| marker.claimed_by.is_some())
+            .count(),
+        1,
+        "the later tentative track cannot claim an already-claimed marker"
     );
+    let first_id = tr.tracks[0].id;
+    assert!(tr.tracks[0].continuation.is_some());
+    assert!(
+        tr.continuations[0].claimed_by == Some(first_id),
+        "the later tentative track cannot take ownership of the claimed marker"
+    );
+
     let events = tr.update(
         &[first, second],
-        t0 + RETENTION + Duration::from_millis(250),
+        t0 + RETENTION + Duration::from_millis(500),
     );
     assert_eq!(
         events
