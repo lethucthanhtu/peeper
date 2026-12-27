@@ -8,7 +8,7 @@
 //! Everything here lives in RAM only: tracks, stories and appearance histograms are never
 //! written, logged, synced or offered to MCP, and the engine wipes them after ten minutes.
 //!
-//! Tracking is off until the `story_tracking` setting is turned on; while it is off the detection
+//! Tracking defaults off, but a fresh install turns `story_tracking` on; while it is off the detection
 //! worker collects nothing and the hub stays empty.
 
 pub mod tap;

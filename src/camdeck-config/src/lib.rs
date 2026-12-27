@@ -3,6 +3,7 @@
 
 pub mod areas;
 pub mod atomic;
+mod fresh_install;
 pub mod import;
 pub mod import_done;
 #[cfg(windows)]

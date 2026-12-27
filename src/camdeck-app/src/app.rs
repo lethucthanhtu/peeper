@@ -432,7 +432,7 @@ impl eframe::App for CamDeckApp {
         // Remove the tray icon first so it never lingers while streams/bridges shut down.
         self.tray.take();
         self.dispatch(vec![Msg::Scan(crate::state::scan::ScanEvent::Shutdown)]);
-        self.ui.grid.detect.shutdown();
+        ui::story_tick::shutdown_story(&self.engine.state, &mut self.ui.grid.detect);
         self.rt.shutdown();
     }
 }

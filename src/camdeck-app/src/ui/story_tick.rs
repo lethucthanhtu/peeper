@@ -17,6 +17,11 @@ pub(crate) fn advance_story(
     advance_hub(state, hub, ctx, now, pending);
 }
 
+pub(crate) fn shutdown_story(state: &AppState, detect: &mut crate::ui::detect_overlay::DetectUi) {
+    advance_story(state, detect, &egui::Context::default(), Instant::now());
+    detect.shutdown();
+}
+
 pub(crate) fn advance_hub(
     state: &AppState,
     hub: &mut Hub,

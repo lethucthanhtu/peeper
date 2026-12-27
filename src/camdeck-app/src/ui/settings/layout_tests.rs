@@ -30,6 +30,8 @@ struct Run {
     s: String,
     rect: Rect,
     clip: Rect,
+    lines: usize,
+    elided: bool,
 }
 
 #[derive(Default)]
@@ -46,6 +48,8 @@ fn collect(shape: &egui::Shape, clip: Rect, out: &mut Frame, card: egui::Color32
             s: t.galley.text().to_owned(),
             rect: t.galley.rect.translate(t.pos.to_vec2()),
             clip,
+            lines: t.galley.rows.len(),
+            elided: t.galley.elided,
         }),
         egui::Shape::Rect(r) => {
             if r.fill == card && r.rect.width() > 150.0 {
@@ -94,6 +98,36 @@ fn render_with(
     mode: ThemeMode,
     shortcuts: ShortcutPanel,
 ) -> Frame {
+    render_impl(s, section, width, lang, mode, shortcuts, false)
+}
+
+fn render_story_hint(
+    s: &Setup,
+    section: SettingsSection,
+    width: f32,
+    lang: Lang,
+    mode: ThemeMode,
+) -> Frame {
+    render_impl(
+        s,
+        section,
+        width,
+        lang,
+        mode,
+        ShortcutPanel::default(),
+        true,
+    )
+}
+
+fn render_impl(
+    s: &Setup,
+    section: SettingsSection,
+    width: f32,
+    lang: Lang,
+    mode: ThemeMode,
+    shortcuts: ShortcutPanel,
+    install_fonts: bool,
+) -> Frame {
     crate::i18n::set_lang(lang);
     let tokio = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -115,6 +149,9 @@ fn render_with(
         login_steps: &login_steps,
     };
     let ctx = egui::Context::default();
+    if install_fonts {
+        crate::i18n::install_fonts(&ctx);
+    }
     theme::install(&ctx);
     theme::set_mode(mode);
     ctx.set_theme(match mode {
@@ -266,6 +303,39 @@ fn the_startup_section_fits_the_narrowest_dialog() {
 #[test]
 fn the_detection_section_fits_the_narrowest_dialog() {
     check(SettingsSection::Detection, Status::Running);
+}
+
+#[test]
+fn the_story_tracking_hint_wraps_without_clipping_at_the_narrowest_dialog() {
+    let _restore = RestoreLang;
+    let s = setup(Status::Running);
+    for lang in [Lang::En, Lang::Vi] {
+        let f = render_story_hint(&s, SettingsSection::Detection, MIN_W, lang, ThemeMode::Dark);
+        let hint = crate::i18n::t(Key::SettingsStoryTrackingHint);
+        let run = f
+            .texts
+            .iter()
+            .find(|run| run.s == hint)
+            .unwrap_or_else(|| panic!("{lang:?}: story tracking hint was not painted"));
+        assert!(
+            run.lines > 1,
+            "{lang:?}: story tracking hint did not wrap ({} lines)",
+            run.lines
+        );
+        assert!(!run.elided, "{lang:?}: story tracking hint was elided");
+        assert!(
+            run.rect.top() >= run.clip.top() - EPS && run.rect.bottom() <= run.clip.bottom() + EPS,
+            "{lang:?}: story tracking hint is vertically clipped: {:?} outside {:?}",
+            run.rect,
+            run.clip
+        );
+        let layout_defects = defects(&f, MIN_W);
+        assert!(
+            layout_defects.is_empty(),
+            "{lang:?}: settings layout defects: {}",
+            layout_defects.join("\n")
+        );
+    }
 }
 
 #[test]
