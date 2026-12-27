@@ -374,19 +374,24 @@ fn expire_drops_an_expired_marker_when_its_tentative_claimer_is_removed() {
 }
 
 #[test]
-fn expire_dropping_a_tentative_claimer_leaves_no_marker_wakeup() {
+fn expire_dropping_a_tentative_claimer_restores_marker_wakeup() {
     let t0 = Instant::now();
     let mut tr = retention_marker(t0);
     let claimed_at = t0 + RETENTION;
     assert!(tr.update(&[det([0.2, 0.5])], claimed_at).is_empty());
-    let expired_at = claimed_at + RETENTION;
+    let dropped_at = claimed_at + Duration::from_millis(250);
 
-    tr.expire(expired_at);
+    assert!(tr.update(&[], dropped_at).is_empty());
 
     assert_eq!(
-        tr.next_expiry(expired_at),
-        None,
-        "the removed claim cannot keep an expired marker out of the expiry schedule"
+        tr.next_expiry(dropped_at),
+        Some(Duration::from_millis(2500)),
+        "the marker's own expiry remains scheduled after its tentative claimer is removed"
+    );
+    assert!(tr.update(&[det([0.2, 0.5])], dropped_at + Duration::from_millis(250)).is_empty());
+    assert!(
+        tr.continuations[0].claimed_by.is_some(),
+        "a new track at the same place can reclaim the released marker"
     );
 }
 
