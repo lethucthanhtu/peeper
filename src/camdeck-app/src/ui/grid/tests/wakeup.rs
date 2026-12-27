@@ -24,9 +24,7 @@ fn a_grid_frame_offer_installs_its_story_wakeup_before_submission() {
             detections: Vec::new(),
             preview: None,
             scene_jump: false,
-            story: Some(crate::story::tests::feed_of(&[
-                crate::story::tests::person_at(0.2),
-            ])),
+            story: Some(crate::story::Feed::default()),
         });
 
     assert!(

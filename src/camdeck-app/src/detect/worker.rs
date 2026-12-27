@@ -510,7 +510,6 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
         } = job;
         let mut out = lock(&shared.out);
         let story_enabled = shared.story.accepts(story_generation);
-        let story_ready = story_enabled && (story.image_px.is_some() || !story.seen.is_empty());
         if out.len() >= MAX_PENDING {
             out.remove(0);
         }
@@ -524,7 +523,7 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
             story: story_enabled.then_some(story),
         });
         drop(out);
-        if story_ready {
+        if story_enabled {
             shared.story.notify();
         }
         shared.analysed.fetch_add(1, Ordering::Relaxed);

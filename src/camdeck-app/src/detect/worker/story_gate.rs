@@ -39,12 +39,7 @@ impl StoryGate {
             *installed = Some(wakeup);
             newly_installed
         };
-        let has_story = lock(pending).iter().any(|outcome| {
-            outcome
-                .story
-                .as_ref()
-                .is_some_and(|story| story.image_px.is_some() || !story.seen.is_empty())
-        });
+        let has_story = lock(pending).iter().any(|outcome| outcome.story.is_some());
         if newly_installed && has_story {
             self.notify();
         }
@@ -121,9 +116,7 @@ mod tests {
             detections: Vec::new(),
             preview: None,
             scene_jump: false,
-            story: Some(crate::story::tests::feed_of(&[
-                crate::story::tests::person_at(0.2),
-            ])),
+            story: Some(crate::story::Feed::default()),
         }]);
         let calls = Arc::new(AtomicU64::new(0));
         let recorded = Arc::clone(&calls);

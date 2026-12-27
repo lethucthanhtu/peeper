@@ -19,10 +19,7 @@ impl Detector {
 
     #[cfg(test)]
     pub(crate) fn push_outcome_for_test(&self, outcome: Outcome) {
-        let story_ready = outcome
-            .story
-            .as_ref()
-            .is_some_and(|story| story.image_px.is_some() || !story.seen.is_empty());
+        let story_ready = outcome.story.is_some();
         super::lock(&self.shared.out).push(outcome);
         if story_ready {
             self.shared.story.notify();
