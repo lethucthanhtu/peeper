@@ -95,7 +95,14 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 state.analyzer_status.remove(&id);
             }
             state.settings.audio.set_camera(&id, cam);
-            vec![Effect::SaveConfig]
+            #[cfg(feature = "preview")]
+            {
+                vec![Effect::SaveConfig, Effect::SyncAudioAnalyzer(id)]
+            }
+            #[cfg(not(feature = "preview"))]
+            {
+                vec![Effect::SaveConfig]
+            }
         }
         Msg::SetCamerasDetection(list) => {
             let mut changed = false;

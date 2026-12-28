@@ -55,6 +55,9 @@ pub enum Effect {
     SaveLayout,
     WriteImportDone(ImportDone),
     StartTile(DeviceId),
+    /// Rebuilds one preview-only speech analyzer after its per-camera setting changes.
+    #[cfg(feature = "preview")]
+    SyncAudioAnalyzer(DeviceId),
     /// The decode mode or adapter changed: recreate the GPU device when the adapter changed and
     /// reopen the running tiles so the choice takes effect now. A tile that is recording or
     /// talking is skipped and keeps its old decoder until it stops or reopens; a session-typed

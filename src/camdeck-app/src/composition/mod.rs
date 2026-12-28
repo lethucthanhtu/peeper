@@ -30,6 +30,8 @@ use crate::ports::tile_source::TileSource;
 use crate::record_sync::device_key;
 use crate::state::{AccountOp, AppState, BannerKind, Effect, Msg, PlaybackListError, RecordEvent};
 mod alarms;
+#[cfg(feature = "preview")]
+mod audio_analyzer;
 mod bridge_backfill;
 mod bridge_login;
 mod bridge_replay;
@@ -198,6 +200,12 @@ fn spawn_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) -> bool {
         slot.clone(),
         rt.repaint.clone(),
     );
+    #[cfg(feature = "preview")]
+    handle.set_analyzer(audio_analyzer::create(
+        id.clone(),
+        state.settings.audio.camera(&id),
+        rt.notifier(),
+    ));
     if let Some(o) = upgrade {
         handle.switch_stream_to(o, chosen);
     }
@@ -554,6 +562,16 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             }
         }
         Effect::StartTile(id) => start_tile(state, rt, id),
+        #[cfg(feature = "preview")]
+        Effect::SyncAudioAnalyzer(id) => {
+            if let Some(handle) = rt.tiles.handles.get(&id) {
+                handle.set_analyzer(audio_analyzer::create(
+                    id.clone(),
+                    state.settings.audio.camera(&id),
+                    rt.notifier(),
+                ));
+            }
+        }
         Effect::StopTile(id) => rt.tiles.stop(&id),
         Effect::ApplyDecoder => rt.restart_tiles(state),
         Effect::SwitchStream(id, stream) => {
