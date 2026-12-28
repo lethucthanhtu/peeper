@@ -372,8 +372,9 @@ mod tests {
     /// Smallest and largest candidate spread over every full window, for a fixed floor.
     fn spread_range(samples: &[f32], floor_rms: f32) -> (f32, f32) {
         let threshold = 20.0 * floor_rms.log10() + Sensitivity::Normal.margin_db();
-        let levels: Vec<Option<f32>> = samples
-            .chunks_exact(FRAME_SAMPLES)
+        let (frames, _) = samples.as_chunks::<FRAME_SAMPLES>();
+        let levels: Vec<Option<f32>> = frames
+            .iter()
             .map(|frame| {
                 let power = frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32;
                 Some(10.0 * power.log10()).filter(|db| *db >= threshold)
