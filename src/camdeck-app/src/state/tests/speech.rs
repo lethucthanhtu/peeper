@@ -96,6 +96,23 @@ fn switching_off_or_removing_the_camera_forgets_its_report() {
     store(&mut st, id.clone(), SpeechStatus::Listening);
     update(&mut st, Msg::RemoveCamera(id));
     assert!(st.analyzer_status.is_empty());
+    assert!(
+        !st.settings.audio.camera(&DeviceId::lan("cam-1")).speech,
+        "removing a camera also removes its opt-in"
+    );
+}
+
+#[test]
+fn a_normalised_cooldown_does_not_restart_the_analyzer() {
+    let id = DeviceId::lan("cam-1");
+    let mut st = opted_in(&id);
+    let mut value = st.settings.audio.camera(&id);
+    value.cooldown_s = 65;
+
+    assert!(
+        update(&mut st, Msg::SetCameraAudio(id, value)).is_empty(),
+        "65 seconds normalises to the saved 60 seconds"
+    );
 }
 
 #[cfg(feature = "preview")]

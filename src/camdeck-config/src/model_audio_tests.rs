@@ -165,6 +165,21 @@ fn set_camera_drops_an_entry_that_normalises_to_the_default() {
 }
 
 #[test]
+fn removing_a_camera_forgets_its_audio_opt_in() {
+    let mut audio = AudioConfig::default();
+    audio.set_camera(
+        &cam(),
+        CameraAudio {
+            speech: true,
+            ..CameraAudio::default()
+        },
+    );
+    audio.remove_camera(&cam());
+    assert!(audio.is_default());
+    assert!(!audio.camera(&cam()).speech);
+}
+
+#[test]
 fn saved_audio_settings_survive_a_store_round_trip() {
     let tmp = tempfile::tempdir().unwrap();
     let store = ConfigStore::new(data_dir(tmp.path()));

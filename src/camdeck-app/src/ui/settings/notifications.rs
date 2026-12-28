@@ -308,9 +308,6 @@ fn kinds_section(ui: &mut egui::Ui, cfg: &mut NotificationConfig) -> bool {
         theme::settings_group(ui, |ui| {
             let mut rendered = false;
             for kind in kinds {
-                if matches!(kind, EventKind::Speech) {
-                    continue;
-                }
                 if rendered {
                     theme::settings_divider(ui);
                 }

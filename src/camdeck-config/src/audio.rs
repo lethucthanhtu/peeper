@@ -36,6 +36,11 @@ impl AudioConfig {
             self.cameras.insert(id.as_str().to_owned(), value);
         }
     }
+
+    /// Forgets every speech-analysis setting for a removed camera.
+    pub fn remove_camera(&mut self, id: &DeviceId) {
+        self.cameras.remove(id.as_str());
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -88,13 +88,15 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if !state.preview {
                 return vec![];
             }
-            if state.settings.audio.camera(&id) == cam {
+            let before = state.settings.audio.camera(&id);
+            state.settings.audio.set_camera(&id, cam);
+            let after = state.settings.audio.camera(&id);
+            if before == after {
                 return vec![];
             }
-            if !cam.speech {
+            if !after.speech {
                 state.analyzer_status.remove(&id);
             }
-            state.settings.audio.set_camera(&id, cam);
             #[cfg(feature = "preview")]
             {
                 vec![Effect::SaveConfig, Effect::SyncAudioAnalyzer(id)]

@@ -17,6 +17,8 @@ use crate::state::Msg;
 
 use super::runtime::Notifier;
 
+static ALERT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
 /// Builds the speech analyzer for one opted-in camera, or no analyzer when the switch is off.
 pub(super) fn create(
     id: DeviceId,
@@ -31,15 +33,13 @@ pub(super) fn create(
         sensitivity: sensitivity(settings.sensitivity),
         cooldown: std::time::Duration::from_secs(u64::from(settings.cooldown_s)),
     };
-    let sequence = Arc::new(AtomicU64::new(0));
     AudioAnalyzer::with_settings(analyzer_settings, move |snapshot| {
         let alert = snapshot.alert;
         notifier.send(Msg::AnalyzerSnapshot(id.clone(), snapshot));
         if alert {
-            let sequence = sequence.fetch_add(1, Ordering::Relaxed);
             notifier.send(Msg::LocalAlarm(
                 AlarmEvent {
-                    id: AlarmId::new(format!("peeper-speech-{}-{sequence}", std::process::id())),
+                    id: next_alert_id(),
                     device_id: id.clone(),
                     kind: EventKind::Speech,
                     at: SystemTime::now(),
@@ -54,6 +54,11 @@ pub(super) fn create(
         tracing::warn!(error = %error, "starting speech analyzer failed");
         None
     })
+}
+
+fn next_alert_id() -> AlarmId {
+    let sequence = ALERT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    AlarmId::new(format!("peeper-speech-{}-{sequence}", std::process::id()))
 }
 
 fn sensitivity(value: AudioSensitivity) -> Sensitivity {
@@ -147,5 +152,12 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn alert_ids_stay_unique_across_analyzer_recreates_and_cameras() {
+        let first = next_alert_id();
+        let second = next_alert_id();
+        assert_ne!(first, second);
     }
 }
