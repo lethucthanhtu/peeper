@@ -14,9 +14,11 @@ impl TileHandle {
         let _ = self.ctrl.send(Ctrl::Analyzer(analyzer));
     }
 
+    /// The analyzer the runner retains, observed through a weak reference so that reading it
+    /// never keeps one alive.
     #[cfg(all(feature = "preview", feature = "test-support"))]
     pub fn analyzer(&self) -> Option<Arc<AudioAnalyzer>> {
-        camdeck_core::sync::lock(&self.analyzer_state).clone()
+        camdeck_core::sync::lock(&self.analyzer_state).upgrade()
     }
 }
 
@@ -24,7 +26,8 @@ impl Runner {
     pub(super) fn set_analyzer(&mut self, analyzer: Option<Arc<AudioAnalyzer>>) {
         #[cfg(all(feature = "preview", feature = "test-support"))]
         {
-            *camdeck_core::sync::lock(&self.analyzer_state) = analyzer.clone();
+            *camdeck_core::sync::lock(&self.analyzer_state) =
+                analyzer.as_ref().map(Arc::downgrade).unwrap_or_default();
         }
         self.analyzer = analyzer;
         self.attach_analyzer();

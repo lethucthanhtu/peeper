@@ -228,7 +228,7 @@ impl TileRunner {
             #[cfg(feature = "preview")]
             analyzer: None,
             #[cfg(all(feature = "preview", feature = "test-support"))]
-            analyzer_state: Arc::new(Mutex::new(None)),
+            analyzer_state: Arc::default(),
         };
         let handle = TileHandle {
             ctrl: ctrl_tx,
@@ -254,7 +254,7 @@ pub struct TileHandle {
     rec: Mutex<Option<Arc<Recorder>>>,
     audio: Arc<AudioTap>,
     #[cfg(all(feature = "preview", feature = "test-support"))]
-    analyzer_state: Arc<Mutex<Option<Arc<crate::audio::AudioAnalyzer>>>>,
+    analyzer_state: Arc<Mutex<std::sync::Weak<crate::audio::AudioAnalyzer>>>,
 }
 
 impl TileHandle {
@@ -515,7 +515,7 @@ struct Runner {
     #[cfg(feature = "preview")]
     analyzer: Option<Arc<crate::audio::AudioAnalyzer>>,
     #[cfg(all(feature = "preview", feature = "test-support"))]
-    analyzer_state: Arc<Mutex<Option<Arc<crate::audio::AudioAnalyzer>>>>,
+    analyzer_state: Arc<Mutex<std::sync::Weak<crate::audio::AudioAnalyzer>>>,
 }
 
 /// Provider health as the runner acts on it.
