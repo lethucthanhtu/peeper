@@ -74,7 +74,6 @@
 930 src/camdeck-lan/src/onvif/parse.rs
 838 src/camdeck-media/src/demux.rs
 935 src/camdeck-media/src/pipe_common.rs
-1219 src/camdeck-media/src/pipeline/mod.rs
 1596 src/camdeck-media/src/recorder.rs
 2339 src/camdeck-media/src/runner.rs
 2453 src/camdeck-media/src/session.rs

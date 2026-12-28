@@ -5,9 +5,9 @@ use std::path::PathBuf;
 
 use camdeck_config::areas::{Area, MapPoint};
 use camdeck_config::model::{
-    AccentPref, AudioConfig, BridgeConfig, CameraPresetSchedule, DetectionConfig, GamepadConfig, LanguagePref,
-    ListMode, MapConfig, McpConfirmation, NotificationConfig, PresetArea, PresetViewMode,
-    SharperZoom, ShortcutsConfig, ThemePref, UpdatesConfig,
+    AccentPref, AudioConfig, BridgeConfig, CameraPresetSchedule, DetectionConfig, GamepadConfig,
+    LanguagePref, ListMode, MapConfig, McpConfirmation, NotificationConfig, PresetArea,
+    PresetViewMode, SharperZoom, ShortcutsConfig, ThemePref, UpdatesConfig,
 };
 use camdeck_core::caps::{DecodeMode, LiveQuality};
 

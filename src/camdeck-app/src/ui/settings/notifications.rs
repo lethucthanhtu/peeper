@@ -152,25 +152,35 @@ fn speech_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
         return;
     }
     ui.add_space(space::MD);
-    theme::section_heading(ui, i18n::t(Key::SettingsSpeechOptIn));
-    section_hint(ui, i18n::t(Key::SettingsSpeechHint));
+    theme::section_heading(ui, "Speech alerts");
+    section_hint(
+        ui,
+        "TV or radio can cause false alerts. Only streaming cameras are analysed.",
+    );
     theme::settings_group(ui, |ui| {
         for cam in &state.cameras {
             let mut value = state.settings.audio.camera(&cam.id);
-            let label = format!("{} · {}", cam.name, i18n::t(Key::SettingsSpeechExperimental));
-            let mut changed =
-                theme::toggle_row(ui, &label, Some(i18n::t(Key::SettingsSpeechHint)), &mut value.speech)
-                    .changed();
+            let label = format!("{} · Experimental", cam.name);
+            let mut changed = theme::toggle_row(
+                ui,
+                &label,
+                Some("TV or radio can cause false alerts. Only streaming cameras are analysed."),
+                &mut value.speech,
+            )
+            .changed();
             if value.speech {
                 theme::settings_divider(ui);
                 ui.horizontal(|ui| {
-                    ui.label(i18n::t(Key::SettingsSpeechSensitivity));
+                    ui.label("Sensitivity");
                     for (sensitivity, label) in [
                         (AudioSensitivity::High, "High"),
                         (AudioSensitivity::Normal, "Normal"),
                         (AudioSensitivity::Low, "Low"),
                     ] {
-                        if ui.selectable_label(value.sensitivity == sensitivity, label).clicked() {
+                        if ui
+                            .selectable_label(value.sensitivity == sensitivity, label)
+                            .clicked()
+                        {
                             value.sensitivity = sensitivity;
                             changed = true;
                         }
@@ -178,9 +188,13 @@ fn speech_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
                 });
                 theme::settings_divider(ui);
                 ui.horizontal(|ui| {
-                    ui.label(i18n::t(Key::SettingsSpeechCooldown));
+                    ui.label("Cooldown (seconds)");
                     changed |= ui
-                        .add(egui::DragValue::new(&mut value.cooldown_s).range(10..=600).speed(10))
+                        .add(
+                            egui::DragValue::new(&mut value.cooldown_s)
+                                .range(10..=600)
+                                .speed(10),
+                        )
                         .changed();
                 });
             }
