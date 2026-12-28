@@ -73,7 +73,7 @@ pub(crate) fn notification_kind_groups() -> [(Key, Vec<EventKind>); 4] {
         ),
         (
             Key::SettingsNotificationsGroupSound,
-            vec![K::Sound, K::BabyCry, K::Doorbell, K::DoorContact],
+            vec![K::Sound, K::Speech, K::BabyCry, K::Doorbell, K::DoorContact],
         ),
         (
             Key::SettingsNotificationsGroupSafety,
@@ -280,10 +280,15 @@ fn kinds_section(ui: &mut egui::Ui, cfg: &mut NotificationConfig) -> bool {
         );
         ui.add_space(space::XS);
         theme::settings_group(ui, |ui| {
-            for (i, kind) in kinds.iter().enumerate() {
-                if i > 0 {
+            let mut rendered = false;
+            for kind in kinds {
+                if matches!(kind, EventKind::Speech) {
+                    continue;
+                }
+                if rendered {
                     theme::settings_divider(ui);
                 }
+                rendered = true;
                 let key = kind.filter_key();
                 let mut enabled = cfg.kind_enabled(key);
                 if theme::toggle_row(
