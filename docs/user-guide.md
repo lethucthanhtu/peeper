@@ -1055,7 +1055,8 @@ detected**, **Face detected**, **Line crossing**, **Area intrusion**, **PIR alar
 detected**, **Baby crying**, **Doorbell**, **Lens blocked**, **Scene changed**, **Video
 lost**, **Door sensor**, **Emergency**, **Smoke**, **Gas leak**, **Water leak**, **Low
 battery**, **Storage error**, **Went offline**, **Back online**, **Privacy changed**,
-**Defence changed**, and **Alert** for everything else.
+**Defence changed**, **Speech detected** (experimental local speech-like audio), and **Alert**
+for everything else. Speech alerts never identify a person.
 
 ### Windows notifications
 
@@ -1076,6 +1077,8 @@ In **Settings > Notifications**:
   apply to every camera.
 - **Notify for cameras** has one switch per camera. Turn a camera off to silence it; the
   event kinds apply to the cameras left on.
+- Preview builds also show per-camera **Speech alerts** controls. They are off by default;
+  TV or radio can cause false alerts, and only an already-streaming camera can be analysed.
 
 When **Enable system notifications** is off, the options below it are dimmed and a line says
 "Turn on notifications above to change these."

@@ -4,6 +4,13 @@ Current state and next step for the project. Update this file at the end of each
 
 Last update: 2026-12-27.
 
+## Audio intelligence
+
+The preview build contains an experimental speech-analysis baseline for already-open streams.
+It is off by default and per camera. Audio is decoded in memory and no audio or text is stored.
+TV or radio can cause false alerts. Synthetic tests prove wiring only; real detection quality has
+not been measured. Privacy documentation and counsel approval remain release blockers.
+
 Audit result (2026-12-15): the Peeper account sync bug came back because the account and credential layer has no single owner and no per-item status, not because of the sync engine. The owner decided to keep the engine and rebuild that layer ([ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md)). EZVIZ device keys now sync, `bridge_account` records are added, mobile is out of scope for this wave, and LAN cameras across networks need Tailscale or a VPN.
 
 ## Critical features
