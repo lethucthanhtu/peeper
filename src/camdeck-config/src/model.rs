@@ -18,6 +18,9 @@ use crate::migrate::CURRENT;
 mod audio;
 pub use audio::{AudioConfig, AudioSensitivity, CameraAudio};
 mod map;
+#[cfg(test)]
+#[path = "model_audio_tests.rs"]
+mod model_audio_tests;
 pub use map::MapConfig;
 mod sync;
 pub use sync::{CameraAccount, ModeChoice, RecoveryMode, SyncConfig};
@@ -2516,35 +2519,5 @@ cameras = ["lan:2", "lan:3"]
             Some(&MapPoint { x: 150.0, y: 210.0 })
         );
         assert_eq!(messy.map_cameras.len(), 1);
-    }
-
-    #[test]
-    fn areas_wrong_top_level_type_does_not_corrupt_config() {
-        let c: Config =
-            toml::from_str("version = 2\nareas = \"not-a-list\"\nmap_cameras = \"not-a-table\"\n")
-                .unwrap();
-        assert!(c.areas.is_empty());
-        assert!(c.map_cameras.is_empty());
-    }
-
-    #[test]
-    fn audio_is_off_by_default_and_round_trips() {
-        let c: Config = toml::from_str("version = 2\n").unwrap();
-        assert!(c.audio.is_default());
-        let id = DeviceId::new("lan:one");
-        let mut audio = AudioConfig::default();
-        audio.set_camera(
-            &id,
-            CameraAudio {
-                speech: true,
-                sensitivity: AudioSensitivity::High,
-                cooldown_s: 120,
-            },
-        );
-        let mut c = Config::default();
-        c.audio = audio;
-        let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
-        assert_eq!(back.audio.camera(&id).cooldown_s, 120);
-        assert!(back.audio.camera(&id).speech);
     }
 }
