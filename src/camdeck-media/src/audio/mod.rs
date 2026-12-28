@@ -20,7 +20,11 @@ pub mod sink;
 #[cfg(feature = "preview")]
 pub mod vad;
 #[cfg(feature = "preview")]
-pub use self::analyzer::{AnalyzerSnapshot, AnalyzerStatus, AudioAnalyzer};
+pub use self::analyzer::{
+    AlertCounters, AnalyzerSettings, AnalyzerSnapshot, AnalyzerStatus, AudioAnalyzer,
+};
+#[cfg(feature = "preview")]
+pub use self::vad::Sensitivity;
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering::Relaxed;
