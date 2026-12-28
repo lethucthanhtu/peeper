@@ -13,10 +13,19 @@ impl TileHandle {
     pub fn set_analyzer(&self, analyzer: Option<Arc<AudioAnalyzer>>) {
         let _ = self.ctrl.send(Ctrl::Analyzer(analyzer));
     }
+
+    #[cfg(all(feature = "preview", feature = "test-support"))]
+    pub fn analyzer(&self) -> Option<Arc<AudioAnalyzer>> {
+        camdeck_core::sync::lock(&self.analyzer_state).clone()
+    }
 }
 
 impl Runner {
     pub(super) fn set_analyzer(&mut self, analyzer: Option<Arc<AudioAnalyzer>>) {
+        #[cfg(all(feature = "preview", feature = "test-support"))]
+        {
+            *camdeck_core::sync::lock(&self.analyzer_state) = analyzer.clone();
+        }
         self.analyzer = analyzer;
         self.attach_analyzer();
     }

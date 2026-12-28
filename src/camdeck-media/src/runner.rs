@@ -227,6 +227,8 @@ impl TileRunner {
             rec: None,
             #[cfg(feature = "preview")]
             analyzer: None,
+            #[cfg(all(feature = "preview", feature = "test-support"))]
+            analyzer_state: Arc::new(Mutex::new(None)),
         };
         let handle = TileHandle {
             ctrl: ctrl_tx,
@@ -235,6 +237,8 @@ impl TileRunner {
             device_snapshot,
             rec: Mutex::new(None),
             audio,
+            #[cfg(all(feature = "preview", feature = "test-support"))]
+            analyzer_state: Arc::clone(&runner.analyzer_state),
         };
         (runner, handle)
     }
@@ -249,6 +253,8 @@ pub struct TileHandle {
     /// The tile's recording, kept here too so the UI can read its state without a round trip.
     rec: Mutex<Option<Arc<Recorder>>>,
     audio: Arc<AudioTap>,
+    #[cfg(all(feature = "preview", feature = "test-support"))]
+    analyzer_state: Arc<Mutex<Option<Arc<crate::audio::AudioAnalyzer>>>>,
 }
 
 impl TileHandle {
@@ -508,6 +514,8 @@ struct Runner {
     /// The tile's audio analyzer; outlives sessions, attached to `cur` only.
     #[cfg(feature = "preview")]
     analyzer: Option<Arc<crate::audio::AudioAnalyzer>>,
+    #[cfg(all(feature = "preview", feature = "test-support"))]
+    analyzer_state: Arc<Mutex<Option<Arc<crate::audio::AudioAnalyzer>>>>,
 }
 
 /// Provider health as the runner acts on it.

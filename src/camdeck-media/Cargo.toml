@@ -23,6 +23,8 @@ unused_dependencies = "allow"
 # Developer-only speech analyzer. Production/default media builds keep its worker and decoder
 # out of the dependency graph.
 preview = []
+# Test-only read access for app wiring tests; never enabled by production builds.
+test-support = []
 # Test-only hooks that simulate device loss and decoder faults.
 fault-injection = []
 

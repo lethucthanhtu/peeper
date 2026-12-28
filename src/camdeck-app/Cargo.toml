@@ -132,6 +132,7 @@ embed-resource = "3"
 
 [dev-dependencies]
 camdeck-core = { workspace = true, features = ["test-support"] }
+camdeck-media = { workspace = true, features = ["test-support"] }
 # Test-only: FakePtzCamera and synthetic scenes for the scan controller tests, and the stitcher
 # for the live heading test.
 camdeck-pano = { workspace = true, features = ["synth", "stitch"] }

@@ -108,8 +108,18 @@ fn sensitivity(value: AudioSensitivity) -> Sensitivity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    use crate::composition::{Effect, Runtime, spawn_tile};
+    use crate::state::AppState;
+    use camdeck_config::model::{CameraConfig, Config};
+    use camdeck_config::paths::DataDir;
+    use camdeck_config::store::ConfigStore;
+    use camdeck_core::caps::DecodeMode;
+    use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+    use camdeck_lan::provider::LanProvider;
 
     #[test]
     fn maps_each_saved_preset_to_the_vad_preset() {
@@ -162,16 +172,23 @@ mod tests {
             push(if index % 2 == 0 { 0x90 } else { 0xB0 });
         }
 
-        let mut alarms = 0;
-        while let Ok(message) = rx.recv_timeout(Duration::from_secs(5)) {
+        let alarm = loop {
+            let message = rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("one speech alarm arrives");
             if let Msg::LocalAlarm(alarm, None) = message {
-                assert_eq!(alarm.device_id, camera);
-                assert_eq!(alarm.kind, EventKind::Speech);
-                alarms += 1;
-                break;
+                break alarm;
             }
+        };
+        assert_eq!(alarm.device_id, camera);
+        assert_eq!(alarm.kind, EventKind::Speech);
+        // Every packet is already analysed, so a second alarm would arrive right away.
+        while let Ok(message) = rx.recv_timeout(Duration::from_secs(1)) {
+            assert!(
+                !matches!(message, Msg::LocalAlarm(..)),
+                "no second alarm arrives inside the cooldown"
+            );
         }
-        assert_eq!(alarms, 1);
     }
 
     #[test]
@@ -196,5 +213,117 @@ mod tests {
         let first = next_alert_id();
         let second = next_alert_id();
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn spawn_tile_attaches_and_sync_effect_replaces_and_removes_analyzer() {
+        let home = tempfile::tempdir().unwrap();
+        let data_dir = DataDir::resolve(
+            Some(home.path().join("data").into()),
+            Path::new("E:/unused"),
+        );
+        let id = DeviceId::lan("audio-wiring");
+        // Closed loopback ports: the tile starts, but nothing leaves this PC.
+        let mut camera = CameraConfig::new(
+            id.clone(),
+            "Audio wiring",
+            camdeck_core::ids::ProviderId::lan(),
+            camdeck_core::ids::PresetKey::new("generic"),
+            "127.0.0.1",
+        );
+        camera.rtsp_port = 1;
+        camera.onvif_port = 1;
+        let mut config = Config {
+            camera: vec![camera],
+            ..Config::default()
+        };
+        config.audio.set_camera(
+            &id,
+            CameraAudio {
+                speech: true,
+                sensitivity: AudioSensitivity::Normal,
+                cooldown_s: 60,
+            },
+        );
+        let mut state = AppState::new(&data_dir, &config, Default::default());
+        state.settings.decode = DecodeMode::Cpu;
+
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let lan = Arc::new(LanProvider::new(store.clone(), None));
+        let mut rt = Runtime::new(
+            tokio.handle().clone(),
+            Arc::new(ConfigStore::new(data_dir)),
+            store,
+            lan,
+            home.path().join("bridges"),
+        );
+        rt.env_cpu = true;
+        rt.sync_lan(&state);
+
+        assert!(spawn_tile(&state, &mut rt, id.clone()), "tile starts");
+        let handle = rt
+            .tiles
+            .handles
+            .get(&id)
+            .cloned()
+            .expect("tile handle exists");
+        let first = wait_for_analyzer(&handle);
+        assert!(
+            first.is_some(),
+            "spawn_tile attached the configured analyzer"
+        );
+
+        state.settings.audio.set_camera(
+            &id,
+            CameraAudio {
+                speech: true,
+                sensitivity: AudioSensitivity::Low,
+                cooldown_s: 120,
+            },
+        );
+        super::super::apply(Effect::SyncAudioAnalyzer(id.clone()), &state, &mut rt);
+        camdeck_core::test_support::wait_until(
+            "analyzer replaced",
+            Duration::from_secs(5),
+            Duration::from_millis(5),
+            || {
+                handle
+                    .analyzer()
+                    .is_some_and(|candidate| !Arc::ptr_eq(first.as_ref().unwrap(), &candidate))
+            },
+        );
+        let second = handle.analyzer();
+        assert!(
+            !Arc::ptr_eq(first.as_ref().unwrap(), second.as_ref().unwrap()),
+            "settings changes replace the analyzer"
+        );
+
+        state.settings.audio.set_camera(&id, CameraAudio::default());
+        super::super::apply(Effect::SyncAudioAnalyzer(id.clone()), &state, &mut rt);
+        camdeck_core::test_support::wait_until(
+            "analyzer removed",
+            Duration::from_secs(5),
+            Duration::from_millis(5),
+            || handle.analyzer().is_none(),
+        );
+        assert!(handle.analyzer().is_none(), "speech off removes analyzer");
+
+        rt.tiles.stop(&id);
+        rt.shutdown();
+    }
+
+    fn wait_for_analyzer(handle: &TileHandle) -> Option<Arc<AudioAnalyzer>> {
+        camdeck_core::test_support::wait_until(
+            "analyzer installed",
+            Duration::from_secs(5),
+            Duration::from_millis(5),
+            || handle.analyzer().is_some(),
+        );
+        handle.analyzer()
     }
 }
