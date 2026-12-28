@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use camdeck_bridge::host::manifest::discover;
-use camdeck_bridge::host::provider::{BridgeProvider, device_key_ref};
+use camdeck_bridge::host::provider::device_key_ref;
 use camdeck_config::import_done::write_import_done;
 use camdeck_core::caps::{Capabilities, StreamId};
 use camdeck_core::error::Error;
@@ -201,12 +201,7 @@ fn spawn_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) -> bool {
         rt.repaint.clone(),
     );
     #[cfg(feature = "preview")]
-    audio_analyzer::attach(
-        &handle,
-        id.clone(),
-        state.settings.audio.camera(&id),
-        rt.notifier(),
-    );
+    audio_analyzer::attach_for_new_tile(&handle, &id, state, rt);
     if let Some(o) = upgrade {
         handle.switch_stream_to(o, chosen);
     }
@@ -226,14 +221,6 @@ fn save_config(state: &AppState, rt: &Runtime, n: &Notifier) {
         tracing::warn!(error = %e, "saving config.toml failed");
         n.banner(BannerKind::Warning, i18n::settings_save_failed());
     }
-}
-
-fn bridge(rt: &Runtime, id: &str, n: &Notifier) -> Option<Arc<BridgeProvider>> {
-    let p = rt.bridges.get(id).map(|b| b.provider.clone());
-    if p.is_none() {
-        n.banner(BannerKind::Warning, i18n::bridge_not_running(id));
-    }
-    p
 }
 
 /// A LAN camera is probed when its tile starts unless an earlier probe already detected
@@ -564,12 +551,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         }
         Effect::StartTile(id) => start_tile(state, rt, id),
         #[cfg(feature = "preview")]
-        Effect::SyncAudioAnalyzer(id) => audio_analyzer::sync(
-            &id,
-            state.settings.audio.camera(&id),
-            rt.notifier(),
-            &rt.tiles,
-        ),
+        Effect::SyncAudioAnalyzer(id) => audio_analyzer::sync_for_tile(&id, state, rt),
         Effect::StopTile(id) => rt.tiles.stop(&id),
         Effect::ApplyDecoder => rt.restart_tiles(state),
         Effect::SwitchStream(id, stream) => {
@@ -1005,7 +987,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             }
         }
         Effect::BridgeLoginStart(id) => {
-            let Some(p) = bridge(rt, &id, &n) else {
+            let Some(p) = bridge_backfill::bridge(rt, &id, &n) else {
                 return;
             };
             let maps = LoginMaps::of(rt);
@@ -1015,7 +997,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             });
         }
         Effect::BridgeLoginSubmit(id, fields) => {
-            let Some(p) = bridge(rt, &id, &n) else {
+            let Some(p) = bridge_backfill::bridge(rt, &id, &n) else {
                 return;
             };
             let Some(pending) = bridge_login::take_pending(state, rt, &id, &fields) else {
@@ -1044,7 +1026,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             }
         }
         Effect::BridgeAccount(id, account, op) => {
-            let Some(p) = bridge(rt, &id, &n) else {
+            let Some(p) = bridge_backfill::bridge(rt, &id, &n) else {
                 return;
             };
             bridge_login::on_account_op(rt, &n, &id, &account, op);

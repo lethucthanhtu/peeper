@@ -7,17 +7,20 @@
 //! once more; the state gets the list of such accounts and the UI shows a notice. No network.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
+use camdeck_bridge::host::provider::BridgeProvider;
 use camdeck_config::model::Config;
 use camdeck_config::paths::DataDir;
 use camdeck_core::secret::SecretStore;
 
 use super::Runtime;
 use super::runtime::Notifier;
+use crate::i18n;
 use crate::ports::replay::{Ledger, Stage};
 use crate::record_sync::bridge_login_store::{backfill_imou, unsynced_sign_ins};
 use crate::record_sync::status::Inventory;
-use crate::state::{AppState, Msg};
+use crate::state::{AppState, BannerKind, Msg};
 
 /// Copies what can be copied and sends the accounts still without a synced sign-in, off the UI
 /// thread. Nothing runs while the cloud is off; nothing is copied while passwords do not sync or
@@ -40,6 +43,14 @@ pub(super) fn refresh(state: &AppState, rt: &Runtime) {
         let cfg = super::records::with_disk_accounts(cfg, &loaded.value);
         check(&*store, &cfg, copy, &n);
     });
+}
+
+pub(super) fn bridge(rt: &Runtime, id: &str, notifier: &Notifier) -> Option<Arc<BridgeProvider>> {
+    let provider = rt.bridges.get(id).map(|bridge| bridge.provider.clone());
+    if provider.is_none() {
+        notifier.banner(BannerKind::Warning, i18n::bridge_not_running(id));
+    }
+    provider
 }
 
 /// `(bridge, account)` of pulled sign-ins for which the vendor asked a code: they wait for it.

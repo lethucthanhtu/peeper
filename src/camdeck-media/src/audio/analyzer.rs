@@ -12,6 +12,7 @@ use super::resample::{Resampler, map_channels};
 use super::vad::{EnergyVad, Frame, Quality, Sensitivity};
 use super::{AudioCodec, AudioPacket};
 
+mod lifecycle;
 mod policy;
 
 pub use self::policy::AlertCounters;
@@ -218,30 +219,6 @@ impl AudioAnalyzer {
 
     pub fn push(&self, packet: AudioPacket) {
         self.queue.push(packet, NO_AUDIO_TIMEOUT);
-    }
-
-    /// Starts the no-audio timer when this analyzer is attached to an open pipeline.
-    pub fn attach(&self) {
-        self.queue.attach(NO_AUDIO_TIMEOUT);
-    }
-
-    /// Stops the no-audio timer after the pipeline releases this analyzer.
-    pub fn detach(&self) {
-        self.queue.detach();
-    }
-
-    /// Marks a closed or replaced stream as unknown before another session can feed this analyzer.
-    pub fn gap(&self) {
-        self.queue.gap();
-    }
-
-    pub fn dropped_packets(&self) -> u64 {
-        self.queue.state().dropped
-    }
-
-    /// Counts up to the last fully processed packet.
-    pub fn counters(&self) -> AlertCounters {
-        self.queue.state().counters
     }
 }
 

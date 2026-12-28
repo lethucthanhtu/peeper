@@ -18,6 +18,7 @@ use crate::state::Msg;
 
 use super::runtime::Notifier;
 use super::tiles::Tiles;
+use super::{AppState, Runtime};
 
 static ALERT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -66,6 +67,29 @@ pub(super) fn sync(id: &DeviceId, settings: CameraAudio, notifier: Notifier, til
     if let Some(handle) = tiles.handles.get(id) {
         attach(handle, id.clone(), settings, notifier);
     }
+}
+
+pub(super) fn attach_for_new_tile(
+    handle: &TileHandle,
+    id: &DeviceId,
+    state: &AppState,
+    rt: &Runtime,
+) {
+    attach(
+        handle,
+        id.clone(),
+        state.settings.audio.camera(id),
+        rt.notifier(),
+    );
+}
+
+pub(super) fn sync_for_tile(id: &DeviceId, state: &AppState, rt: &Runtime) {
+    sync(
+        id,
+        state.settings.audio.camera(id),
+        rt.notifier(),
+        &rt.tiles,
+    );
 }
 
 fn next_alert_id() -> AlarmId {
