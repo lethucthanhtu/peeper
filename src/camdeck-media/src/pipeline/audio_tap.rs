@@ -33,15 +33,15 @@ impl Shared {
 
     #[cfg(feature = "preview")]
     pub(super) fn set_analyzer(&self, analyzer: Option<std::sync::Arc<AudioAnalyzer>>) {
+        if let Some(analyzer) = &analyzer {
+            analyzer.attach();
+        }
         let old = {
             let mut current = lock(&self.analyzer);
             std::mem::replace(&mut *current, analyzer.clone())
         };
         if let Some(old) = old {
             old.detach();
-        }
-        if let Some(analyzer) = analyzer {
-            analyzer.attach();
         }
     }
 

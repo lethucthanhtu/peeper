@@ -87,6 +87,7 @@ struct QueueState {
     packets: VecDeque<AudioPacket>,
     gap_at: Option<Instant>,
     no_audio_at: Option<Instant>,
+    attached: bool,
     dropped: u64,
     counters: AlertCounters,
     closed: bool,
@@ -147,6 +148,7 @@ impl Queue {
     fn attach(&self, timeout: Duration) {
         let mut state = self.state();
         if !state.closed {
+            state.attached = true;
             state.no_audio_at = Some(Instant::now() + timeout);
             self.wake.notify_one();
         }
@@ -154,7 +156,22 @@ impl Queue {
 
     fn detach(&self) {
         let mut state = self.state();
+        state.attached = false;
         state.no_audio_at = None;
+        self.wake.notify_one();
+    }
+
+    fn push(&self, packet: AudioPacket, timeout: Duration) {
+        let mut state = self.state();
+        if !state.attached {
+            return;
+        }
+        if state.packets.len() == QUEUE_DEPTH {
+            state.packets.pop_front();
+            state.dropped += 1;
+        }
+        state.packets.push_back(packet);
+        state.no_audio_at = Some(Instant::now() + timeout);
         self.wake.notify_one();
     }
 
@@ -200,17 +217,7 @@ impl AudioAnalyzer {
     }
 
     pub fn push(&self, packet: AudioPacket) {
-        let mut state = self.queue.state();
-        if state.no_audio_at.is_none() {
-            return;
-        }
-        if state.packets.len() == QUEUE_DEPTH {
-            state.packets.pop_front();
-            state.dropped += 1;
-        }
-        state.packets.push_back(packet);
-        state.no_audio_at = Some(Instant::now() + NO_AUDIO_TIMEOUT);
-        self.queue.wake.notify_one();
+        self.queue.push(packet, NO_AUDIO_TIMEOUT);
     }
 
     /// Starts the no-audio timer when this analyzer is attached to an open pipeline.
@@ -375,6 +382,8 @@ impl Worker {
     }
 
     fn no_audio(&mut self, now: Instant, publish: &dyn Fn(AnalyzerSnapshot)) {
+        self.awaiting_packet_after_gap = true;
+        self.reset_after_gap(false);
         self.publish(
             AnalyzerSnapshot {
                 status: AnalyzerStatus::NoAudio,
@@ -600,20 +609,12 @@ mod tests {
 
     #[test]
     fn no_audio_is_reported_after_the_timeout_and_a_packet_recovers() {
-        let mut bench = Bench::new(AnalyzerSettings::default());
         let queue = Queue::default();
         queue.attach(Duration::from_millis(1));
         thread::sleep(Duration::from_millis(2));
         assert!(matches!(queue.next(), Next::TimedOut));
-        let out = RefCell::new(Vec::new());
-        bench.now += NO_AUDIO_TIMEOUT;
-        bench.worker.no_audio(bench.now, &|snapshot| {
-            out.borrow_mut().push(snapshot);
-        });
-        let no_audio = out.into_inner();
-        assert_eq!(no_audio[0].status, AnalyzerStatus::NoAudio);
-        let recovered = bench.process(&mulaw(QUIET, 160), 0);
-        assert_eq!(recovered[0].status, AnalyzerStatus::Listening);
+        queue.push(mulaw(QUIET, 160), Duration::from_millis(1));
+        assert!(matches!(queue.next(), Next::Packet(_, 0)));
     }
 
     #[test]
@@ -639,6 +640,21 @@ mod tests {
             queue.wake.notify_one();
         }
         assert!(matches!(rx.recv_timeout(TIMEOUT), Ok(Next::Closed)));
+    }
+
+    #[test]
+    fn no_audio_marks_the_next_packet_as_an_unknown_gap() {
+        let mut bench = Bench::new(AnalyzerSettings::default());
+        bench.play(&[QUIET], 110);
+        let out = RefCell::new(Vec::new());
+        bench.now += NO_AUDIO_TIMEOUT;
+        bench.worker.no_audio(bench.now, &|snapshot| {
+            out.borrow_mut().push(snapshot);
+        });
+        assert_eq!(out.into_inner()[0].status, AnalyzerStatus::NoAudio);
+        let recovered = bench.process(&mulaw(QUIET, 160), 0);
+        assert_eq!(recovered[0].status, AnalyzerStatus::Listening);
+        assert!(recovered[0].snr_margin_db.is_some());
     }
 
     #[test]
