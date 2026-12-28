@@ -14,8 +14,10 @@ fn audio_is_off_by_default_and_round_trips() {
             cooldown_s: 120,
         },
     );
-    let mut c = Config::default();
-    c.audio = audio;
+    let c = Config {
+        audio,
+        ..Config::default()
+    };
     let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
     assert_eq!(back.audio.camera(&id).cooldown_s, 120);
     assert!(back.audio.camera(&id).speech);
