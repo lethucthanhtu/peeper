@@ -28,6 +28,8 @@ use camdeck_core::traits::{ProviderEvent, ProviderHealth, Snapshot, SourceOpener
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior};
 
+#[cfg(feature = "preview")]
+use crate::audio::AudioAnalyzer;
 use crate::audio::AudioTap;
 use crate::device_manager::{DeviceManager, GpuStatus, HOUSEKEEPING_INTERVAL};
 use crate::path::{CpuReason, DecodePath, DecoderInfo, Retry, TileView};
@@ -83,6 +85,9 @@ enum Ctrl {
     Snapshot(oneshot::Sender<Result<JpegRx, Error>>),
     /// Start (`Some`) or stop (`None`) recording the live stream.
     Record(Option<Arc<Recorder>>),
+    /// Install (`Some`) or remove (`None`) the tile's audio analyzer.
+    #[cfg(feature = "preview")]
+    Analyzer(Option<Arc<AudioAnalyzer>>),
 }
 
 /// Starts tile runners.
@@ -231,6 +236,8 @@ impl TileRunner {
             deferred: VecDeque::new(),
             polls: 0,
             rec: None,
+            #[cfg(feature = "preview")]
+            analyzer: None,
         };
         let handle = TileHandle {
             ctrl: ctrl_tx,
@@ -361,6 +368,14 @@ impl TileHandle {
         }
         let _ = self.ctrl.send(Ctrl::Record(Some(Arc::clone(&r))));
         Ok(r)
+    }
+
+    /// Installs an analyzer for the tile's camera audio, replacing the previous one; `None`
+    /// removes it. The tile keeps it across reconnects and stream switches, fed by the playing
+    /// stream only, and releases it when it closes.
+    #[cfg(feature = "preview")]
+    pub fn set_analyzer(&self, analyzer: Option<Arc<AudioAnalyzer>>) {
+        let _ = self.ctrl.send(Ctrl::Analyzer(analyzer));
     }
 
     /// Stops the recording, if any; the file is finished in the background and
@@ -509,6 +524,9 @@ struct Runner {
     polls: u64,
     /// The tile's recording; attached to the live pipeline while the tile is live.
     rec: Option<Arc<Recorder>>,
+    /// The tile's audio analyzer; outlives sessions, attached to `cur` only.
+    #[cfg(feature = "preview")]
+    analyzer: Option<Arc<AudioAnalyzer>>,
 }
 
 /// Provider health as the runner acts on it.
@@ -810,6 +828,20 @@ impl Runner {
                 }
                 self.sync_record();
             }
+            #[cfg(feature = "preview")]
+            Ctrl::Analyzer(analyzer) => {
+                self.analyzer = analyzer;
+                self.attach_analyzer();
+            }
+        }
+    }
+
+    /// Puts the retained analyzer on the playing pipeline. A pending one gets it only when it
+    /// swaps in, so two streams never feed it at once; closing a pipeline detaches it.
+    #[cfg(feature = "preview")]
+    fn attach_analyzer(&self) {
+        if let Some(s) = &self.cur {
+            s.pipe.set_analyzer(self.analyzer.clone());
         }
     }
 
@@ -1064,6 +1096,8 @@ impl Runner {
         }
         self.arm_expiry(p.s.expires_at);
         self.cur = Some(p.s);
+        #[cfg(feature = "preview")]
+        self.attach_analyzer();
     }
 
     fn on_gpu(&mut self, status: GpuStatus) {
@@ -1200,6 +1234,8 @@ impl Runner {
                     Ok(s) => {
                         self.arm_expiry(s.expires_at);
                         self.cur = Some(s);
+                        #[cfg(feature = "preview")]
+                        self.attach_analyzer();
                         self.queue.push_back(Event::OpenOk);
                     }
                     Err(ev) => self.queue.extend(ev),
@@ -1447,6 +1483,8 @@ mod tests {
 
     use super::*;
 
+    #[cfg(feature = "preview")]
+    mod analyzer;
     mod hold;
     mod listed;
 
