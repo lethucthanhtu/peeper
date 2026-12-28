@@ -590,6 +590,16 @@ mod tests {
     }
 
     #[test]
+    fn speech_is_stored_and_filtered_apart_from_sound_and_person() {
+        assert_eq!(EventKind::Speech.as_str(), "speech");
+        assert_eq!(EventKind::Speech.filter_key(), "speech");
+        for other in [EventKind::Sound, EventKind::Person] {
+            assert_ne!(EventKind::Speech.as_str(), other.as_str());
+            assert_ne!(EventKind::Speech.filter_key(), other.filter_key());
+        }
+    }
+
+    #[test]
     fn stream_id_serde_is_a_plain_string() {
         assert_eq!(
             serde_json::to_string(&StreamId::Other("ch3".into())).unwrap(),

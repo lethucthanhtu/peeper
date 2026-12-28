@@ -7,6 +7,10 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke};
 
 use super::theme::{self, Palette, radius, size};
 
+mod event_kinds;
+
+pub use event_kinds::event_kind_icon;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Grid(u8),
@@ -149,38 +153,8 @@ pub enum Icon {
     Table,
     /// Three stacked layers: every provider at once (the rail's "All cameras").
     Stack,
-}
-
-/// The icon for an event kind, shared by toasts, the notification centre and settings.
-pub fn event_kind_icon(kind: &camdeck_core::caps::EventKind) -> Icon {
-    use camdeck_core::caps::EventKind as K;
-    match kind {
-        K::Motion => Icon::Motion,
-        K::Person => Icon::Person,
-        K::Vehicle => Icon::Car,
-        K::Pet => Icon::Paw,
-        K::Face => Icon::Face,
-        K::LineCrossing => Icon::LineCross,
-        K::Intrusion => Icon::Region,
-        K::Pir => Icon::Pir,
-        K::Sound | K::Speech => Icon::Speaker,
-        K::BabyCry => Icon::Baby,
-        K::Doorbell => Icon::Doorbell,
-        K::Tamper => Icon::Tamper,
-        K::SceneChange => Icon::Camera,
-        K::VideoLoss => Icon::Video,
-        K::DoorContact => Icon::Door,
-        K::Emergency => Icon::Siren,
-        K::Smoke | K::Gas => Icon::Flame,
-        K::WaterLeak => Icon::Drop,
-        K::LowBattery => Icon::Battery,
-        K::Storage => Icon::SdCard,
-        K::Offline => Icon::CloudOff,
-        K::Online => Icon::Link,
-        K::Privacy => Icon::EyeOff,
-        K::Defence => Icon::Shield,
-        K::Other(_) => Icon::Warning,
-    }
+    /// Speech bubble with two lines of text: speech heard.
+    Speech,
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
@@ -948,6 +922,18 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
             line(&[(8.0, 1.5), (14.5, 5.0), (8.0, 8.5), (1.5, 5.0), (8.0, 1.5)]);
             line(&[(1.5, 8.0), (8.0, 11.5), (14.5, 8.0)]);
             line(&[(1.5, 11.0), (8.0, 14.5), (14.5, 11.0)]);
+        }
+        Icon::Speech => {
+            line(&[(8.0, 11.0), (14.0, 11.0), (14.0, 2.5), (2.0, 2.5)]);
+            line(&[
+                (2.0, 2.5),
+                (2.0, 11.0),
+                (4.5, 11.0),
+                (4.5, 14.0),
+                (8.0, 11.0),
+            ]);
+            line(&[(5.0, 5.5), (11.0, 5.5)]);
+            line(&[(5.0, 8.0), (9.0, 8.0)]);
         }
     }
 }

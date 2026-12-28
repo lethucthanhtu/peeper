@@ -8,6 +8,7 @@ mod words;
 mod access;
 mod en;
 mod errors;
+mod event_kinds;
 mod format;
 pub mod map;
 pub mod notify;
@@ -28,6 +29,7 @@ pub use errors::{
     ptz_preset_delete_failed, ptz_preset_rename_failed, ptz_preset_save_failed, recording_failed,
     snapshot_failed, startup_failed, update_failed, update_failed_details, update_installed,
 };
+pub use event_kinds::{event_kind_desc, event_kind_label, event_kind_raw_code};
 pub use format::{
     alarm_day_heading, date_text, decimal, format_clock_hhmm, format_datetime_at,
     format_local_datetime, localize_decimal, month_text, number,
@@ -1900,80 +1902,6 @@ pub fn captcha_refresh() -> &'static str {
 
 pub fn captcha_unreadable() -> &'static str {
     t(Key::CaptchaUnreadable)
-}
-
-pub fn event_kind_label(kind: &camdeck_core::caps::EventKind) -> &'static str {
-    use camdeck_core::caps::EventKind as K;
-    match kind {
-        K::Motion => t(Key::EventKindMotion),
-        K::Person => t(Key::EventKindPerson),
-        K::Vehicle => t(Key::EventKindVehicle),
-        K::Pet => t(Key::EventKindPet),
-        K::Face => t(Key::EventKindFace),
-        K::LineCrossing => t(Key::EventKindLineCrossing),
-        K::Intrusion => t(Key::EventKindIntrusion),
-        K::Pir => t(Key::EventKindPir),
-        K::Sound | K::Speech => t(Key::EventKindSound),
-        K::BabyCry => t(Key::EventKindBabyCry),
-        K::Doorbell => t(Key::EventKindDoorbell),
-        K::Tamper => t(Key::EventKindTamper),
-        K::SceneChange => t(Key::EventKindSceneChange),
-        K::VideoLoss => t(Key::EventKindVideoLoss),
-        K::DoorContact => t(Key::EventKindDoorContact),
-        K::Emergency => t(Key::EventKindEmergency),
-        K::Smoke => t(Key::EventKindSmoke),
-        K::Gas => t(Key::EventKindGas),
-        K::WaterLeak => t(Key::EventKindWaterLeak),
-        K::LowBattery => t(Key::EventKindLowBattery),
-        K::Storage => t(Key::EventKindStorage),
-        K::Offline => t(Key::EventKindOffline),
-        K::Online => t(Key::EventKindOnline),
-        K::Privacy => t(Key::EventKindPrivacy),
-        K::Defence => t(Key::EventKindDefence),
-        K::Other(s) if s.as_ref() == crate::preset_schedule::EVENT_KIND => {
-            t(Key::PresetScheduleTitle)
-        }
-        K::Other(s) if s.as_ref() == crate::area_sync::EVENT_KIND => t(Key::AreaPresetSyncTitle),
-        K::Other(_) => t(Key::EventKindOther),
-    }
-}
-
-/// One line that says when an event kind fires, for the notification settings.
-pub fn event_kind_desc(kind: &camdeck_core::caps::EventKind) -> &'static str {
-    use camdeck_core::caps::EventKind as K;
-    t(match kind {
-        K::Motion => Key::EventDescMotion,
-        K::Person => Key::EventDescPerson,
-        K::Vehicle => Key::EventDescVehicle,
-        K::Pet => Key::EventDescPet,
-        K::Face => Key::EventDescFace,
-        K::LineCrossing => Key::EventDescLineCrossing,
-        K::Intrusion => Key::EventDescIntrusion,
-        K::Pir => Key::EventDescPir,
-        K::Sound | K::Speech => Key::EventDescSound,
-        K::BabyCry => Key::EventDescBabyCry,
-        K::Doorbell => Key::EventDescDoorbell,
-        K::Tamper => Key::EventDescTamper,
-        K::SceneChange => Key::EventDescSceneChange,
-        K::VideoLoss => Key::EventDescVideoLoss,
-        K::DoorContact => Key::EventDescDoorContact,
-        K::Emergency => Key::EventDescEmergency,
-        K::Smoke => Key::EventDescSmoke,
-        K::Gas => Key::EventDescGas,
-        K::WaterLeak => Key::EventDescWaterLeak,
-        K::LowBattery => Key::EventDescLowBattery,
-        K::Storage => Key::EventDescStorage,
-        K::Offline => Key::EventDescOffline,
-        K::Online => Key::EventDescOnline,
-        K::Privacy => Key::EventDescPrivacy,
-        K::Defence => Key::EventDescDefence,
-        K::Other(_) => Key::EventDescOther,
-    })
-}
-
-/// The tooltip for an alarm kind the app does not know: the vendor's raw code.
-pub fn event_kind_raw_code(code: &str) -> String {
-    fmt1(current(), Key::EventKindRawCode, "{code}", code)
 }
 
 pub fn format_relative_time(then: std::time::SystemTime) -> String {
