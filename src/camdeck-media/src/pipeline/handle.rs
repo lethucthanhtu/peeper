@@ -7,9 +7,7 @@ use camdeck_core::error::Error;
 use camdeck_core::frame::FrameSlot;
 use tokio::sync::oneshot;
 
-use super::{
-    AudioAnalyzer, AudioTap, Ctrl, DemuxStats, PipelineHandle, Recorder, Shared, pack, pack_crop,
-};
+use super::{AudioAnalyzer, AudioTap, Ctrl, DemuxStats, PipelineHandle, Recorder, pack, pack_crop};
 use camdeck_core::frame::CropRect;
 
 impl PipelineHandle {
