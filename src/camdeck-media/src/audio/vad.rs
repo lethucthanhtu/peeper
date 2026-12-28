@@ -138,7 +138,7 @@ mod tests {
         let mut vad = EnergyVad::default();
         let out = vad.push(&frames(0.001, FLOOR_WARMUP_FRAMES + 1));
         assert_eq!(out[0].quality, Quality::Unknown);
-        assert_eq!(out.last().expect("frame").speech, false);
+        assert!(!out.last().expect("frame").speech);
     }
 
     #[test]

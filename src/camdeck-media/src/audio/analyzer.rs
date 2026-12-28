@@ -58,7 +58,9 @@ pub struct AudioAnalyzer {
 }
 
 impl AudioAnalyzer {
-    pub fn new(on_snapshot: impl Fn(AnalyzerSnapshot) + Send + Sync + 'static) -> Arc<Self> {
+    pub fn new(
+        on_snapshot: impl Fn(AnalyzerSnapshot) + Send + Sync + 'static,
+    ) -> Result<Arc<Self>, String> {
         let queue = Arc::new(Queue {
             packets: Mutex::new(VecDeque::with_capacity(8)),
             wake: Condvar::new(),
@@ -70,11 +72,11 @@ impl AudioAnalyzer {
         let worker = thread::Builder::new()
             .name("peeper-audio-analyzer".into())
             .spawn(move || run(worker_queue, callback))
-            .expect("audio analyzer thread");
-        Arc::new(Self {
+            .map_err(|error| format!("audio analyzer thread: {error}"))?;
+        Ok(Arc::new(Self {
             queue,
             worker: Mutex::new(Some(worker)),
-        })
+        }))
     }
 
     pub fn push(&self, packet: AudioPacket) {
@@ -170,7 +172,8 @@ mod tests {
         let (tx, _rx) = mpsc::channel();
         let analyzer = AudioAnalyzer::new(move |snapshot| {
             let _ = tx.send(snapshot);
-        });
+        })
+        .expect("test analyzer");
         for n in 0..10 {
             analyzer.push(AudioPacket {
                 codec: AudioCodec::Mulaw,

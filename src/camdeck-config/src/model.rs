@@ -137,19 +137,11 @@ impl Default for Config {
 
 /// `[audio]`: the S2 speech alert settings. Later audio-intelligence fields do not belong here
 /// until their slices ship.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioConfig {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub cameras: BTreeMap<String, CameraAudio>,
-}
-
-impl Default for AudioConfig {
-    fn default() -> Self {
-        Self {
-            cameras: BTreeMap::new(),
-        }
-    }
 }
 
 impl AudioConfig {
