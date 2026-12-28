@@ -1055,8 +1055,7 @@ detected**, **Face detected**, **Line crossing**, **Area intrusion**, **PIR alar
 detected**, **Baby crying**, **Doorbell**, **Lens blocked**, **Scene changed**, **Video
 lost**, **Door sensor**, **Emergency**, **Smoke**, **Gas leak**, **Water leak**, **Low
 battery**, **Storage error**, **Went offline**, **Back online**, **Privacy changed**,
-**Defence changed**, **Speech detected** (experimental local speech-like audio), and **Alert**
-for everything else. Speech alerts never identify a person.
+**Defence changed**, and **Alert** for everything else.
 
 ### Windows notifications
 
@@ -1077,8 +1076,19 @@ In **Settings > Notifications**:
   apply to every camera.
 - **Notify for cameras** has one switch per camera. Turn a camera off to silence it; the
   event kinds apply to the cameras left on.
-- Preview builds also show per-camera **Speech alerts** controls. They are off by default;
-  TV or radio can cause false alerts, and only an already-streaming camera can be analysed.
+- **Speech alerts** (Experimental) appears only in preview builds, not in normal releases. It has
+  one switch per camera, and every switch is off until you turn it on. A camera that is on also
+  shows **Sensitivity** (**High**, **Normal** or **Low**) and **Cooldown (seconds)**, from 10 to
+  600.
+  - **It gives no alerts yet.** Peeper saves your choice, but the part that listens for speech is
+    not connected to these switches.
+  - That part is made to work on this PC, and only on a camera whose stream is already open. It
+    does not open a stream to listen.
+  - It compares sound level with the background noise. It does not know who speaks or what is
+    said, and TV, radio or other loud sound can cause false alerts.
+  - It works on the sound in memory and saves no audio. A recording you make yourself is separate
+    and keeps its sound as usual.
+  - How well it detects speech has not been measured, so do not rely on it for safety or security.
 
 When **Enable system notifications** is off, the options below it are dimmed and a line says
 "Turn on notifications above to change these."
