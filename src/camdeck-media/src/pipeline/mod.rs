@@ -27,7 +27,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use self::decode_cpu::CpuDecoder;
 use self::decode_hw::{DeviceProbe, HwDecoder};
-use crate::audio::{AudioPacket, AudioTap};
+use crate::audio::{AudioAnalyzer, AudioPacket, AudioTap};
 use crate::demux::{AccessUnit, ConnectError, QUEUE_DEPTH, RtspStream, Tap, sps_profile};
 use crate::device_manager::DeviceManager;
 use crate::path::{
@@ -92,6 +92,7 @@ pub(crate) struct Shared {
     record: Mutex<Option<Arc<Recorder>>>,
     /// The tile's audio tap; fed only while this pipeline has a frame slot (is current).
     audio: Mutex<Option<Arc<AudioTap>>>,
+    analyzer: Mutex<Option<Arc<AudioAnalyzer>>>,
     #[cfg(feature = "fault-injection")]
     slow_ns: AtomicU64,
 }
@@ -182,6 +183,7 @@ impl Shared {
             slot: Mutex::new(slot),
             record: Mutex::new(None),
             audio: Mutex::new(None),
+            analyzer: Mutex::new(None),
             #[cfg(feature = "fault-injection")]
             slow_ns: AtomicU64::new(0),
         }
@@ -243,12 +245,23 @@ impl Shared {
         *lock(&self.audio) = tap;
     }
 
+    fn analyzer(&self) -> Option<Arc<AudioAnalyzer>> {
+        lock(&self.analyzer).clone()
+    }
+
+    fn set_analyzer(&self, analyzer: Option<Arc<AudioAnalyzer>>) {
+        *lock(&self.analyzer) = analyzer;
+    }
+
     /// Hands an audio packet to the recording (AAC only) and, while this pipeline is the
     /// shown one, to the tile's audio tap. Never blocks.
     pub(crate) fn tap_audio(&self, pkt: AudioPacket) {
         let rec = lock(&self.record).clone();
         if let Some(rec) = rec {
             rec.push_audio(&pkt);
+        }
+        if let Some(analyzer) = self.analyzer() {
+            analyzer.push(pkt.clone());
         }
         if self.slot().is_some()
             && let Some(tap) = self.audio()
@@ -956,10 +969,16 @@ impl PipelineHandle {
         self.shared.set_audio(tap);
     }
 
+    /// Attaches an independent preview speech analyzer to compressed audio packets.
+    pub fn set_analyzer(&self, analyzer: Option<Arc<AudioAnalyzer>>) {
+        self.shared.set_analyzer(analyzer);
+    }
+
     /// Stops the demux task and the decoder thread. Idempotent.
     pub fn close(&mut self) {
         self.shared.closed.store(true, Relaxed);
         self.shared.set_recorder(None);
+        self.shared.set_analyzer(None);
         if let Some(task) = self.task.take() {
             task.abort();
         }

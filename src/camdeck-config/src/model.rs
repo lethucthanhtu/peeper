@@ -49,6 +49,9 @@ pub struct Config {
     #[serde(skip_serializing_if = "SyncConfig::is_default")]
     pub sync: SyncConfig,
     pub detection: DetectionConfig,
+    /// Per-camera speech analysis opt-ins (ADR-0079 S2), absent means off.
+    #[serde(skip_serializing_if = "AudioConfig::is_default")]
+    pub audio: AudioConfig,
     /// The switches of the 2D map (ADR-0088). Absent means the default.
     #[serde(skip_serializing_if = "MapConfig::is_default")]
     pub map: MapConfig,
@@ -117,6 +120,7 @@ impl Default for Config {
             mcp: McpConfig::default(),
             sync: SyncConfig::default(),
             detection: DetectionConfig::default(),
+            audio: AudioConfig::default(),
             map: MapConfig::default(),
             bridges: BTreeMap::new(),
             camera_accounts: BTreeMap::new(),
@@ -129,6 +133,56 @@ impl Default for Config {
             map_cameras: BTreeMap::new(),
         }
     }
+}
+
+/// `[audio]`: the S2 speech alert settings. Later audio-intelligence fields do not belong here
+/// until their slices ship.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioConfig {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub cameras: BTreeMap<String, CameraAudio>,
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            cameras: BTreeMap::new(),
+        }
+    }
+}
+
+impl AudioConfig {
+    pub fn is_default(&self) -> bool {
+        self.cameras.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CameraAudio {
+    pub speech: bool,
+    pub sensitivity: AudioSensitivity,
+    pub cooldown_s: u16,
+}
+
+impl Default for CameraAudio {
+    fn default() -> Self {
+        Self {
+            speech: false,
+            sensitivity: AudioSensitivity::Normal,
+            cooldown_s: 60,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioSensitivity {
+    High,
+    #[default]
+    Normal,
+    Low,
 }
 
 /// `[updates]`: the check for a newer Peeper (ADR-0024).

@@ -13,9 +13,11 @@
 //! Nothing in the audio path ever blocks the demux or the video decoder.
 
 pub mod decode;
+pub mod analyzer;
 pub mod resample;
 pub mod sink;
 pub mod vad;
+pub use self::analyzer::{AnalyzerSnapshot, AnalyzerStatus, AudioAnalyzer};
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering::Relaxed;

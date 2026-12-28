@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use camdeck_config::areas::{Area, MapPoint};
 use camdeck_config::model::{
-    AccentPref, BridgeConfig, CameraPresetSchedule, DetectionConfig, GamepadConfig, LanguagePref,
+    AccentPref, AudioConfig, BridgeConfig, CameraPresetSchedule, DetectionConfig, GamepadConfig, LanguagePref,
     ListMode, MapConfig, McpConfirmation, NotificationConfig, PresetArea, PresetViewMode,
     SharperZoom, ShortcutsConfig, ThemePref, UpdatesConfig,
 };
@@ -79,6 +79,8 @@ pub struct SettingsView {
     pub run_on_startup: bool,
     /// Local motion and object detection (ADR-0025).
     pub detection: DetectionConfig,
+    /// Experimental per-camera speech analysis settings.
+    pub audio: AudioConfig,
     /// The switches of the 2D map.
     pub map: MapConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
