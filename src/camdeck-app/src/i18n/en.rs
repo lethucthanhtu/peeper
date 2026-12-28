@@ -1238,6 +1238,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsNotificationsCamerasHint => {
             "Turn a camera off to silence it. The event kinds above apply to the cameras left on."
         }
+        Key::SettingsSpeechExperimental => "Experimental",
+        Key::SettingsSpeechOptIn => "Speech alerts",
+        Key::SettingsSpeechHint => "TV or radio can cause false alerts. Only streaming cameras are analysed.",
+        Key::SettingsSpeechSensitivity => "Sensitivity",
+        Key::SettingsSpeechCooldown => "Cooldown (seconds)",
         Key::EventDescMotion => "Something moved in view.",
         Key::EventDescPerson => "A person was seen.",
         Key::EventDescVehicle => "A car, bike or other vehicle was seen.",

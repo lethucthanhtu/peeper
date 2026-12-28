@@ -84,6 +84,16 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.settings.detection.set_camera(&id, cam);
             vec![Effect::SaveConfig]
         }
+        Msg::SetCameraAudio(id, cam) => {
+            if !state.preview {
+                return vec![];
+            }
+            if state.settings.audio.camera(&id) == cam {
+                return vec![];
+            }
+            state.settings.audio.set_camera(&id, cam);
+            vec![Effect::SaveConfig]
+        }
         Msg::SetCamerasDetection(list) => {
             let mut changed = false;
             for (id, cam) in list {

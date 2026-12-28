@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
-    AccentPref, CameraConfig, CameraDetection, CameraPresetSchedule, DetectionConfig,
+    AccentPref, CameraAudio, CameraConfig, CameraDetection, CameraPresetSchedule, DetectionConfig,
     GamepadConfig, Grid, LanguagePref, ListMode, MapConfig, McpConfirmation, NotificationConfig,
     PopupRect, PresetViewMode, ScheduleTime, SharperZoom, ShortcutsConfig, ThemePref,
 };
@@ -425,6 +425,8 @@ pub enum Msg {
     SetMapConfig(MapConfig),
     /// One camera's detection mode or classes changed.
     SetCameraDetection(DeviceId, CameraDetection),
+    /// Changes one camera's experimental speech alert settings.
+    SetCameraAudio(DeviceId, CameraAudio),
     /// Several cameras' detection settings at once (one save, one LAN sync), e.g. "Objects for
     /// all cameras".
     SetCamerasDetection(Vec<(DeviceId, CameraDetection)>),

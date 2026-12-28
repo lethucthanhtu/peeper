@@ -156,6 +156,18 @@ impl AudioConfig {
     pub fn is_default(&self) -> bool {
         self.cameras.is_empty()
     }
+
+    pub fn camera(&self, id: &DeviceId) -> CameraAudio {
+        self.cameras.get(id.as_str()).cloned().unwrap_or_default()
+    }
+
+    pub fn set_camera(&mut self, id: &DeviceId, value: CameraAudio) {
+        if value == CameraAudio::default() {
+            self.cameras.remove(id.as_str());
+        } else {
+            self.cameras.insert(id.as_str().to_owned(), value);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

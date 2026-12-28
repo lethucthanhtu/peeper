@@ -18,5 +18,6 @@ pub(super) fn needs_preview(msg: &Msg) -> bool {
     matches!(
         msg,
         Msg::Sitemap(SitemapMsg::Build3d(Build3dMsg::Check | Build3dMsg::Start))
+            | Msg::SetCameraAudio(..)
     )
 }

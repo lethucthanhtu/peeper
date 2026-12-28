@@ -206,6 +206,7 @@ fn route(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         | Msg::ToastActivated(..)) => alarms::reduce(state, m),
         m @ (Msg::SetDetectionConfig(..)
         | Msg::SetCameraDetection(..)
+        | Msg::SetCameraAudio(..)
         | Msg::SetCamerasDetection(..)
         | Msg::SetPresetArea { .. }
         | Msg::SetPresetAreaSync(..)
