@@ -86,6 +86,7 @@ const QUEUE_DEPTH: usize = 8;
 struct QueueState {
     packets: VecDeque<AudioPacket>,
     gap_at: Option<Instant>,
+    no_audio_at: Option<Instant>,
     dropped: u64,
     counters: AlertCounters,
     closed: bool,
@@ -110,8 +111,8 @@ impl Queue {
         lock(&self.state)
     }
 
-    /// Waits for a packet, a known stream gap, or the no-audio timeout.
-    fn next(&self, timeout: Duration) -> Next {
+    /// Waits for a packet, a known stream gap, or an armed no-audio timeout.
+    fn next(&self) -> Next {
         let mut state = self.state();
         loop {
             if state.closed {
@@ -123,15 +124,38 @@ impl Queue {
             if let Some(packet) = state.packets.pop_front() {
                 return Next::Packet(packet, state.dropped);
             }
-            let (next, result) = self
-                .wake
-                .wait_timeout(state, timeout)
-                .unwrap_or_else(|e| e.into_inner());
-            state = next;
-            if result.timed_out() {
-                return Next::TimedOut;
+            match state.no_audio_at {
+                Some(deadline) => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        state.no_audio_at = None;
+                        return Next::TimedOut;
+                    }
+                    let (next, _) = self
+                        .wake
+                        .wait_timeout(state, deadline.saturating_duration_since(now))
+                        .unwrap_or_else(|e| e.into_inner());
+                    state = next;
+                }
+                None => {
+                    state = self.wake.wait(state).unwrap_or_else(|e| e.into_inner());
+                }
             }
         }
+    }
+
+    fn attach(&self, timeout: Duration) {
+        let mut state = self.state();
+        if !state.closed {
+            state.no_audio_at = Some(Instant::now() + timeout);
+            self.wake.notify_one();
+        }
+    }
+
+    fn detach(&self) {
+        let mut state = self.state();
+        state.no_audio_at = None;
+        self.wake.notify_one();
     }
 
     fn gap(&self) {
@@ -177,12 +201,26 @@ impl AudioAnalyzer {
 
     pub fn push(&self, packet: AudioPacket) {
         let mut state = self.queue.state();
+        if state.no_audio_at.is_none() {
+            return;
+        }
         if state.packets.len() == QUEUE_DEPTH {
             state.packets.pop_front();
             state.dropped += 1;
         }
         state.packets.push_back(packet);
+        state.no_audio_at = Some(Instant::now() + NO_AUDIO_TIMEOUT);
         self.queue.wake.notify_one();
+    }
+
+    /// Starts the no-audio timer when this analyzer is attached to an open pipeline.
+    pub fn attach(&self) {
+        self.queue.attach(NO_AUDIO_TIMEOUT);
+    }
+
+    /// Stops the no-audio timer after the pipeline releases this analyzer.
+    pub fn detach(&self) {
+        self.queue.detach();
     }
 
     /// Marks a closed or replaced stream as unknown before another session can feed this analyzer.
@@ -217,7 +255,7 @@ fn run(queue: &Queue, settings: AnalyzerSettings, callback: &dyn Fn(AnalyzerSnap
     };
     let mut worker = Worker::new(settings);
     loop {
-        match queue.next(NO_AUDIO_TIMEOUT) {
+        match queue.next() {
             Next::Packet(packet, dropped) => {
                 worker.process(&packet, dropped, Instant::now(), &publish);
             }
@@ -237,6 +275,7 @@ struct Worker {
     policy: AlertPolicy,
     seen_dropped: u64,
     last_packet: Option<Instant>,
+    awaiting_packet_after_gap: bool,
     /// Status and time of the last published snapshot.
     published: Option<(AnalyzerStatus, Instant)>,
 }
@@ -250,6 +289,7 @@ impl Worker {
             policy: AlertPolicy::new(settings.cooldown),
             seen_dropped: 0,
             last_packet: None,
+            awaiting_packet_after_gap: false,
             published: None,
         }
     }
@@ -268,6 +308,15 @@ impl Worker {
             dropped_packets: dropped,
             ..AnalyzerSnapshot::default()
         };
+        if self.awaiting_packet_after_gap {
+            if self
+                .last_packet
+                .is_some_and(|last| now.saturating_duration_since(last) >= FLOOR_SURVIVAL_GAP)
+            {
+                self.vad.reset_floor();
+            }
+            self.awaiting_packet_after_gap = false;
+        }
         if dropped != self.seen_dropped {
             self.seen_dropped = dropped;
             self.reset_after_gap(false);
@@ -311,10 +360,9 @@ impl Worker {
     }
 
     fn gap(&mut self, now: Instant, dropped: u64, publish: &dyn Fn(AnalyzerSnapshot)) {
-        let reset_floor = self
-            .last_packet
-            .is_some_and(|last| now.saturating_duration_since(last) >= FLOOR_SURVIVAL_GAP);
-        self.reset_after_gap(reset_floor);
+        self.seen_dropped = dropped;
+        self.awaiting_packet_after_gap = true;
+        self.reset_after_gap(false);
         self.publish(
             AnalyzerSnapshot {
                 status: AnalyzerStatus::Degraded,
@@ -414,6 +462,7 @@ mod tests {
             let _ = lock(&gate_rx).recv();
         })
         .expect("test analyzer");
+        analyzer.attach();
         analyzer.push(mulaw(QUIET, 160));
         rx.recv_timeout(TIMEOUT).expect("first snapshot");
         (analyzer, gate, rx)
@@ -451,10 +500,9 @@ mod tests {
             out
         }
 
-        fn gap_after(&mut self, gap: Duration) -> Vec<AnalyzerSnapshot> {
-            self.now += gap;
+        fn gap(&mut self, dropped: u64) -> Vec<AnalyzerSnapshot> {
             let out = RefCell::new(Vec::new());
-            self.worker.gap(self.now, 0, &|snapshot| {
+            self.worker.gap(self.now, dropped, &|snapshot| {
                 out.borrow_mut().push(snapshot);
             });
             out.into_inner()
@@ -554,10 +602,9 @@ mod tests {
     fn no_audio_is_reported_after_the_timeout_and_a_packet_recovers() {
         let mut bench = Bench::new(AnalyzerSettings::default());
         let queue = Queue::default();
-        assert!(matches!(
-            queue.next(Duration::from_millis(1)),
-            Next::TimedOut
-        ));
+        queue.attach(Duration::from_millis(1));
+        thread::sleep(Duration::from_millis(2));
+        assert!(matches!(queue.next(), Next::TimedOut));
         let out = RefCell::new(Vec::new());
         bench.now += NO_AUDIO_TIMEOUT;
         bench.worker.no_audio(bench.now, &|snapshot| {
@@ -570,13 +617,37 @@ mod tests {
     }
 
     #[test]
-    fn reconnect_gap_keeps_the_floor_only_under_one_minute() {
+    fn detaching_disarms_the_no_audio_timer() {
+        let queue = Arc::new(Queue::default());
+        queue.attach(Duration::from_millis(1));
+        queue.detach();
+        let waiting = Arc::clone(&queue);
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(waiting.next());
+        });
+        assert!(
+            matches!(
+                rx.recv_timeout(Duration::from_millis(10)),
+                Err(RecvTimeoutError::Timeout)
+            ),
+            "a detached analyzer must not report no audio"
+        );
+        {
+            let mut state = queue.state();
+            state.closed = true;
+            queue.wake.notify_one();
+        }
+        assert!(matches!(rx.recv_timeout(TIMEOUT), Ok(Next::Closed)));
+    }
+
+    #[test]
+    fn reconnect_floor_reset_is_decided_by_the_first_packet_after_the_gap() {
         let mut short = Bench::new(AnalyzerSettings::default());
         short.play(&[QUIET], 110);
-        assert_eq!(
-            short.gap_after(FLOOR_SURVIVAL_GAP - Duration::from_secs(1))[0].status,
-            AnalyzerStatus::Degraded
-        );
+        assert_eq!(short.gap(0)[0].status, AnalyzerStatus::Degraded);
+        short.now += FLOOR_SURVIVAL_GAP - Duration::from_secs(1);
+        short.process(&mulaw(QUIET, 160), 0);
         assert_eq!(
             short.worker.vad.push(&vec![0.001; 160])[0].quality,
             Quality::Good,
@@ -585,10 +656,9 @@ mod tests {
 
         let mut long = Bench::new(AnalyzerSettings::default());
         long.play(&[QUIET], 110);
-        assert_eq!(
-            long.gap_after(FLOOR_SURVIVAL_GAP)[0].status,
-            AnalyzerStatus::Degraded
-        );
+        assert_eq!(long.gap(0)[0].status, AnalyzerStatus::Degraded);
+        long.now += FLOOR_SURVIVAL_GAP;
+        long.process(&mulaw(QUIET, 160), 0);
         assert_eq!(
             long.worker.vad.push(&vec![0.001; 160])[0].quality,
             Quality::Unknown,
@@ -612,6 +682,26 @@ mod tests {
         assert_eq!(next.status, AnalyzerStatus::Cooldown);
         assert_eq!(next.speech_share, 0);
         assert!(next.snr_margin_db.is_some(), "the floor was relearned");
+    }
+
+    #[test]
+    fn a_gap_records_drops_once_before_the_next_packet() {
+        let mut bench = Bench::new(AnalyzerSettings::default());
+        bench.play(&[QUIET], 110);
+        assert_eq!(bench.gap(3)[0].dropped_packets, 3);
+        bench.now += PUBLISH_INTERVAL;
+        let after = bench.process(&mulaw(QUIET, 160), 3);
+        assert!(
+            after
+                .iter()
+                .all(|snapshot| snapshot.status != AnalyzerStatus::Degraded),
+            "the packet after an already reported gap must not reset again"
+        );
+        let out = RefCell::new(Vec::new());
+        bench.worker.no_audio(bench.now, &|snapshot| {
+            out.borrow_mut().push(snapshot);
+        });
+        assert_eq!(out.into_inner()[0].dropped_packets, 3);
     }
 
     #[test]

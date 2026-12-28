@@ -27,13 +27,22 @@ impl Shared {
     }
 
     #[cfg(feature = "preview")]
-    pub(super) fn analyzer(&self) -> Option<std::sync::Arc<AudioAnalyzer>> {
-        lock(&self.analyzer).clone()
+    pub(super) fn take_analyzer(&self) -> Option<std::sync::Arc<AudioAnalyzer>> {
+        lock(&self.analyzer).take()
     }
 
     #[cfg(feature = "preview")]
     pub(super) fn set_analyzer(&self, analyzer: Option<std::sync::Arc<AudioAnalyzer>>) {
-        *lock(&self.analyzer) = analyzer;
+        let old = {
+            let mut current = lock(&self.analyzer);
+            std::mem::replace(&mut *current, analyzer.clone())
+        };
+        if let Some(old) = old {
+            old.detach();
+        }
+        if let Some(analyzer) = analyzer {
+            analyzer.attach();
+        }
     }
 
     pub(crate) fn tap_audio(&self, pkt: AudioPacket) {
@@ -41,7 +50,7 @@ impl Shared {
             rec.push_audio(&pkt);
         }
         #[cfg(feature = "preview")]
-        if let Some(analyzer) = self.analyzer() {
+        if let Some(analyzer) = lock(&self.analyzer).as_ref() {
             analyzer.push(pkt.clone());
         }
         if self.slot().is_some()

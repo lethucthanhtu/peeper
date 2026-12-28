@@ -111,6 +111,7 @@ mod tests {
             notifier,
         )
         .expect("enabled speech setting creates analyzer");
+        analyzer.attach();
 
         let push = |code| {
             let before = analyzer.counters().analysed_frames;

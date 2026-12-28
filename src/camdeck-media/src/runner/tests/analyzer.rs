@@ -5,9 +5,23 @@
 //! the test, one for the runner that retains it and one for the pipeline it is attached to.
 
 use super::*;
+use crate::audio::AudioAnalyzer;
+use std::sync::mpsc;
 
 fn new_analyzer() -> Arc<AudioAnalyzer> {
     AudioAnalyzer::new(|_| {}).unwrap()
+}
+
+fn reporting_analyzer() -> (
+    Arc<AudioAnalyzer>,
+    mpsc::Receiver<crate::audio::AnalyzerSnapshot>,
+) {
+    let (tx, rx) = mpsc::channel();
+    let analyzer = AudioAnalyzer::new(move |snapshot| {
+        let _ = tx.send(snapshot);
+    })
+    .unwrap();
+    (analyzer, rx)
 }
 
 /// Whether `session`'s pipeline holds `analyzer`: detaching drops a reference. Attaches it
@@ -66,6 +80,20 @@ async fn an_analyzer_set_before_the_first_open_is_attached_and_survives_a_reconn
 
     runner.execute(Action::Open).await;
     assert!(feeds(runner.cur.as_ref().unwrap(), &analyzer));
+}
+
+#[tokio::test(start_paused = true)]
+async fn closing_a_session_delivers_one_gap_before_a_reconnect_can_attach() {
+    let (mut runner, handle, _rig) = open_runner().await;
+    let (analyzer, snapshots) = reporting_analyzer();
+    handle.set_analyzer(Some(analyzer));
+    drain_ctrl(&mut runner);
+
+    runner.execute(Action::CloseSession).await;
+    let snapshot = snapshots
+        .recv_timeout(Duration::from_secs(1))
+        .expect("closing the session delivers the analyzer gap");
+    assert_eq!(snapshot.status, crate::audio::AnalyzerStatus::Degraded);
 }
 
 #[tokio::test(start_paused = true)]

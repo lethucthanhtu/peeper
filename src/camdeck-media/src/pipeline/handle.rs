@@ -61,9 +61,9 @@ impl PipelineHandle {
         self.shared.closed.store(true, Relaxed);
         self.shared.set_recorder(None);
         #[cfg(feature = "preview")]
-        if let Some(analyzer) = self.shared.analyzer() {
+        if let Some(analyzer) = self.shared.take_analyzer() {
+            analyzer.detach();
             analyzer.gap();
-            self.shared.set_analyzer(None);
         }
         if let Some(task) = self.task.take() {
             task.abort();
