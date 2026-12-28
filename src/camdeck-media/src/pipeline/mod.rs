@@ -7,13 +7,16 @@
 //! decode, scales every frame to the tile size and puts it in the current slot. Events go
 //! out through a tokio channel with `try_send`, so the pipeline never blocks on the UI.
 
+mod audio_tap;
 pub mod decode_cpu;
 pub mod decode_hw;
+mod decoder;
+mod handle;
 pub(crate) mod sharp;
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -26,16 +29,17 @@ use secrecy::SecretString;
 use tokio::sync::{mpsc, oneshot};
 
 use self::decode_cpu::CpuDecoder;
-use self::decode_hw::{DeviceProbe, HwDecoder};
+use self::decode_hw::HwDecoder;
 use crate::audio::{AudioAnalyzer, AudioPacket, AudioTap};
 use crate::demux::{AccessUnit, ConnectError, QUEUE_DEPTH, RtspStream, Tap, sps_profile};
 use crate::device_manager::DeviceManager;
 use crate::path::{
-    CpuReason, DecodePath, DecoderInfo, GpuProbe, HwFallbackLog, PathChoice, Profile, open_hw,
-    select_decode,
+    CpuReason, DecodePath, DecoderInfo, HwFallbackLog, PathChoice, Profile, open_hw, select_decode,
 };
 use crate::pipe_common::Timing;
 use crate::recorder::Recorder;
+
+use self::decoder::{DecoderCfg, DecoderThread};
 
 /// How long the decoder thread waits for an access unit before checking controls.
 const DECODER_POLL: Duration = Duration::from_millis(100);
@@ -223,84 +227,6 @@ impl Shared {
 
     fn set_slot(&self, slot: Option<Arc<FrameSlot>>) {
         *lock(&self.slot) = slot;
-    }
-
-    /// Hands an access unit to the active recording, if any. Never blocks.
-    pub(crate) fn tap(&self, codec: Codec, au: &AccessUnit) {
-        let rec = lock(&self.record).clone();
-        if let Some(rec) = rec {
-            rec.push(codec, au);
-        }
-    }
-
-    fn set_recorder(&self, rec: Option<Arc<Recorder>>) {
-        *lock(&self.record) = rec;
-    }
-
-    fn audio(&self) -> Option<Arc<AudioTap>> {
-        lock(&self.audio).clone()
-    }
-
-    fn set_audio(&self, tap: Option<Arc<AudioTap>>) {
-        *lock(&self.audio) = tap;
-    }
-
-    fn analyzer(&self) -> Option<Arc<AudioAnalyzer>> {
-        lock(&self.analyzer).clone()
-    }
-
-    fn set_analyzer(&self, analyzer: Option<Arc<AudioAnalyzer>>) {
-        *lock(&self.analyzer) = analyzer;
-    }
-
-    /// Hands an audio packet to the recording (AAC only) and, while this pipeline is the
-    /// shown one, to the tile's audio tap. Never blocks.
-    pub(crate) fn tap_audio(&self, pkt: AudioPacket) {
-        let rec = lock(&self.record).clone();
-        if let Some(rec) = rec {
-            rec.push_audio(&pkt);
-        }
-        if let Some(analyzer) = self.analyzer() {
-            analyzer.push(pkt.clone());
-        }
-        if self.slot().is_some()
-            && let Some(tap) = self.audio()
-        {
-            tap.push(pkt);
-        }
-    }
-
-    /// A frame with stream time `pts_us` was decoded for display: the audio clock anchor.
-    fn video_shown(&self, pts_us: Option<i64>) {
-        if pts_us.is_some()
-            && self.slot().is_some()
-            && self.visible.load(Relaxed)
-            && let Some(tap) = self.audio()
-        {
-            tap.video_shown(pts_us);
-        }
-    }
-}
-
-impl Tap for Shared {
-    fn is_closed(&self) -> bool {
-        Shared::is_closed(self)
-    }
-
-    fn tap(&self, codec: Codec, au: &AccessUnit) {
-        Shared::tap(self, codec, au);
-    }
-
-    fn tap_audio(&self, pkt: AudioPacket) {
-        Shared::tap_audio(self, pkt);
-    }
-
-    fn on_skip(&self) {
-        self.skips.fetch_add(1, Relaxed);
-    }
-
-    fn on_drop(&self) {
-        self.dropped.fetch_add(1, Relaxed);
     }
 }
 
@@ -609,405 +535,11 @@ async fn run_pipe(
     });
 }
 
-struct DecoderCfg {
-    shared: Arc<Shared>,
-    events: mpsc::Sender<PipelineEvent>,
-    ctrl: Receiver<Ctrl>,
-    repaint: RepaintFn,
-    decode_mode: DecodeMode,
-    env_cpu: bool,
-    gpu: Option<Arc<DeviceManager>>,
-}
-
-/// Hardware decoder context kept for the fallback WARN and device-loss reports.
-struct HwInfo {
-    adapter: String,
-    profile: Profile,
-    generation: u64,
-}
-
-struct DecoderThread {
-    cfg: DecoderCfg,
-    codec: Codec,
-    rx: Receiver<AccessUnit>,
-    out: OutParts,
-    dec: Option<Box<dyn TileDecoder>>,
-    hw: Option<HwInfo>,
-    /// What the current decoder is, reported with the first frame.
-    info: Option<DecoderInfo>,
-    /// (profile, w, h) the current decoder was opened for.
-    opened_for: Option<(Profile, u32, u32)>,
-    /// Waiting for `resume_decoder` (device loss or `stop_decoder`).
-    stopped: bool,
-    first_sent: bool,
-    pending_snapshots: Vec<(u8, SnapshotTx)>,
-}
-
-enum Flow {
-    Continue,
-    Exit,
-}
-
-impl DecoderThread {
-    fn new(cfg: DecoderCfg, codec: Codec, rx: Receiver<AccessUnit>) -> DecoderThread {
-        let out = OutParts::new(cfg.repaint.clone());
-        DecoderThread {
-            cfg,
-            codec,
-            rx,
-            out,
-            dec: None,
-            hw: None,
-            info: None,
-            opened_for: None,
-            stopped: false,
-            first_sent: false,
-            pending_snapshots: Vec::new(),
-        }
-    }
-
-    fn run(mut self) {
-        loop {
-            if self.cfg.shared.is_closed() {
-                return;
-            }
-            loop {
-                match self.cfg.ctrl.try_recv() {
-                    Ok(c) => self.control(c),
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => return,
-                }
-            }
-            match self.rx.recv_timeout(DECODER_POLL) {
-                Ok(au) => {
-                    if let Flow::Exit = self.access_unit(au) {
-                        return;
-                    }
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-            self.serve_snapshots();
-        }
-    }
-
-    fn control(&mut self, c: Ctrl) {
-        match c {
-            Ctrl::Snapshot(q, tx) => self.pending_snapshots.push((q, tx)),
-            Ctrl::Stop => {
-                self.dec = None;
-                self.hw = None;
-                self.stopped = true;
-            }
-            Ctrl::Resume(generation) => {
-                tracing::debug!(generation, "decoder resumed");
-                self.dec = None;
-                self.hw = None;
-                self.stopped = false;
-            }
-        }
-    }
-
-    fn serve_snapshots(&mut self) {
-        if self.pending_snapshots.is_empty() {
-            return;
-        }
-        let Some(dec) = self.dec.as_mut() else {
-            return;
-        };
-        let mut still = Vec::new();
-        for (q, tx) in self.pending_snapshots.drain(..) {
-            match dec.snapshot_jpeg(q) {
-                Some(r) => {
-                    let _ = tx.send(r.map_err(|e| Error::Media(MediaError::Decoder(e))));
-                }
-                None => still.push((q, tx)),
-            }
-        }
-        self.pending_snapshots = still;
-    }
-
-    fn fatal(&mut self, e: MediaError) -> Flow {
-        self.cfg.shared.failed.store(true, Relaxed);
-        let _ = self.cfg.events.try_send(PipelineEvent::Error(e));
-        Flow::Exit
-    }
-
-    fn access_unit(&mut self, au: AccessUnit) -> Flow {
-        #[cfg(feature = "fault-injection")]
-        {
-            let ns = self.cfg.shared.slow_ns.load(Relaxed);
-            if ns > 0 {
-                std::thread::sleep(Duration::from_nanos(ns));
-            }
-        }
-        if self.stopped {
-            self.cfg.shared.skips.fetch_add(1, Relaxed);
-            return Flow::Continue;
-        }
-        if au.is_key {
-            let key = (sps_profile(self.codec, &au.data), au.w, au.h);
-            // New parameter sets: reopen only the decoder, the session stays.
-            if self.dec.is_some() && self.opened_for.is_some_and(|o| o != key) {
-                tracing::debug!(?key, "stream parameters changed; reopening the decoder");
-                self.dec = None;
-                self.hw = None;
-            }
-        }
-        if self.dec.is_none() {
-            if !au.is_key {
-                self.cfg.shared.skips.fetch_add(1, Relaxed);
-                return Flow::Continue;
-            }
-            if let Err(e) = self.open(&au) {
-                let m = match e {
-                    Error::Media(m) => m,
-                    other => MediaError::Decoder(other.to_string()),
-                };
-                return self.fatal(m);
-            }
-        }
-        let flow = self.decode(&au);
-        if let Flow::Exit = flow {
-            return flow;
-        }
-        if !self.first_sent
-            && let (Some(dec), Some((w, h))) = (self.dec.as_ref(), self.out.first_src)
-        {
-            self.first_sent = true;
-            let decoder = self.info.clone().unwrap_or(match dec.path() {
-                DecodePath::Hw => DecoderInfo::Gpu {
-                    adapter: String::new(),
-                    adapter_fallback: false,
-                },
-                DecodePath::Cpu => DecoderInfo::Cpu(CpuReason::NoHardwareGpu),
-            });
-            let _ = self.cfg.events.try_send(PipelineEvent::FirstFrame {
-                decoder,
-                codec: self.codec,
-                w,
-                h,
-            });
-        }
-        Flow::Continue
-    }
-
-    fn decode(&mut self, au: &AccessUnit) -> Flow {
-        let Some(dec) = self.dec.as_mut() else {
-            return Flow::Continue;
-        };
-        let mut out = self.out.output(&self.cfg.shared);
-        let Err(e) = dec.decode(au, &mut out) else {
-            self.cfg.shared.video_shown(au.pts_us);
-            return Flow::Continue;
-        };
-        if dec.path() == DecodePath::Cpu {
-            return self.fatal(MediaError::Decoder(e));
-        }
-        if !dec.produced_frame() {
-            // Step 4 of path selection: the GPU could not decode this stream.
-            self.fall_back_to_cpu(&e, CpuReason::NoFirstFrame);
-            return match CpuDecoder::open(self.codec) {
-                Ok(cpu) => {
-                    self.dec = Some(Box::new(cpu));
-                    Flow::Continue
-                }
-                Err(e) => self.fatal(MediaError::Decoder(e)),
-            };
-        }
-        let removed = self
-            .cfg
-            .gpu
-            .as_ref()
-            .and_then(|g| g.device())
-            .is_some_and(|(d, _)| d.removed_reason().is_some());
-        if removed {
-            let generation = self.hw.as_ref().map_or(0, |h| h.generation);
-            tracing::info!(generation, error = %e, "GPU device lost; waiting for recovery");
-            if let Some(g) = &self.cfg.gpu {
-                g.report_lost(generation);
-            }
-            self.dec = None;
-            self.hw = None;
-            self.stopped = true;
-            return Flow::Continue;
-        }
-        self.fatal(MediaError::Decoder(e))
-    }
-
-    /// One fallback per stream open (no retry loop). GPU mode warns (once per adapter, codec
-    /// and profile); Auto falls back quietly.
-    fn fall_back_to_cpu(&mut self, why: &str, reason: CpuReason) {
-        let (adapter, profile) = self
-            .hw
-            .take()
-            .map_or((String::new(), Profile::Other), |h| (h.adapter, h.profile));
-        tracing::debug!(error = why, "hardware decode failed; using the CPU path");
-        if reason.is_warning(self.cfg.decode_mode) {
-            HW_FALLBACK_LOG.warn_once(&adapter, self.codec, profile);
-        } else {
-            tracing::info!(%reason, adapter, "hardware decode failed; using the CPU path");
-        }
-        self.info = Some(DecoderInfo::Cpu(reason.clone()));
-        let _ = self.cfg.events.try_send(PipelineEvent::HwFallback(reason));
-    }
-
-    fn open(&mut self, au: &AccessUnit) -> Result<(), Error> {
-        let profile = sps_profile(self.codec, &au.data);
-        self.opened_for = Some((profile, au.w, au.h));
-        let cpu_forced = self.cfg.env_cpu || self.cfg.decode_mode == DecodeMode::Cpu;
-        let device = if cpu_forced {
-            None
-        } else {
-            self.cfg.gpu.as_ref().and_then(|g| g.device())
-        };
-        let generation = device.as_ref().map_or(0, |(_, g)| *g);
-        let device_fallback = device
-            .as_ref()
-            .is_some_and(|(d, _)| d.preferred_adapter_missing());
-        let d3d = device.and_then(|(d, _)| d.d3d11_device());
-        let probe = DeviceProbe(d3d.clone());
-        let choice = select_decode(
-            self.cfg.decode_mode,
-            self.cfg.env_cpu,
-            &probe,
-            Some(self.codec),
-            profile,
-            au.w,
-            au.h,
-        )?;
-        let adapter = probe.adapter().map(|a| a.name).unwrap_or_default();
-        if choice == PathChoice::Hw {
-            self.hw = Some(HwInfo {
-                adapter: adapter.clone(),
-                profile,
-                generation,
-            });
-        }
-        let codec = self.codec;
-        let (info, hw) = open_hw(choice, &adapter, device_fallback, || {
-            let d3d = d3d.as_ref().ok_or_else(|| "no D3D11 device".to_owned())?;
-            HwDecoder::open(d3d, codec)
-        });
-        if let Some(hw) = hw {
-            self.info = Some(info);
-            self.dec = Some(Box::new(hw));
-            return Ok(());
-        }
-        match info {
-            DecoderInfo::Cpu(reason @ CpuReason::OpenFailed(_)) => {
-                self.fall_back_to_cpu(&reason.to_string(), reason);
-            }
-            other => {
-                self.hw = None;
-                self.info = Some(other);
-            }
-        }
-        let cpu = CpuDecoder::open(self.codec).map_err(|e| Error::Media(MediaError::Decoder(e)))?;
-        self.dec = Some(Box::new(cpu));
-        Ok(())
-    }
-}
-
 /// Controls one running pipeline. Dropping it closes the pipeline.
 pub struct PipelineHandle {
     shared: Arc<Shared>,
     ctrl: Sender<Ctrl>,
     task: Option<tokio::task::JoinHandle<()>>,
-}
-
-impl PipelineHandle {
-    /// The tile size frames are scaled to; `0` in either dimension skips the hand-off.
-    pub fn set_target(&self, target: TileSize) {
-        self.shared.target.store(pack(target), Relaxed);
-    }
-
-    /// The part of the source to decode into the tile (digital zoom); [`CropRect::FULL`] for
-    /// the whole picture. `sharp` asks for Lanczos scaling where the decode path has it.
-    /// Takes effect with the next frame.
-    pub fn set_crop(&self, crop: CropRect, sharp: bool) {
-        self.shared.crop.store(pack_crop(crop), Relaxed);
-        self.shared.sharp.store(sharp, Relaxed);
-    }
-
-    /// `false` keeps decoding (references stay valid) but skips scale, readback and hand-off.
-    pub fn set_visible(&self, visible: bool) {
-        self.shared.visible.store(visible, Relaxed);
-    }
-
-    /// Drops the decoder (device loss or paused recording tile); access units are discarded
-    /// until `resume_decoder`.
-    pub fn stop_decoder(&self) {
-        let _ = self.ctrl.send(Ctrl::Stop);
-    }
-
-    /// Reopens decoding at the next keyframe on device generation `generation`.
-    pub fn resume_decoder(&self, generation: u64) {
-        let _ = self.ctrl.send(Ctrl::Resume(generation));
-    }
-
-    /// A full-resolution JPEG of the latest frame (or of the first one, if none yet).
-    /// The receiver errors if the pipeline ends first.
-    pub fn snapshot_jpeg(&self, quality: u8) -> oneshot::Receiver<Result<Vec<u8>, Error>> {
-        let (tx, rx) = oneshot::channel();
-        let _ = self.ctrl.send(Ctrl::Snapshot(quality, tx));
-        rx
-    }
-
-    /// Where frames go; `None` keeps decoding without a hand-off.
-    pub fn set_slot(&self, slot: Option<Arc<FrameSlot>>) {
-        self.shared.set_slot(slot);
-    }
-
-    /// Where the demuxed stream is also recorded; `None` detaches it (without stopping it).
-    pub fn set_recorder(&self, rec: Option<Arc<Recorder>>) {
-        self.shared.set_recorder(rec);
-    }
-
-    /// The tile's audio tap; audio reaches it only while this pipeline has a frame slot.
-    pub fn set_audio(&self, tap: Option<Arc<AudioTap>>) {
-        self.shared.set_audio(tap);
-    }
-
-    /// Attaches an independent preview speech analyzer to compressed audio packets.
-    pub fn set_analyzer(&self, analyzer: Option<Arc<AudioAnalyzer>>) {
-        self.shared.set_analyzer(analyzer);
-    }
-
-    /// Stops the demux task and the decoder thread. Idempotent.
-    pub fn close(&mut self) {
-        self.shared.closed.store(true, Relaxed);
-        self.shared.set_recorder(None);
-        self.shared.set_analyzer(None);
-        if let Some(task) = self.task.take() {
-            task.abort();
-        }
-    }
-
-    /// Decoded frames so far (visible or not).
-    pub fn frames(&self) -> u64 {
-        self.shared.frames()
-    }
-
-    pub fn stats(&self) -> DemuxStats {
-        DemuxStats {
-            dropped_aus: self.shared.dropped.load(Relaxed),
-            skips: self.shared.skips(),
-        }
-    }
-
-    /// Test hook: sleeps this long per access unit in the decoder thread.
-    #[cfg(feature = "fault-injection")]
-    pub fn debug_slow_decoder(&self, per_au: Duration) {
-        let ns = u64::try_from(per_au.as_nanos()).unwrap_or(u64::MAX);
-        self.shared.slow_ns.store(ns, Relaxed);
-    }
-}
-
-impl Drop for PipelineHandle {
-    fn drop(&mut self) {
-        self.close();
-    }
 }
 
 #[cfg(test)]
