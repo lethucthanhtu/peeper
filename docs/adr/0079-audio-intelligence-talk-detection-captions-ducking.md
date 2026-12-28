@@ -2,7 +2,7 @@
 
 - Status: Accepted 2026-12-13 (owner decisions 1 to 7 below, all A)
 - Date: 2026-12-13
-- S2 status (2026-12-29): preview-only speech alerts are wired for opted-in, already-open streams; alert policy, status presentation, a 10 s no-audio state, reconnect gaps and synthetic wiring tests exist. Detection quality is not measured, and release remains blocked on the privacy update and counsel approval.
+- S2 status (2026-12-29): preview-only speech alerts are wired for opted-in, already-open streams; alert policy, status presentation, a 10 s no-audio state, reconnect gaps and synthetic wiring tests exist. S2 treats a steady level (P90-P10 spread under 6 dB) as noise and reports "likely speech"; rain, traffic and music can still alert (S4). Detection quality is not measured, and release remains blocked on the privacy update and counsel approval.
 
 ## Context
 
@@ -492,6 +492,7 @@ Every number below is a starting guess, not a measurement. Each needs the named 
 
 | Number | Where | Benchmark procedure |
 |---|---|---|
+| 6 dB P90-P10 spread for steady noise | D4 | Measure level spread in labelled steady-noise and speech windows; confirm separation on the locked corpus |
 | 200 caption lines, 160 chars per line, 16/64 KiB | D5, AUD-32 | Run the corpus captions for 1 h on 1 and 4 cameras; check that the ring stays inside the byte cap and that nothing useful is lost at the line cap |
 | 30 s segment cap | D2, threat model | Replay the longest corpus speech; check latency and expiry; confirm a hostile 10-minute stream stays bounded |
 | 250 MB RAM for 1 camera | AUD-23 | Peak working set, 30 min of captions, STT model loaded, on a 4-core and an 8-core PC |
