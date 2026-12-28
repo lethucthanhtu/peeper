@@ -28,8 +28,6 @@ use camdeck_core::traits::{ProviderEvent, ProviderHealth, Snapshot, SourceOpener
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior};
 
-#[cfg(feature = "preview")]
-use crate::audio::AudioAnalyzer;
 use crate::audio::AudioTap;
 use crate::device_manager::{DeviceManager, GpuStatus, HOUSEKEEPING_INTERVAL};
 use crate::path::{CpuReason, DecodePath, DecoderInfo, Retry, TileView};
@@ -40,7 +38,11 @@ use crate::session::{
 };
 use crate::snapshot;
 
+#[cfg(feature = "preview")]
+mod analyzer;
+mod control;
 mod hold;
+use control::Ctrl;
 pub use hold::LiveHold;
 
 /// Longest wait for `SourceOpener::open` before it counts as a timeout.
@@ -75,19 +77,6 @@ struct Ui {
     target: TileSize,
     /// The source region to decode and whether to scale it sharp (ADR-0053).
     crop: (CropRect, bool),
-}
-
-enum Ctrl {
-    Switch(Arc<dyn SourceOpener>, Option<StreamId>),
-    Retry,
-    Resume,
-    Close,
-    Snapshot(oneshot::Sender<Result<JpegRx, Error>>),
-    /// Start (`Some`) or stop (`None`) recording the live stream.
-    Record(Option<Arc<Recorder>>),
-    /// Install (`Some`) or remove (`None`) the tile's audio analyzer.
-    #[cfg(feature = "preview")]
-    Analyzer(Option<Arc<AudioAnalyzer>>),
 }
 
 /// Starts tile runners.
@@ -370,14 +359,6 @@ impl TileHandle {
         Ok(r)
     }
 
-    /// Installs an analyzer for the tile's camera audio, replacing the previous one; `None`
-    /// removes it. The tile keeps it across reconnects and stream switches, fed by the playing
-    /// stream only, and releases it when it closes.
-    #[cfg(feature = "preview")]
-    pub fn set_analyzer(&self, analyzer: Option<Arc<AudioAnalyzer>>) {
-        let _ = self.ctrl.send(Ctrl::Analyzer(analyzer));
-    }
-
     /// Stops the recording, if any; the file is finished in the background and
     /// [`TileHandle::recording`] reports the result.
     pub fn stop_recording(&self) {
@@ -526,7 +507,7 @@ struct Runner {
     rec: Option<Arc<Recorder>>,
     /// The tile's audio analyzer; outlives sessions, attached to `cur` only.
     #[cfg(feature = "preview")]
-    analyzer: Option<Arc<AudioAnalyzer>>,
+    analyzer: Option<Arc<crate::audio::AudioAnalyzer>>,
 }
 
 /// Provider health as the runner acts on it.
@@ -799,49 +780,6 @@ impl Runner {
             } else {
                 Event::Hidden
             });
-        }
-    }
-
-    /// Everything but a stream switch is cheap and synchronous, so it is also applied in place
-    /// while an open is in flight. A switch is deferred there.
-    fn apply_ctrl(&mut self, c: Ctrl) {
-        match c {
-            Ctrl::Switch(opener, stream) => self.deferred.push_back((opener, stream)),
-            Ctrl::Retry => self.queue.push_back(Event::UserRetry),
-            Ctrl::Resume => {
-                if let Some(g) = &self.gpu {
-                    g.housekeeping();
-                }
-                self.queue.push_back(Event::Resume);
-            }
-            Ctrl::Snapshot(reply) => {
-                let r = match &self.cur {
-                    Some(s) => Ok(s.pipe.snapshot_jpeg(snapshot::FALLBACK_QUALITY)),
-                    None => Err(Error::Offline { device: None }),
-                };
-                let _ = reply.send(r);
-            }
-            Ctrl::Close => self.queue.push_back(Event::Close),
-            Ctrl::Record(rec) => {
-                if let Some(old) = std::mem::replace(&mut self.rec, rec) {
-                    old.stop();
-                }
-                self.sync_record();
-            }
-            #[cfg(feature = "preview")]
-            Ctrl::Analyzer(analyzer) => {
-                self.analyzer = analyzer;
-                self.attach_analyzer();
-            }
-        }
-    }
-
-    /// Puts the retained analyzer on the playing pipeline. A pending one gets it only when it
-    /// swaps in, so two streams never feed it at once; closing a pipeline detaches it.
-    #[cfg(feature = "preview")]
-    fn attach_analyzer(&self) {
-        if let Some(s) = &self.cur {
-            s.pipe.set_analyzer(self.analyzer.clone());
         }
     }
 

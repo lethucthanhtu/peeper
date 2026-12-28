@@ -12,10 +12,12 @@ use camdeck_core::caps::EventKind;
 use camdeck_core::ids::{AlarmId, DeviceId};
 use camdeck_core::traits::AlarmEvent;
 use camdeck_media::audio::{AnalyzerSettings, AudioAnalyzer, Sensitivity};
+use camdeck_media::runner::TileHandle;
 
 use crate::state::Msg;
 
 use super::runtime::Notifier;
+use super::tiles::Tiles;
 
 static ALERT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -54,6 +56,16 @@ pub(super) fn create(
         tracing::warn!(error = %error, "starting speech analyzer failed");
         None
     })
+}
+
+pub(super) fn attach(handle: &TileHandle, id: DeviceId, settings: CameraAudio, notifier: Notifier) {
+    handle.set_analyzer(create(id, settings, notifier));
+}
+
+pub(super) fn sync(id: &DeviceId, settings: CameraAudio, notifier: Notifier, tiles: &Tiles) {
+    if let Some(handle) = tiles.handles.get(id) {
+        attach(handle, id.clone(), settings, notifier);
+    }
 }
 
 fn next_alert_id() -> AlarmId {

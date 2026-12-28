@@ -201,11 +201,12 @@ fn spawn_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) -> bool {
         rt.repaint.clone(),
     );
     #[cfg(feature = "preview")]
-    handle.set_analyzer(audio_analyzer::create(
+    audio_analyzer::attach(
+        &handle,
         id.clone(),
         state.settings.audio.camera(&id),
         rt.notifier(),
-    ));
+    );
     if let Some(o) = upgrade {
         handle.switch_stream_to(o, chosen);
     }
@@ -563,15 +564,12 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         }
         Effect::StartTile(id) => start_tile(state, rt, id),
         #[cfg(feature = "preview")]
-        Effect::SyncAudioAnalyzer(id) => {
-            if let Some(handle) = rt.tiles.handles.get(&id) {
-                handle.set_analyzer(audio_analyzer::create(
-                    id.clone(),
-                    state.settings.audio.camera(&id),
-                    rt.notifier(),
-                ));
-            }
-        }
+        Effect::SyncAudioAnalyzer(id) => audio_analyzer::sync(
+            &id,
+            state.settings.audio.camera(&id),
+            rt.notifier(),
+            &rt.tiles,
+        ),
         Effect::StopTile(id) => rt.tiles.stop(&id),
         Effect::ApplyDecoder => rt.restart_tiles(state),
         Effect::SwitchStream(id, stream) => {
