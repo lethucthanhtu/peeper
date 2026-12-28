@@ -24,6 +24,7 @@ pub fn notification_kind(kind: &EventKind) -> NotificationKind {
         | EventKind::Intrusion
         | EventKind::Pir
         | EventKind::SceneChange => NotificationKind::Motion,
+        // Speech stays Other: mobile has no analyzer and must not claim a Sound or Person alert.
         EventKind::Sound | EventKind::BabyCry => NotificationKind::Sound,
         EventKind::LowBattery => NotificationKind::LowBattery,
         EventKind::Offline | EventKind::VideoLoss => NotificationKind::Offline,
@@ -138,6 +139,10 @@ mod tests {
         assert_eq!(
             notification_kind(&EventKind::BabyCry),
             NotificationKind::Sound
+        );
+        assert_eq!(
+            notification_kind(&EventKind::Speech),
+            NotificationKind::Other
         );
         assert_eq!(
             notification_kind(&EventKind::LowBattery),

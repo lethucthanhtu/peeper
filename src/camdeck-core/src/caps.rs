@@ -120,6 +120,8 @@ pub enum EventKind {
     Pir,
     /// Loud or abnormal sound.
     Sound,
+    /// Local speech analysis detected speech; it never identifies a person.
+    Speech,
     BabyCry,
     Doorbell,
     /// Lens covered or the camera moved.
@@ -151,7 +153,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// Every named kind, in display order.
-    pub const KNOWN: [EventKind; 25] = [
+    pub const KNOWN: [EventKind; 26] = [
         EventKind::Motion,
         EventKind::Person,
         EventKind::Vehicle,
@@ -161,6 +163,7 @@ impl EventKind {
         EventKind::Intrusion,
         EventKind::Pir,
         EventKind::Sound,
+        EventKind::Speech,
         EventKind::BabyCry,
         EventKind::Doorbell,
         EventKind::Tamper,
@@ -190,6 +193,7 @@ impl EventKind {
             EventKind::Intrusion => "intrusion",
             EventKind::Pir => "pir",
             EventKind::Sound => "sound",
+            EventKind::Speech => "speech",
             EventKind::BabyCry => "baby_cry",
             EventKind::Doorbell => "doorbell",
             EventKind::Tamper => "tamper",

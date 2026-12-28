@@ -777,6 +777,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::EventKindIntrusion => "Xâm nhập khu vực",
         Key::EventKindPir => "Cảm biến hồng ngoại",
         Key::EventKindSound => "Phát hiện âm thanh",
+        Key::EventKindSpeech => "Phát hiện lời nói",
         Key::EventKindBabyCry => "Em bé khóc",
         Key::EventKindDoorbell => "Chuông cửa",
         Key::EventKindTamper => "Ống kính bị che",

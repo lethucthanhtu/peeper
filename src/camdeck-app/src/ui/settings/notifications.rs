@@ -73,7 +73,7 @@ pub(crate) fn notification_kind_groups() -> [(Key, Vec<EventKind>); 4] {
         ),
         (
             Key::SettingsNotificationsGroupSound,
-            vec![K::Sound, K::BabyCry, K::Doorbell, K::DoorContact],
+            vec![K::Sound, K::Speech, K::BabyCry, K::Doorbell, K::DoorContact],
         ),
         (
             Key::SettingsNotificationsGroupSafety,

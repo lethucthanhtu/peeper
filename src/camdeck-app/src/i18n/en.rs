@@ -785,6 +785,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::EventKindIntrusion => "Area intrusion",
         Key::EventKindPir => "PIR alarm",
         Key::EventKindSound => "Sound detected",
+        Key::EventKindSpeech => "Speech detected",
         Key::EventKindBabyCry => "Baby crying",
         Key::EventKindDoorbell => "Doorbell",
         Key::EventKindTamper => "Lens blocked",

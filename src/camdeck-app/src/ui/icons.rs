@@ -164,6 +164,7 @@ pub fn event_kind_icon(kind: &camdeck_core::caps::EventKind) -> Icon {
         K::Intrusion => Icon::Region,
         K::Pir => Icon::Pir,
         K::Sound => Icon::Speaker,
+        K::Speech => Icon::Mic,
         K::BabyCry => Icon::Baby,
         K::Doorbell => Icon::Doorbell,
         K::Tamper => Icon::Tamper,

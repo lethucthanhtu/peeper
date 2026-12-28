@@ -15,6 +15,7 @@
 pub mod decode;
 pub mod resample;
 pub mod sink;
+pub mod vad;
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering::Relaxed;

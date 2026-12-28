@@ -69,6 +69,7 @@ fn sweep_cannot_cause(kind: &EventKind) -> bool {
         | EventKind::LineCrossing
         | EventKind::Intrusion
         | EventKind::Sound
+        | EventKind::Speech
         | EventKind::Tamper
         | EventKind::SceneChange
         | EventKind::VideoLoss
