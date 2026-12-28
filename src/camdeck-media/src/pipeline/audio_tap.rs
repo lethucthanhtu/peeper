@@ -3,9 +3,9 @@
 use camdeck_core::caps::Codec;
 use camdeck_core::sync::lock;
 
-use super::{AccessUnit, AudioPacket, AudioTap, Recorder, Shared, Tap};
 #[cfg(feature = "preview")]
 use super::AudioAnalyzer;
+use super::{AccessUnit, AudioPacket, AudioTap, Recorder, Shared, Tap};
 
 impl Shared {
     pub(crate) fn tap(&self, codec: Codec, au: &AccessUnit) {
@@ -27,7 +27,7 @@ impl Shared {
     }
 
     #[cfg(feature = "preview")]
-    fn analyzer(&self) -> Option<std::sync::Arc<AudioAnalyzer>> {
+    pub(super) fn analyzer(&self) -> Option<std::sync::Arc<AudioAnalyzer>> {
         lock(&self.analyzer).clone()
     }
 

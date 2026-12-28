@@ -7,9 +7,9 @@ use camdeck_core::error::Error;
 use camdeck_core::frame::FrameSlot;
 use tokio::sync::oneshot;
 
-use super::{AudioTap, Ctrl, DemuxStats, PipelineHandle, Recorder, pack, pack_crop};
 #[cfg(feature = "preview")]
 use super::AudioAnalyzer;
+use super::{AudioTap, Ctrl, DemuxStats, PipelineHandle, Recorder, pack, pack_crop};
 use camdeck_core::frame::CropRect;
 
 impl PipelineHandle {
@@ -61,7 +61,10 @@ impl PipelineHandle {
         self.shared.closed.store(true, Relaxed);
         self.shared.set_recorder(None);
         #[cfg(feature = "preview")]
-        self.shared.set_analyzer(None);
+        if let Some(analyzer) = self.shared.analyzer() {
+            analyzer.gap();
+            self.shared.set_analyzer(None);
+        }
         if let Some(task) = self.task.take() {
             task.abort();
         }

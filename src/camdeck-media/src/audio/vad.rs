@@ -100,6 +100,12 @@ impl EnergyVad {
         self.candidates.clear();
     }
 
+    /// Forgets the learned room level after a long stream outage.
+    pub fn reset_floor(&mut self) {
+        self.floor.clear();
+        self.gap();
+    }
+
     fn analyze(&mut self, samples: &[f32]) -> Frame {
         let peak = samples
             .iter()

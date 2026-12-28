@@ -30,9 +30,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use self::decode_cpu::CpuDecoder;
 use self::decode_hw::HwDecoder;
-use crate::audio::{AudioPacket, AudioTap};
 #[cfg(feature = "preview")]
 use crate::audio::AudioAnalyzer;
+use crate::audio::{AudioPacket, AudioTap};
 use crate::demux::{AccessUnit, ConnectError, QUEUE_DEPTH, RtspStream, Tap, sps_profile};
 use crate::device_manager::DeviceManager;
 use crate::path::{

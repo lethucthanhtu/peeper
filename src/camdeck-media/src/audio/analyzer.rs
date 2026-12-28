@@ -74,6 +74,10 @@ impl Default for AnalyzerSettings {
 
 /// Hypothesis: the numbers are published at 4 Hz. Status changes and alerts never wait.
 const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
+/// Hypothesis: a camera that stays open for this long without audio reports why it cannot hear.
+const NO_AUDIO_TIMEOUT: Duration = Duration::from_secs(10);
+/// Hypothesis: keep the learned room floor across only short reconnect outages.
+const FLOOR_SURVIVAL_GAP: Duration = Duration::from_secs(60);
 
 /// Compressed packets waiting for the worker; when full, the oldest is dropped and counted.
 const QUEUE_DEPTH: usize = 8;
@@ -81,9 +85,17 @@ const QUEUE_DEPTH: usize = 8;
 #[derive(Default)]
 struct QueueState {
     packets: VecDeque<AudioPacket>,
+    gap_at: Option<Instant>,
     dropped: u64,
     counters: AlertCounters,
     closed: bool,
+}
+
+enum Next {
+    Packet(AudioPacket, u64),
+    Gap(Instant, u64),
+    TimedOut,
+    Closed,
 }
 
 /// Every wait condition lives under `state`, so a wakeup cannot be lost.
@@ -98,19 +110,38 @@ impl Queue {
         lock(&self.state)
     }
 
-    /// Waits for the next packet and the drop count at the moment it was taken. `None` once
-    /// the queue is closed.
-    fn next(&self) -> Option<(AudioPacket, u64)> {
+    /// Waits for a packet, a known stream gap, or the no-audio timeout.
+    fn next(&self, timeout: Duration) -> Next {
         let mut state = self.state();
         loop {
             if state.closed {
-                return None;
+                return Next::Closed;
+            }
+            if let Some(at) = state.gap_at.take() {
+                return Next::Gap(at, state.dropped);
             }
             if let Some(packet) = state.packets.pop_front() {
-                return Some((packet, state.dropped));
+                return Next::Packet(packet, state.dropped);
             }
-            state = self.wake.wait(state).unwrap_or_else(|e| e.into_inner());
+            let (next, result) = self
+                .wake
+                .wait_timeout(state, timeout)
+                .unwrap_or_else(|e| e.into_inner());
+            state = next;
+            if result.timed_out() {
+                return Next::TimedOut;
+            }
         }
+    }
+
+    fn gap(&self) {
+        let mut state = self.state();
+        if state.closed {
+            return;
+        }
+        state.packets.clear();
+        state.gap_at = Some(Instant::now());
+        self.wake.notify_one();
     }
 }
 
@@ -154,6 +185,11 @@ impl AudioAnalyzer {
         self.queue.wake.notify_one();
     }
 
+    /// Marks a closed or replaced stream as unknown before another session can feed this analyzer.
+    pub fn gap(&self) {
+        self.queue.gap();
+    }
+
     pub fn dropped_packets(&self) -> u64 {
         self.queue.state().dropped
     }
@@ -180,8 +216,15 @@ fn run(queue: &Queue, settings: AnalyzerSettings, callback: &dyn Fn(AnalyzerSnap
         }
     };
     let mut worker = Worker::new(settings);
-    while let Some((packet, dropped)) = queue.next() {
-        worker.process(&packet, dropped, Instant::now(), &publish);
+    loop {
+        match queue.next(NO_AUDIO_TIMEOUT) {
+            Next::Packet(packet, dropped) => {
+                worker.process(&packet, dropped, Instant::now(), &publish);
+            }
+            Next::Gap(at, dropped) => worker.gap(at, dropped, &publish),
+            Next::TimedOut => worker.no_audio(Instant::now(), &publish),
+            Next::Closed => break,
+        }
         queue.state().counters = worker.policy.counters();
     }
 }
@@ -193,6 +236,7 @@ struct Worker {
     vad: EnergyVad,
     policy: AlertPolicy,
     seen_dropped: u64,
+    last_packet: Option<Instant>,
     /// Status and time of the last published snapshot.
     published: Option<(AnalyzerStatus, Instant)>,
 }
@@ -205,6 +249,7 @@ impl Worker {
             vad: EnergyVad::new(settings.sensitivity),
             policy: AlertPolicy::new(settings.cooldown),
             seen_dropped: 0,
+            last_packet: None,
             published: None,
         }
     }
@@ -225,7 +270,7 @@ impl Worker {
         };
         if dropped != self.seen_dropped {
             self.seen_dropped = dropped;
-            self.reset_after_gap();
+            self.reset_after_gap(false);
             self.publish(unmeasured(AnalyzerStatus::Degraded), now, publish);
         }
         if self
@@ -262,6 +307,35 @@ impl Worker {
             };
             self.publish(snapshot, now, publish);
         }
+        self.last_packet = Some(now);
+    }
+
+    fn gap(&mut self, now: Instant, dropped: u64, publish: &dyn Fn(AnalyzerSnapshot)) {
+        let reset_floor = self
+            .last_packet
+            .is_some_and(|last| now.saturating_duration_since(last) >= FLOOR_SURVIVAL_GAP);
+        self.reset_after_gap(reset_floor);
+        self.publish(
+            AnalyzerSnapshot {
+                status: AnalyzerStatus::Degraded,
+                dropped_packets: dropped,
+                ..AnalyzerSnapshot::default()
+            },
+            now,
+            publish,
+        );
+    }
+
+    fn no_audio(&mut self, now: Instant, publish: &dyn Fn(AnalyzerSnapshot)) {
+        self.publish(
+            AnalyzerSnapshot {
+                status: AnalyzerStatus::NoAudio,
+                dropped_packets: self.seen_dropped,
+                ..AnalyzerSnapshot::default()
+            },
+            now,
+            publish,
+        );
     }
 
     fn status(&self, frame: &Frame, now: Instant) -> AnalyzerStatus {
@@ -295,10 +369,14 @@ impl Worker {
 
     /// Lost audio is unknown, never quiet. No decoder, resampler or partial VAD frame may join
     /// samples from both sides of the gap, or the join would train the noise floor.
-    fn reset_after_gap(&mut self) {
+    fn reset_after_gap(&mut self, reset_floor: bool) {
         self.decoder = None;
         self.resampler = Resampler::new(1);
-        self.vad.gap();
+        if reset_floor {
+            self.vad.reset_floor();
+        } else {
+            self.vad.gap();
+        }
     }
 }
 
@@ -371,6 +449,15 @@ mod tests {
                 self.now += Duration::from_millis(10);
             }
             out
+        }
+
+        fn gap_after(&mut self, gap: Duration) -> Vec<AnalyzerSnapshot> {
+            self.now += gap;
+            let out = RefCell::new(Vec::new());
+            self.worker.gap(self.now, 0, &|snapshot| {
+                out.borrow_mut().push(snapshot);
+            });
+            out.into_inner()
         }
     }
 
@@ -464,6 +551,52 @@ mod tests {
     }
 
     #[test]
+    fn no_audio_is_reported_after_the_timeout_and_a_packet_recovers() {
+        let mut bench = Bench::new(AnalyzerSettings::default());
+        let queue = Queue::default();
+        assert!(matches!(
+            queue.next(Duration::from_millis(1)),
+            Next::TimedOut
+        ));
+        let out = RefCell::new(Vec::new());
+        bench.now += NO_AUDIO_TIMEOUT;
+        bench.worker.no_audio(bench.now, &|snapshot| {
+            out.borrow_mut().push(snapshot);
+        });
+        let no_audio = out.into_inner();
+        assert_eq!(no_audio[0].status, AnalyzerStatus::NoAudio);
+        let recovered = bench.process(&mulaw(QUIET, 160), 0);
+        assert_eq!(recovered[0].status, AnalyzerStatus::Listening);
+    }
+
+    #[test]
+    fn reconnect_gap_keeps_the_floor_only_under_one_minute() {
+        let mut short = Bench::new(AnalyzerSettings::default());
+        short.play(&[QUIET], 110);
+        assert_eq!(
+            short.gap_after(FLOOR_SURVIVAL_GAP - Duration::from_secs(1))[0].status,
+            AnalyzerStatus::Degraded
+        );
+        assert_eq!(
+            short.worker.vad.push(&vec![0.001; 160])[0].quality,
+            Quality::Good,
+            "a short reconnect keeps the floor"
+        );
+
+        let mut long = Bench::new(AnalyzerSettings::default());
+        long.play(&[QUIET], 110);
+        assert_eq!(
+            long.gap_after(FLOOR_SURVIVAL_GAP)[0].status,
+            AnalyzerStatus::Degraded
+        );
+        assert_eq!(
+            long.worker.vad.push(&vec![0.001; 160])[0].quality,
+            Quality::Unknown,
+            "a minute-long outage resets the floor"
+        );
+    }
+
+    #[test]
     fn gap_clears_speech_evidence_but_keeps_the_noise_floor() {
         let mut bench = Bench::new(AnalyzerSettings::default());
         bench.play(&[QUIET], 110);
@@ -492,7 +625,7 @@ mod tests {
     fn a_status_change_does_not_wait_for_the_interval() {
         let mut bench = Bench::new(AnalyzerSettings::default());
         assert_eq!(bench.play(&[QUIET], 3).len(), 1);
-        let out = bench.play(&[MULAW_MAX], 1);
+        let out = bench.process(&mulaw(MULAW_MAX, 160), 0);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].status, AnalyzerStatus::LowQuality);
     }
