@@ -30,7 +30,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use self::decode_cpu::CpuDecoder;
 use self::decode_hw::HwDecoder;
-use crate::audio::{AudioAnalyzer, AudioPacket, AudioTap};
+use crate::audio::{AudioPacket, AudioTap};
+#[cfg(feature = "preview")]
+use crate::audio::AudioAnalyzer;
 use crate::demux::{AccessUnit, ConnectError, QUEUE_DEPTH, RtspStream, Tap, sps_profile};
 use crate::device_manager::DeviceManager;
 use crate::path::{
@@ -96,6 +98,7 @@ pub(crate) struct Shared {
     record: Mutex<Option<Arc<Recorder>>>,
     /// The tile's audio tap; fed only while this pipeline has a frame slot (is current).
     audio: Mutex<Option<Arc<AudioTap>>>,
+    #[cfg(feature = "preview")]
     analyzer: Mutex<Option<Arc<AudioAnalyzer>>>,
     #[cfg(feature = "fault-injection")]
     slow_ns: AtomicU64,
@@ -187,6 +190,7 @@ impl Shared {
             slot: Mutex::new(slot),
             record: Mutex::new(None),
             audio: Mutex::new(None),
+            #[cfg(feature = "preview")]
             analyzer: Mutex::new(None),
             #[cfg(feature = "fault-injection")]
             slow_ns: AtomicU64::new(0),

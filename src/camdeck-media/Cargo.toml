@@ -20,6 +20,9 @@ undocumented_unsafe_blocks = "warn"
 unused_dependencies = "allow"
 
 [features]
+# Developer-only speech analyzer. Production/default media builds keep its worker and decoder
+# out of the dependency graph.
+preview = []
 # Test-only hooks that simulate device loss and decoder faults.
 fault-injection = []
 

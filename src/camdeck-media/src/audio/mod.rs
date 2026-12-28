@@ -12,11 +12,14 @@
 //! to [`MAX_LATE`] when it is early and drops it when it is more than [`MAX_LATE`] late.
 //! Nothing in the audio path ever blocks the demux or the video decoder.
 
+#[cfg(feature = "preview")]
 pub mod analyzer;
 pub mod decode;
 pub mod resample;
 pub mod sink;
+#[cfg(feature = "preview")]
 pub mod vad;
+#[cfg(feature = "preview")]
 pub use self::analyzer::{AnalyzerSnapshot, AnalyzerStatus, AudioAnalyzer};
 
 use std::collections::VecDeque;
