@@ -2,6 +2,7 @@
 
 - Status: Accepted 2026-12-13 (owner decisions 1 to 7 below, all A)
 - Date: 2026-12-13
+- S2 status (2026-12-28): preview-only speech alerts are wired for opted-in, already-open streams; alert policy, status presentation and synthetic wiring tests exist. Detection quality is not measured, and release remains blocked on the privacy update and counsel approval.
 
 ## Context
 

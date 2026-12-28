@@ -1080,10 +1080,10 @@ In **Settings > Notifications**:
   one switch per camera, and every switch is off until you turn it on. A camera that is on also
   shows **Sensitivity** (**High**, **Normal** or **Low**) and **Cooldown (seconds)**, from 10 to
   600.
-  - **It gives no alerts yet.** Peeper saves your choice, but the part that listens for speech is
-    not connected to these switches.
-  - That part is made to work on this PC, and only on a camera whose stream is already open. It
-    does not open a stream to listen.
+  - It listens only while that camera's stream is already open. It does not open a stream to
+    listen, and a camera that is not streaming never looks armed.
+  - When it hears speech, Peeper sends a local **Speech detected** alert. Settings and the tile
+    show whether the analyzer is listening, waiting for cooldown, or cannot hear the stream.
   - It compares sound level with the background noise. It does not know who speaks or what is
     said, and TV, radio or other loud sound can cause false alerts.
   - It works on the sound in memory and saves no audio. A recording you make yourself is separate

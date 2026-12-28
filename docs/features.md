@@ -101,7 +101,7 @@ build and an unsigned iOS build, and neither has a recorded test on a real phone
 | Story: match by appearance | Partly: works, but has no switch in Settings. On `main` a first install turns it on; otherwise only a line in the config file does. Needs the tracking story on | – | Not yet | Not yet |
 | Story: alerts | Not yet: the config field exists, nothing reads it | – | Not yet | Not yet |
 | Learned paths, kept after a restart ([ADR-0078](adr/0078-2d-map-automatic-calibration.md)) | On main (not released) | – | Not yet | Not yet |
-| Speech alert, captions, lowering other sound ([ADR-0079](adr/0079-audio-intelligence-talk-detection-captions-ducking.md)) | Not yet | – | Not yet | Not yet |
+| Speech alert, captions, lowering other sound ([ADR-0079](adr/0079-audio-intelligence-talk-detection-captions-ducking.md)) | Preview only: experimental speech alert on an already-open stream; captions and ducking not yet | – | Not yet | Not yet |
 
 ### Map
 

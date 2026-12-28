@@ -153,19 +153,16 @@ fn speech_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
         return;
     }
     ui.add_space(space::MD);
-    theme::section_heading(ui, "Speech alerts");
-    section_hint(
-        ui,
-        "TV or radio can cause false alerts. Only streaming cameras are analysed.",
-    );
+    theme::section_heading(ui, i18n::speech_status::title());
+    section_hint(ui, i18n::speech_status::hint());
     theme::settings_group(ui, |ui| {
         for cam in &state.cameras {
             let mut value = state.settings.audio.camera(&cam.id);
-            let label = format!("{} · Experimental", cam.name);
+            let label = i18n::speech_status::camera_label(&cam.name);
             let mut changed = theme::toggle_row(
                 ui,
                 &label,
-                Some("TV or radio can cause false alerts. Only streaming cameras are analysed."),
+                Some(i18n::speech_status::hint()),
                 &mut value.speech,
             )
             .changed();
@@ -173,11 +170,11 @@ fn speech_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
                 speech_status_line(ui, state, &cam.id, &cam.name);
                 theme::settings_divider(ui);
                 ui.horizontal(|ui| {
-                    ui.label("Sensitivity");
+                    ui.label(i18n::speech_status::sensitivity());
                     for (sensitivity, label) in [
-                        (AudioSensitivity::High, "High"),
-                        (AudioSensitivity::Normal, "Normal"),
-                        (AudioSensitivity::Low, "Low"),
+                        (AudioSensitivity::High, i18n::speech_status::high()),
+                        (AudioSensitivity::Normal, i18n::speech_status::normal()),
+                        (AudioSensitivity::Low, i18n::speech_status::low()),
                     ] {
                         if ui
                             .selectable_label(value.sensitivity == sensitivity, label)
@@ -190,14 +187,18 @@ fn speech_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
                 });
                 theme::settings_divider(ui);
                 ui.horizontal(|ui| {
-                    ui.label("Cooldown (seconds)");
-                    changed |= ui
-                        .add(
-                            egui::DragValue::new(&mut value.cooldown_s)
-                                .range(10..=600)
-                                .speed(10),
-                        )
-                        .changed();
+                    let cooldown = i18n::speech_status::cooldown_seconds();
+                    ui.label(cooldown);
+                    let response = ui.add(
+                        egui::DragValue::new(&mut value.cooldown_s)
+                            .range(10..=600)
+                            .speed(10),
+                    );
+                    response.widget_info(|| {
+                        let label = format!("{}, {cooldown}", cam.name);
+                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, label)
+                    });
+                    changed |= response.changed();
                 });
             }
             if changed {

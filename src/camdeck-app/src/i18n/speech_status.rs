@@ -10,6 +10,28 @@ words!(
     "Speech alerts",
     "Cảnh báo tiếng nói"
 );
+words!(experimental, experimental_in, "Experimental", "Thử nghiệm");
+words!(
+    hint,
+    hint_in,
+    "TV or radio can cause false alerts. Only streaming cameras are analysed.",
+    "TV hoặc radio có thể gây cảnh báo nhầm. Chỉ camera đang phát trực tiếp được phân tích."
+);
+words!(sensitivity, sensitivity_in, "Sensitivity", "Độ nhạy");
+words!(
+    cooldown_seconds,
+    cooldown_seconds_in,
+    "Cooldown (seconds)",
+    "Thời gian chờ (giây)"
+);
+words!(high, high_in, "High", "Cao");
+words!(normal, normal_in, "Normal", "Bình thường");
+words!(low, low_in, "Low", "Thấp");
+
+/// The per-camera switch label.
+pub fn camera_label(camera: &str) -> String {
+    format!("{camera} · {}", experimental())
+}
 
 /// "Speech alerts: Listening", for a screen reader and the tile's tip.
 pub fn titled(status: SpeechStatus) -> String {
