@@ -9,13 +9,13 @@
 1034 helpers/ezviz-cas/src/vtm.rs
 899 src/camdeck-app/src/actions/dispatch.rs
 907 src/camdeck-app/src/app.rs
-3346 src/camdeck-app/src/composition/mod.rs
+3344 src/camdeck-app/src/composition/mod.rs
 1531 src/camdeck-app/src/composition/ptz_observer.rs
 1002 src/camdeck-app/src/composition/runtime.rs
 1180 src/camdeck-app/src/composition/tiles.rs
 1395 src/camdeck-app/src/detect/worker.rs
 1797 src/camdeck-app/src/i18n/en.rs
-4094 src/camdeck-app/src/i18n/mod.rs
+4023 src/camdeck-app/src/i18n/mod.rs
 1775 src/camdeck-app/src/i18n/vi.rs
 1940 src/camdeck-app/src/mcp.rs
 862 src/camdeck-app/src/mcp_http.rs
@@ -29,7 +29,7 @@
 1218 src/camdeck-app/src/ui/detection_area.rs
 1439 src/camdeck-app/src/ui/fullscreen.rs
 1801 src/camdeck-app/src/ui/grid.rs
-1184 src/camdeck-app/src/ui/icons.rs
+1170 src/camdeck-app/src/ui/icons.rs
 1449 src/camdeck-app/src/ui/import.rs
 3109 src/camdeck-app/src/ui/mod.rs
 2412 src/camdeck-app/src/ui/modal.rs
@@ -75,7 +75,7 @@
 838 src/camdeck-media/src/demux.rs
 935 src/camdeck-media/src/pipe_common.rs
 1596 src/camdeck-media/src/recorder.rs
-2339 src/camdeck-media/src/runner.rs
+2323 src/camdeck-media/src/runner.rs
 2453 src/camdeck-media/src/session.rs
 860 src/camdeck-media/src/talk/session.rs
 907 src/camdeck-mobile/src/cloud.rs
