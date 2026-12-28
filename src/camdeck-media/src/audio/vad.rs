@@ -13,16 +13,37 @@ const FRAME_SAMPLES: usize = 160;
 const FLOOR_FRAMES: usize = 6_000;
 /// Hypothesis: do not classify during the first second because the floor is unknown.
 const FLOOR_WARMUP_FRAMES: usize = 100;
-/// Hypothesis: a 9 dB margin separates speech-like bursts from the learned floor.
-const NORMAL_MARGIN_DB: f32 = 9.0;
-/// Hypothesis: samples near full scale are low quality, never evidence of quiet.
-const CLIPPED_PEAK: f32 = 0.99;
+/// Hypothesis: samples near full scale are low quality, never evidence of quiet. G.711 cannot
+/// reach 1.0: its loudest code decodes to 0.9803 (mu-law) or 0.9844 (A-law), and the next one
+/// down to at most 0.9532.
+const CLIPPED_PEAK: f32 = 0.98;
 /// Hypothesis: 1.5 seconds of evidence in a three-second window is required.
 const EVIDENCE_FRAMES: usize = 300;
 const EVIDENCE_MIN_SPEECH_FRAMES: usize = 150;
 /// Hypothesis: loud frames whose levels spread (90th minus 10th percentile) less than 6 dB
 /// are steady noise such as a fan, not speech, which changes level all the time.
 const STEADY_SPREAD_DB: f32 = 6.0;
+
+/// How far above the noise floor a frame must be to count as speech.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sensitivity {
+    High,
+    #[default]
+    Normal,
+    Low,
+}
+
+impl Sensitivity {
+    /// Hypotheses. The evidence share stays at 1.5 of 3 seconds for every preset, because the
+    /// Settings meter marks that one value.
+    fn margin_db(self) -> f32 {
+        match self {
+            Sensitivity::High => 6.0,
+            Sensitivity::Normal => 9.0,
+            Sensitivity::Low => 12.0,
+        }
+    }
+}
 
 /// Quality of one analyzed frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +57,9 @@ pub enum Quality {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     pub speech: bool,
+    /// Share of the last three seconds that is speech, 0-100 %. Audio not heard yet, or lost,
+    /// is not speech, so evidence never holds below 50 %.
+    pub speech_share: u8,
     pub snr_db: Option<f32>,
     pub quality: Quality,
     pub evidence: bool,
@@ -44,6 +68,7 @@ pub struct Frame {
 /// Stateful 16 kHz mono energy VAD. It neither owns threads nor stores audio.
 #[derive(Debug, Default)]
 pub struct EnergyVad {
+    sensitivity: Sensitivity,
     partial: Vec<f32>,
     floor: VecDeque<f32>,
     /// Level of each speech candidate in the evidence window; `None` for any other frame.
@@ -51,6 +76,13 @@ pub struct EnergyVad {
 }
 
 impl EnergyVad {
+    pub fn new(sensitivity: Sensitivity) -> Self {
+        Self {
+            sensitivity,
+            ..Self::default()
+        }
+    }
+
     /// Adds 16 kHz mono samples and returns complete analysis frames.
     pub fn push(&mut self, samples: &[f32]) -> Vec<Frame> {
         self.partial.extend_from_slice(samples);
@@ -76,6 +108,7 @@ impl EnergyVad {
             self.push_candidate(None);
             return Frame {
                 speech: false,
+                speech_share: self.window().speech_share,
                 snr_db: None,
                 quality: Quality::Low,
                 evidence: false,
@@ -91,6 +124,7 @@ impl EnergyVad {
             self.floor.push_back(db);
             return Frame {
                 speech: false,
+                speech_share: 0,
                 snr_db: None,
                 quality: Quality::Unknown,
                 evidence: false,
@@ -98,13 +132,10 @@ impl EnergyVad {
         }
         let floor = percentile_20(&self.floor);
         let snr_db = db - floor;
-        let candidate = snr_db >= NORMAL_MARGIN_DB;
+        let candidate = snr_db >= self.sensitivity.margin_db();
         self.push_candidate(candidate.then_some(db));
-        // Too few candidates to judge: a candidate counts as speech, but is not evidence yet.
-        let spread = candidate_spread_db(&self.candidates);
-        let steady = spread.is_some_and(|spread| spread < STEADY_SPREAD_DB);
-        let evidence = spread.is_some() && !steady;
-        let speech = candidate && !steady;
+        let window = self.window();
+        let speech = candidate && !window.steady;
         if !speech {
             self.floor.push_back(db);
             if self.floor.len() > FLOOR_FRAMES {
@@ -113,9 +144,27 @@ impl EnergyVad {
         }
         Frame {
             speech,
+            speech_share: window.speech_share,
             snr_db: Some(snr_db),
             quality: Quality::Good,
-            evidence,
+            evidence: window.evidence,
+        }
+    }
+
+    /// Judges the last three seconds. With too few candidates to judge, a candidate counts as
+    /// speech, but is not evidence yet.
+    fn window(&self) -> Window {
+        let spread = candidate_spread_db(&self.candidates);
+        let steady = spread.is_some_and(|spread| spread < STEADY_SPREAD_DB);
+        let speech_frames = if steady {
+            0
+        } else {
+            self.candidates.iter().flatten().count()
+        };
+        Window {
+            steady,
+            evidence: spread.is_some() && !steady,
+            speech_share: u8::try_from(speech_frames * 100 / EVIDENCE_FRAMES).unwrap_or(100),
         }
     }
 
@@ -125,6 +174,13 @@ impl EnergyVad {
             self.candidates.pop_front();
         }
     }
+}
+
+/// Verdict on the evidence window.
+struct Window {
+    steady: bool,
+    evidence: bool,
+    speech_share: u8,
 }
 
 fn percentile_20(values: &VecDeque<f32>) -> f32 {
@@ -173,6 +229,53 @@ mod tests {
         let mut vad = EnergyVad::default();
         let out = vad.push(&frames(1.0, 1));
         assert_eq!(out[0].quality, Quality::Low);
+    }
+
+    #[test]
+    fn speech_share_rolls_over_three_seconds() {
+        let mut vad = EnergyVad::default();
+        vad.push(&frames(0.001, FLOOR_WARMUP_FRAMES));
+        // Levels 12 dB apart, so the burst is speech and not steady noise.
+        let burst: Vec<f32> = (0..EVIDENCE_MIN_SPEECH_FRAMES)
+            .flat_map(|n| frames(if n % 2 == 0 { 0.4 } else { 0.1 }, 1))
+            .collect();
+        let rising = vad.push(&burst);
+        assert_eq!(rising[29].speech_share, 10);
+        assert_eq!(rising[148].speech_share, 49);
+        assert!(!rising[148].evidence);
+        assert_eq!(rising[149].speech_share, 50);
+        assert!(rising[149].evidence);
+
+        // The burst stays in the window for 1.5 s of quiet, then leaves it frame by frame.
+        let falling = vad.push(&frames(0.001, EVIDENCE_FRAMES));
+        assert_eq!(falling[149].speech_share, 50);
+        assert_eq!(falling[179].speech_share, 40);
+        assert_eq!(falling[299].speech_share, 0);
+    }
+
+    #[test]
+    fn steady_noise_has_no_speech_share() {
+        let mut vad = EnergyVad::default();
+        vad.push(&frames(0.001, FLOOR_WARMUP_FRAMES));
+        let out = vad.push(&frames(0.1, EVIDENCE_FRAMES));
+        assert_eq!(out[299].speech_share, 0);
+    }
+
+    #[test]
+    fn sensitivity_sets_the_snr_margin() {
+        let heard = |sensitivity, gain_db: f32| {
+            let mut vad = EnergyVad::new(sensitivity);
+            vad.push(&frames(0.001, FLOOR_WARMUP_FRAMES));
+            vad.push(&frames(0.001 * 10.0_f32.powf(gain_db / 20.0), 1))[0].speech
+        };
+        let all = |gain_db| {
+            [Sensitivity::High, Sensitivity::Normal, Sensitivity::Low]
+                .map(|sensitivity| heard(sensitivity, gain_db))
+        };
+        assert_eq!(all(5.0), [false, false, false]);
+        assert_eq!(all(7.5), [true, false, false]);
+        assert_eq!(all(10.5), [true, true, false]);
+        assert_eq!(all(13.0), [true, true, true]);
     }
 
     #[test]
@@ -268,7 +371,7 @@ mod tests {
 
     /// Smallest and largest candidate spread over every full window, for a fixed floor.
     fn spread_range(samples: &[f32], floor_rms: f32) -> (f32, f32) {
-        let threshold = 20.0 * floor_rms.log10() + NORMAL_MARGIN_DB;
+        let threshold = 20.0 * floor_rms.log10() + Sensitivity::Normal.margin_db();
         let levels: Vec<Option<f32>> = samples
             .chunks_exact(FRAME_SAMPLES)
             .map(|frame| {

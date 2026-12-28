@@ -3,13 +3,19 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use camdeck_core::sync::lock;
 
 use super::decode::AudioDecoder;
 use super::resample::{Resampler, map_channels};
-use super::vad::{EnergyVad, Quality};
+use super::vad::{EnergyVad, Frame, Quality, Sensitivity};
 use super::{AudioCodec, AudioPacket};
+
+mod policy;
+
+pub use self::policy::AlertCounters;
+use self::policy::AlertPolicy;
 
 /// States reachable by the S2 analyzer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +24,7 @@ pub enum AnalyzerStatus {
     NotStreaming,
     Listening,
     Speech,
+    /// No speech now, and new speech would not alert yet.
     Cooldown,
     LowQuality,
     Degraded,
@@ -32,6 +39,8 @@ pub struct AnalyzerSnapshot {
     pub speech_share: u8,
     pub snr_margin_db: Option<f32>,
     pub dropped_packets: u64,
+    /// This snapshot raises a speech alert. It is true once per alert.
+    pub alert: bool,
 }
 
 impl Default for AnalyzerSnapshot {
@@ -41,9 +50,30 @@ impl Default for AnalyzerSnapshot {
             speech_share: 0,
             snr_margin_db: None,
             dropped_packets: 0,
+            alert: false,
         }
     }
 }
+
+/// Per-camera alert settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnalyzerSettings {
+    pub sensitivity: Sensitivity,
+    /// Least time between two alerts; never shorter than the 10 s merge gap.
+    pub cooldown: Duration,
+}
+
+impl Default for AnalyzerSettings {
+    fn default() -> Self {
+        Self {
+            sensitivity: Sensitivity::default(),
+            cooldown: Duration::from_secs(60),
+        }
+    }
+}
+
+/// Hypothesis: the numbers are published at 4 Hz. Status changes and alerts never wait.
+const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Compressed packets waiting for the worker; when full, the oldest is dropped and counted.
 const QUEUE_DEPTH: usize = 8;
@@ -52,6 +82,7 @@ const QUEUE_DEPTH: usize = 8;
 struct QueueState {
     packets: VecDeque<AudioPacket>,
     dropped: u64,
+    counters: AlertCounters,
     closed: bool,
 }
 
@@ -93,14 +124,22 @@ pub struct AudioAnalyzer {
 }
 
 impl AudioAnalyzer {
+    /// An analyzer with the default settings.
     pub fn new(
+        on_snapshot: impl Fn(AnalyzerSnapshot) + Send + Sync + 'static,
+    ) -> Result<Arc<Self>, String> {
+        Self::with_settings(AnalyzerSettings::default(), on_snapshot)
+    }
+
+    pub fn with_settings(
+        settings: AnalyzerSettings,
         on_snapshot: impl Fn(AnalyzerSnapshot) + Send + Sync + 'static,
     ) -> Result<Arc<Self>, String> {
         let queue = Arc::new(Queue::default());
         let worker_queue = Arc::clone(&queue);
         thread::Builder::new()
             .name("peeper-audio-analyzer".into())
-            .spawn(move || run(&worker_queue, &on_snapshot))
+            .spawn(move || run(&worker_queue, settings, &on_snapshot))
             .map_err(|error| format!("audio analyzer thread: {error}"))?;
         Ok(Arc::new(Self { queue }))
     }
@@ -118,6 +157,11 @@ impl AudioAnalyzer {
     pub fn dropped_packets(&self) -> u64 {
         self.queue.state().dropped
     }
+
+    /// Counts up to the last fully processed packet.
+    pub fn counters(&self) -> AlertCounters {
+        self.queue.state().counters
+    }
 }
 
 impl Drop for AudioAnalyzer {
@@ -129,39 +173,51 @@ impl Drop for AudioAnalyzer {
     }
 }
 
-fn run(queue: &Queue, callback: &dyn Fn(AnalyzerSnapshot)) {
+fn run(queue: &Queue, settings: AnalyzerSettings, callback: &dyn Fn(AnalyzerSnapshot)) {
     let publish = |snapshot| {
         if !queue.state().closed {
             callback(snapshot);
         }
     };
-    let mut worker = Worker::new();
+    let mut worker = Worker::new(settings);
     while let Some((packet, dropped)) = queue.next() {
-        worker.process(&packet, dropped, &publish);
+        worker.process(&packet, dropped, Instant::now(), &publish);
+        queue.state().counters = worker.policy.counters();
     }
 }
 
-/// Decode and VAD state, owned by the worker thread.
+/// Decode, VAD and alert state, owned by the worker thread.
 struct Worker {
     decoder: Option<(AudioCodec, AudioDecoder)>,
     resampler: Resampler,
     vad: EnergyVad,
+    policy: AlertPolicy,
     seen_dropped: u64,
+    /// Status and time of the last published snapshot.
+    published: Option<(AnalyzerStatus, Instant)>,
 }
 
 impl Worker {
-    fn new() -> Self {
+    fn new(settings: AnalyzerSettings) -> Self {
         Self {
             decoder: None,
             resampler: Resampler::new(1),
-            vad: EnergyVad::default(),
+            vad: EnergyVad::new(settings.sensitivity),
+            policy: AlertPolicy::new(settings.cooldown),
             seen_dropped: 0,
+            published: None,
         }
     }
 
     /// Analyzes one packet. `dropped` is the queue's drop count when the packet was taken: a
     /// change means audio is missing right before this packet.
-    fn process(&mut self, packet: &AudioPacket, dropped: u64, publish: &dyn Fn(AnalyzerSnapshot)) {
+    fn process(
+        &mut self,
+        packet: &AudioPacket,
+        dropped: u64,
+        now: Instant,
+        publish: &dyn Fn(AnalyzerSnapshot),
+    ) {
         let unmeasured = |status| AnalyzerSnapshot {
             status,
             dropped_packets: dropped,
@@ -170,7 +226,7 @@ impl Worker {
         if dropped != self.seen_dropped {
             self.seen_dropped = dropped;
             self.reset_after_gap();
-            publish(unmeasured(AnalyzerStatus::Degraded));
+            self.publish(unmeasured(AnalyzerStatus::Degraded), now, publish);
         }
         if self
             .decoder
@@ -183,12 +239,12 @@ impl Worker {
             self.vad.gap();
         }
         let Some((_, decoder)) = self.decoder.as_mut() else {
-            publish(unmeasured(AnalyzerStatus::UnsupportedCodec));
+            self.publish(unmeasured(AnalyzerStatus::UnsupportedCodec), now, publish);
             return;
         };
         let Ok(pcm) = decoder.decode(&packet.data) else {
             self.vad.gap();
-            publish(unmeasured(AnalyzerStatus::Degraded));
+            self.publish(unmeasured(AnalyzerStatus::Degraded), now, publish);
             return;
         };
         let mono = map_channels(&pcm.samples, pcm.channels, 1);
@@ -196,19 +252,45 @@ impl Worker {
         self.resampler
             .process(&mono, pcm.rate, 16_000, &mut samples);
         for frame in self.vad.push(&samples) {
-            let status = match frame.quality {
-                Quality::Low => AnalyzerStatus::LowQuality,
-                Quality::Unknown => AnalyzerStatus::Listening,
-                Quality::Good if frame.evidence => AnalyzerStatus::Speech,
-                Quality::Good => AnalyzerStatus::Listening,
-            };
-            publish(AnalyzerSnapshot {
-                status,
-                speech_share: u8::from(frame.speech) * 100,
+            let alert = self.policy.observe(&frame, now);
+            let snapshot = AnalyzerSnapshot {
+                status: self.status(&frame, now),
+                speech_share: frame.speech_share,
                 snr_margin_db: frame.snr_db,
                 dropped_packets: dropped,
-            });
+                alert,
+            };
+            self.publish(snapshot, now, publish);
         }
+    }
+
+    fn status(&self, frame: &Frame, now: Instant) -> AnalyzerStatus {
+        if frame.quality == Quality::Low {
+            AnalyzerStatus::LowQuality
+        } else if frame.evidence {
+            AnalyzerStatus::Speech
+        } else if self.policy.cooling_down(now) {
+            AnalyzerStatus::Cooldown
+        } else {
+            AnalyzerStatus::Listening
+        }
+    }
+
+    /// Passes on alerts and status changes at once, and anything else at 4 Hz.
+    fn publish(
+        &mut self,
+        snapshot: AnalyzerSnapshot,
+        now: Instant,
+        publish: &dyn Fn(AnalyzerSnapshot),
+    ) {
+        let waits = self.published.is_some_and(|(status, at)| {
+            status == snapshot.status && now.saturating_duration_since(at) < PUBLISH_INTERVAL
+        });
+        if waits && !snapshot.alert {
+            return;
+        }
+        self.published = Some((snapshot.status, now));
+        publish(snapshot);
     }
 
     /// Lost audio is unknown, never quiet. No decoder, resampler or partial VAD frame may join
@@ -225,13 +307,15 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-    use std::time::Duration;
 
     const TIMEOUT: Duration = Duration::from_secs(10);
     /// Mu-law codes: near-silent, and two loud unclipped levels 12 dB apart.
     const QUIET: u8 = 0xFE;
     const LOUD: u8 = 0x90;
     const LESS_LOUD: u8 = 0xB0;
+    /// Speech changes level all the time; a steady tone would count as noise.
+    const SPEECH: &[u8] = &[LOUD, LESS_LOUD];
+    const MULAW_MAX: u8 = 0x80;
 
     fn mulaw(code: u8, samples: usize) -> AudioPacket {
         AudioPacket {
@@ -257,10 +341,37 @@ mod tests {
         (analyzer, gate, rx)
     }
 
-    fn process(worker: &mut Worker, packet: &AudioPacket, dropped: u64) -> Vec<AnalyzerSnapshot> {
-        let out = RefCell::new(Vec::new());
-        worker.process(packet, dropped, &|snapshot| out.borrow_mut().push(snapshot));
-        out.into_inner()
+    /// A worker on a fake clock that only moves when told to.
+    struct Bench {
+        worker: Worker,
+        now: Instant,
+    }
+
+    impl Bench {
+        fn new(settings: AnalyzerSettings) -> Self {
+            Self {
+                worker: Worker::new(settings),
+                now: Instant::now(),
+            }
+        }
+
+        fn process(&mut self, packet: &AudioPacket, dropped: u64) -> Vec<AnalyzerSnapshot> {
+            let out = RefCell::new(Vec::new());
+            self.worker.process(packet, dropped, self.now, &|snapshot| {
+                out.borrow_mut().push(snapshot);
+            });
+            out.into_inner()
+        }
+
+        /// Plays `frames` 10 ms packets that cycle through `codes`, in real time.
+        fn play(&mut self, codes: &[u8], frames: usize) -> Vec<AnalyzerSnapshot> {
+            let mut out = Vec::new();
+            for code in codes.iter().cycle().take(frames) {
+                out.extend(self.process(&mulaw(*code, 80), 0));
+                self.now += Duration::from_millis(10);
+            }
+            out
+        }
     }
 
     #[test]
@@ -282,12 +393,19 @@ mod tests {
             analyzer.push(mulaw(QUIET, 160));
         }
         drop(gate);
-        // Each queued packet holds about two 10 ms frames, so eight snapshots are certain.
-        let after: Vec<AnalyzerSnapshot> = (0..8)
+        // The gap and the return to listening are status changes, so both are certain.
+        let mut after: Vec<AnalyzerSnapshot> = (0..2)
             .map(|_| rx.recv_timeout(TIMEOUT).expect("snapshot after the gap"))
             .collect();
+        let deadline = Instant::now() + TIMEOUT;
+        while analyzer.counters().analysed_frames < 2 * QUEUE_DEPTH as u64 {
+            assert!(Instant::now() < deadline, "the queue was not processed");
+            thread::sleep(Duration::from_millis(1));
+        }
+        after.extend(rx.try_iter());
         assert_eq!(after[0].status, AnalyzerStatus::Degraded);
         assert_eq!(after[0].snr_margin_db, None);
+        assert_eq!(after[1].status, AnalyzerStatus::Listening);
         assert!(after.iter().all(|s| s.dropped_packets == 2));
         let degraded = after
             .iter()
@@ -334,36 +452,114 @@ mod tests {
     #[test]
     fn samples_are_not_joined_across_a_gap() {
         // Neither packet fills a 10 ms frame alone; together they do.
-        let mut joined = Worker::new();
-        assert!(process(&mut joined, &mulaw(QUIET, 50), 0).is_empty());
-        assert_eq!(process(&mut joined, &mulaw(QUIET, 50), 0).len(), 1);
+        let mut joined = Bench::new(AnalyzerSettings::default());
+        assert!(joined.process(&mulaw(QUIET, 50), 0).is_empty());
+        assert_eq!(joined.process(&mulaw(QUIET, 50), 0).len(), 1);
 
-        let mut split = Worker::new();
-        assert!(process(&mut split, &mulaw(QUIET, 50), 0).is_empty());
-        let out = process(&mut split, &mulaw(QUIET, 50), 1);
+        let mut split = Bench::new(AnalyzerSettings::default());
+        assert!(split.process(&mulaw(QUIET, 50), 0).is_empty());
+        let out = split.process(&mulaw(QUIET, 50), 1);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].status, AnalyzerStatus::Degraded);
     }
 
     #[test]
     fn gap_clears_speech_evidence_but_keeps_the_noise_floor() {
-        let mut worker = Worker::new();
-        process(&mut worker, &mulaw(QUIET, 80 * 110), 0);
-        // Speech changes level all the time; a steady tone would count as noise.
-        let mut before = Vec::new();
-        for n in 0..200 {
-            let code = if n % 2 == 0 { LOUD } else { LESS_LOUD };
-            before.extend(process(&mut worker, &mulaw(code, 80), 0));
-        }
+        let mut bench = Bench::new(AnalyzerSettings::default());
+        bench.play(&[QUIET], 110);
+        let before = bench.play(SPEECH, 200);
         let last = before.last().expect("frames before the gap");
         assert_eq!(last.status, AnalyzerStatus::Speech);
+        assert!(last.speech_share >= 50);
 
-        let after = process(&mut worker, &mulaw(LOUD, 80 * 2), 3);
+        let after = bench.process(&mulaw(LOUD, 80 * 2), 3);
         assert_eq!(after[0].status, AnalyzerStatus::Degraded);
         assert_eq!(after[0].dropped_packets, 3);
         let next = &after[1];
-        assert_eq!(next.status, AnalyzerStatus::Listening);
-        assert_eq!(next.speech_share, 100);
+        assert_eq!(next.status, AnalyzerStatus::Cooldown);
+        assert_eq!(next.speech_share, 0);
         assert!(next.snr_margin_db.is_some(), "the floor was relearned");
+    }
+
+    #[test]
+    fn numbers_are_published_at_four_hertz() {
+        let mut bench = Bench::new(AnalyzerSettings::default());
+        // Ten seconds without a status change.
+        assert_eq!(bench.play(&[QUIET], 1_000).len(), 40);
+    }
+
+    #[test]
+    fn a_status_change_does_not_wait_for_the_interval() {
+        let mut bench = Bench::new(AnalyzerSettings::default());
+        assert_eq!(bench.play(&[QUIET], 3).len(), 1);
+        let out = bench.play(&[MULAW_MAX], 1);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].status, AnalyzerStatus::LowQuality);
+    }
+
+    #[test]
+    fn long_speech_alerts_once_per_cooldown_then_waits() {
+        let mut bench = Bench::new(AnalyzerSettings {
+            cooldown: Duration::from_secs(20),
+            ..AnalyzerSettings::default()
+        });
+        bench.play(&[QUIET], 110);
+        let out = bench.play(SPEECH, 3_000);
+        let alerts: Vec<_> = out.iter().filter(|s| s.alert).collect();
+        assert_eq!(alerts.len(), 2);
+        assert!(alerts.iter().all(|s| s.status == AnalyzerStatus::Speech));
+        let counters = bench.worker.policy.counters();
+        assert_eq!((counters.detections, counters.alerts), (1, 2));
+
+        let quiet = bench.play(&[QUIET], 2_000);
+        let mut statuses: Vec<_> = quiet.iter().map(|s| s.status).collect();
+        statuses.dedup();
+        assert_eq!(
+            statuses,
+            [
+                AnalyzerStatus::Speech,
+                AnalyzerStatus::Cooldown,
+                AnalyzerStatus::Listening
+            ]
+        );
+    }
+
+    #[test]
+    fn sensitivity_reaches_the_vad() {
+        // Two mu-law levels 7.6 dB apart: over the high margin, under the normal one.
+        let share = |sensitivity| {
+            let mut bench = Bench::new(AnalyzerSettings {
+                sensitivity,
+                ..AnalyzerSettings::default()
+            });
+            bench.play(&[0xD0], 110);
+            let out = bench.play(&[0xBE], 100);
+            out.last().expect("snapshot").speech_share
+        };
+        assert!(share(Sensitivity::High) > 0);
+        assert_eq!(share(Sensitivity::Normal), 0);
+        assert_eq!(share(Sensitivity::Low), 0);
+    }
+
+    #[test]
+    fn g711_full_scale_is_low_quality() {
+        let status = |codec, code| {
+            let packet = AudioPacket {
+                codec,
+                data: vec![code; 160],
+                pts_us: None,
+            };
+            Bench::new(AnalyzerSettings::default()).process(&packet, 0)[0].status
+        };
+        // The loudest positive and negative codes, then the next one down.
+        for (codec, clipped, loud) in [
+            (AudioCodec::Mulaw, [MULAW_MAX, 0x00], 0x81),
+            (AudioCodec::Alaw, [0xAA, 0x2A], 0xAB),
+        ] {
+            for code in clipped {
+                assert_eq!(status(codec, code), AnalyzerStatus::LowQuality);
+            }
+            assert_eq!(status(codec, loud), AnalyzerStatus::Listening);
+        }
     }
 }
