@@ -1240,9 +1240,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsSpeechExperimental => "Experimental",
         Key::SettingsSpeechOptIn => "Speech alerts",
-        Key::SettingsSpeechHint => {
-            "TV or radio can cause false alerts. Only streaming cameras are analysed."
-        }
+        Key::SettingsSpeechHint => "TV or radio can cause false alerts. Only streaming cameras are analysed.",
         Key::SettingsSpeechSensitivity => "Sensitivity",
         Key::SettingsSpeechCooldown => "Cooldown (seconds)",
         Key::EventDescMotion => "Something moved in view.",

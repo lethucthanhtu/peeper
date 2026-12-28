@@ -65,9 +65,7 @@ impl EnergyVad {
     }
 
     fn analyze(&mut self, samples: &[f32]) -> Frame {
-        let peak = samples
-            .iter()
-            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        let peak = samples.iter().fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
         if peak >= CLIPPED_PEAK {
             self.evidence.push_back(false);
             self.trim_evidence();
@@ -104,8 +102,8 @@ impl EnergyVad {
         }
         self.evidence.push_back(speech);
         self.trim_evidence();
-        let evidence =
-            self.evidence.iter().filter(|&&frame| frame).count() >= EVIDENCE_MIN_SPEECH_FRAMES;
+        let evidence = self.evidence.iter().filter(|&&frame| frame).count()
+            >= EVIDENCE_MIN_SPEECH_FRAMES;
         Frame {
             speech,
             snr_db: Some(snr_db),

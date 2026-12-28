@@ -1224,9 +1224,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsSpeechExperimental => "Thử nghiệm",
         Key::SettingsSpeechOptIn => "Cảnh báo lời nói",
-        Key::SettingsSpeechHint => {
-            "TV hoặc radio có thể gây cảnh báo nhầm. Chỉ phân tích camera đang phát trực tiếp."
-        }
+        Key::SettingsSpeechHint => "TV hoặc radio có thể gây cảnh báo nhầm. Chỉ phân tích camera đang phát trực tiếp.",
         Key::SettingsSpeechSensitivity => "Độ nhạy",
         Key::SettingsSpeechCooldown => "Thời gian chờ (giây)",
         Key::EventDescMotion => "Có vật chuyển động trong khung hình.",
