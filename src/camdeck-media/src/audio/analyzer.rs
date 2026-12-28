@@ -120,8 +120,13 @@ fn run(queue: Arc<Queue>, callback: Arc<dyn Fn(AnalyzerSnapshot) + Send + Sync>)
             packets.pop_front()
         };
         let Some(packet) = packet else { continue };
-        if decoder.as_ref().is_none_or(|(codec, _)| *codec != packet.codec) {
-            decoder = AudioDecoder::open(packet.codec).ok().map(|d| (packet.codec, d));
+        if decoder
+            .as_ref()
+            .is_none_or(|(codec, _)| *codec != packet.codec)
+        {
+            decoder = AudioDecoder::open(packet.codec)
+                .ok()
+                .map(|d| (packet.codec, d));
             vad.gap();
         }
         let Some((_, decoder)) = decoder.as_mut() else {

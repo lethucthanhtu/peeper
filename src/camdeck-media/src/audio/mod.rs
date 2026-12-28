@@ -12,8 +12,8 @@
 //! to [`MAX_LATE`] when it is early and drops it when it is more than [`MAX_LATE`] late.
 //! Nothing in the audio path ever blocks the demux or the video decoder.
 
-pub mod decode;
 pub mod analyzer;
+pub mod decode;
 pub mod resample;
 pub mod sink;
 pub mod vad;
