@@ -199,6 +199,40 @@ fn saved_audio_settings_survive_a_store_round_trip() {
 }
 
 #[test]
+fn default_build_preserves_preview_audio_settings_when_saving_loaded_config() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = data_dir(tmp.path());
+    let path = dir.config();
+    std::fs::write(
+        &path,
+        r#"version = 2
+
+[audio.cameras."lan:one"]
+speech = true
+sensitivity = "low"
+cooldown_s = 230
+"#,
+    )
+    .unwrap();
+
+    let store = ConfigStore::new(dir);
+    let loaded = store.load_config();
+    assert!(loaded.backup.is_none());
+    let want = CameraAudio {
+        speech: true,
+        sensitivity: AudioSensitivity::Low,
+        cooldown_s: 230,
+    };
+    assert_eq!(loaded.value.audio.camera(&cam()), want);
+
+    store.save_config(&loaded.value).unwrap();
+    let saved = store.load_config();
+    assert!(saved.backup.is_none());
+    assert_eq!(saved.value.audio, loaded.value.audio);
+    assert_eq!(saved.value.audio.camera(&cam()), want);
+}
+
+#[test]
 fn camera_table_holds_only_the_s2_fields() {
     let table = toml::Table::try_from(CameraAudio::default()).unwrap();
     let mut keys: Vec<&str> = table.keys().map(String::as_str).collect();
