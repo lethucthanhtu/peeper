@@ -4,11 +4,12 @@ use eframe::egui::{self, RichText};
 
 use camdeck_config::model::{AudioSensitivity, DndSchedule, NotificationConfig, StartupNotify};
 use camdeck_core::caps::EventKind;
+use camdeck_core::ids::DeviceId;
 
 use crate::camera_label::camera_labels_for;
 use crate::i18n::{self, Key};
-use crate::state::{AppState, Msg};
-use crate::ui::theme::{self, space, text};
+use crate::state::{AppState, Msg, SpeechStatus};
+use crate::ui::theme::{self, StatusTone, space, text};
 
 /// One hour:minute picker of the Do Not Disturb range, inside the right-aligned control slot of
 /// [`theme::settings_row`]. Each field is named for assistive technology, such as "Quiet hours
@@ -169,6 +170,7 @@ fn speech_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
             )
             .changed();
             if value.speech {
+                speech_status_line(ui, state, &cam.id, &cam.name);
                 theme::settings_divider(ui);
                 ui.horizontal(|ui| {
                     ui.label("Sensitivity");
@@ -202,6 +204,29 @@ fn speech_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
                 msgs.push(Msg::SetCameraAudio(cam.id.clone(), value));
             }
         }
+    });
+}
+
+/// What the analyzer does with an opted-in camera now, or why it does not analyse it.
+fn speech_status_line(ui: &mut egui::Ui, state: &AppState, id: &DeviceId, name: &str) {
+    let status = state.speech_status(id, state.tiles.get(id));
+    let tone = match status {
+        SpeechStatus::Listening | SpeechStatus::Speech | SpeechStatus::Cooldown => StatusTone::Good,
+        SpeechStatus::Off | SpeechStatus::NotStreaming => StatusTone::Idle,
+        _ => StatusTone::Warn,
+    };
+    let detail = i18n::speech_status::detail(status);
+    ui.horizontal_wrapped(|ui| {
+        theme::status_dot(ui, tone);
+        let line = format!("{}. {detail}", i18n::speech_status::label(status));
+        let resp = ui.label(
+            RichText::new(line)
+                .font(theme::font(text::BODY_SM))
+                .color(theme::palette().text_muted),
+        );
+        // Several cameras have a line like this, so its name says which one it is.
+        let label = format!("{name}, {}. {detail}", i18n::speech_status::titled(status));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
     });
 }
 

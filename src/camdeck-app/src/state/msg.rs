@@ -427,6 +427,9 @@ pub enum Msg {
     SetCameraDetection(DeviceId, CameraDetection),
     /// Changes one camera's experimental speech alert settings.
     SetCameraAudio(DeviceId, CameraAudio),
+    /// The speech analyzer's newest report about one camera.
+    #[cfg(feature = "preview")]
+    AnalyzerSnapshot(DeviceId, camdeck_media::audio::AnalyzerSnapshot),
     /// Several cameras' detection settings at once (one save, one LAN sync), e.g. "Objects for
     /// all cameras".
     SetCamerasDetection(Vec<(DeviceId, CameraDetection)>),

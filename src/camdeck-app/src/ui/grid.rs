@@ -734,11 +734,11 @@ pub fn show_with(
         let (tile_msgs, badges_bottom) =
             tile::show(ui, rect, &input, password, ctx_tile.hovered, boxes);
         msgs.extend(tile_msgs);
+        let top = super::audio::speech_badge(ui, rect, badges_bottom, state, &id, view.as_ref());
         if !has_card {
             // The detection badge and the alarm border mark the whole tile, like the selection
             // border, so they stay on top. The badge stacks under the record and siren badges.
             let painter = ui.painter_at(rect);
-            let top = badges_bottom + space::XS;
             mem.detect
                 .paint_problem(&painter, &state.settings.detection, &id, rect, top);
             if super::detect_overlay::paint_alarm(&painter, state, &id, rect, top) {

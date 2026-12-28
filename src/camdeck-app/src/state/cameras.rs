@@ -319,6 +319,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             state.recordings.remove(&id);
             state.audio.volumes.remove(&id);
+            state.analyzer_status.remove(&id);
             if state.audio.plays(&id) {
                 state.audio.on = None;
             }

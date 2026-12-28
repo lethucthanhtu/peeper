@@ -162,6 +162,11 @@ fn route(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         | Msg::StopAudio(..)
         | Msg::TalkHold(..)
         | Msg::TalkUpdate(..)) => audio::reduce(state, m),
+        #[cfg(feature = "preview")]
+        Msg::AnalyzerSnapshot(id, snapshot) => {
+            super::speech::store(state, id, snapshot.status.into());
+            Vec::new()
+        }
         m @ (Msg::Quick(..) | Msg::CamSettings(..) | Msg::Area(..) | Msg::Maint(..)) => {
             controls::reduce(state, m)
         }

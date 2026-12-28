@@ -41,6 +41,7 @@ mod router;
 pub mod scan;
 mod schedule;
 mod shell;
+mod speech;
 mod sync;
 mod to_config;
 
@@ -65,6 +66,7 @@ pub use ptz::{PtzCmd, PtzObservation};
 pub use recording::RecordEvent;
 pub use router::update;
 pub use shell::{Banner, BannerKind, Dialog, Dialogs};
+pub use speech::SpeechStatus;
 
 use alarms::autoplay_alarm;
 use cameras::load_groups;
@@ -119,6 +121,9 @@ pub struct AppState {
     /// When each running recording started.
     pub recordings: HashMap<DeviceId, Instant>,
     pub audio: AudioState,
+    /// The speech analyzer's last report per camera. Show [`AppState::speech_status`] instead: a
+    /// report outlives neither the stream nor the switch.
+    pub analyzer_status: HashMap<DeviceId, SpeechStatus>,
     /// Push-to-talk (ADR-0017).
     pub talk: crate::talk::TalkState,
     pub quick: crate::quick::QuickState,
@@ -278,6 +283,7 @@ impl AppState {
             preview: preview::PREVIEW,
             recordings: HashMap::new(),
             audio: AudioState::default(),
+            analyzer_status: HashMap::new(),
             talk: crate::talk::TalkState::default(),
             quick: crate::quick::QuickState::default(),
             cam_settings: crate::cam_settings::CamSettingsState::default(),

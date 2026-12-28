@@ -5,6 +5,8 @@
 //! A tile whose stream carries no audio shows neither the button nor the volume; its More
 //! menu shows only when the camera offers quick controls.
 
+mod speech_badge;
+
 use eframe::egui;
 
 use camdeck_core::ids::DeviceId;
@@ -14,6 +16,7 @@ use super::icons::{self, Icon};
 use crate::i18n;
 pub use crate::ports::tile_offers::{OfferedSettings, TileAudio};
 use crate::state::{AppState, Msg};
+pub use speech_badge::speech_badge;
 
 /// What the speaker button of a tile shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

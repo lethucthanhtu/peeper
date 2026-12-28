@@ -91,6 +91,9 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.settings.audio.camera(&id) == cam {
                 return vec![];
             }
+            if !cam.speech {
+                state.analyzer_status.remove(&id);
+            }
             state.settings.audio.set_camera(&id, cam);
             vec![Effect::SaveConfig]
         }

@@ -177,6 +177,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 view.state,
                 StateKind::Reconnecting | StateKind::DeviceLost | StateKind::ProviderUnavailable
             );
+            super::speech::stream_changed(state, &id, &view);
             state.tiles.insert(id.clone(), view);
             state.maint.stream_changed(&id, live);
             let out = state.quick.stream_changed(&id, live, failed);

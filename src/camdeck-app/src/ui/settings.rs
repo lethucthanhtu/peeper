@@ -404,6 +404,8 @@ mod layout_tests;
 mod question_tests;
 #[cfg(test)]
 mod search_tests;
+#[cfg(test)]
+mod speech_status_tests;
 
 #[cfg(test)]
 mod tests;

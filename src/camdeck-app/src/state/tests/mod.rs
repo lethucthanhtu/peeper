@@ -47,6 +47,7 @@ mod presets;
 mod preview;
 mod reload;
 mod schedule;
+mod speech;
 mod sync;
 mod sync_mode;
 mod wake;
