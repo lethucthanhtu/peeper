@@ -40,7 +40,11 @@ impl Shared {
             let mut current = lock(&self.analyzer);
             std::mem::replace(&mut *current, analyzer.clone())
         };
-        if let Some(old) = old {
+        if let Some(old) = old
+            && analyzer
+                .as_ref()
+                .is_none_or(|analyzer| !std::sync::Arc::ptr_eq(&old, analyzer))
+        {
             old.detach();
         }
     }
