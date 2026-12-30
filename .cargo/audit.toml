@@ -1,4 +1,4 @@
-# Reviewed cargo-audit exceptions (ADR-0055). The reason and the date to look again are in
-# .github/osv-scanner.toml; deny.toml ignores the same vulnerability.
+# Reviewed cargo-audit exceptions go here (ADR-0055). Keep the list equal to the one in deny.toml.
+# The reason and the date to look again go in .github/osv-scanner.toml.
 [advisories]
-ignore = ["RUSTSEC-2026-0724"]
+ignore = []

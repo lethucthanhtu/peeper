@@ -1,11 +1,5 @@
 # Reviewed OSV-Scanner exceptions (ADR-0055). Each one needs a reason and a date to look again.
-# The first is a vulnerability in code we do not build; deny.toml and .cargo/audit.toml ignore it too.
-# The others are "unmaintained" notices, not vulnerabilities; cargo audit reports them as warnings.
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0724"
-ignoreUntil = 2027-03-01
-reason = "zbus: local denial of service over D-Bus. Only on the Linux AT-SPI path of accesskit (eframe); not built for Windows, Android or iOS. The fix (6.9.0) is outside the ^5 range accesskit_unix and atspi allow."
+# All are "unmaintained" notices, not vulnerabilities; cargo audit reports them as warnings.
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0370"

@@ -27,6 +27,7 @@ pub fn random_port(not: u16) -> u16 {
 }
 
 /// Binds `127.0.0.1:port` exclusively and distinguishes a listener from a Windows reservation.
+/// Must run inside the host's runtime.
 pub(super) fn bind(port: u16) -> Result<tokio::net::TcpListener, HttpStatus> {
     let listener = match peeper_mcp::bind::bind_exclusive(port) {
         Ok(listener) => listener,
