@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: **Auto-turn to scan** in Settings > Local detection (on by default) decides whether the Map may start a scan with a PTZ camera by itself. Turning it off stops a scan the Map started and sends the camera back to its first saved position; scans you start yourself go on, and data already collected is kept.
 
 ### Changed
+- MCP: newly selected HTTP ports now use 40000-49151. If Windows reserved a saved port and no
+  program is listening, the connection panel explains the problem and offers another port.
 - The toolbar, the rail and the camera list now share one colour, with one thin line along the edge of the video area.
 - The 2D map now ships in every build. While story tracking is on, it keeps counts of how people walk between cameras on this PC, also if you turned tracking on before this update.
 - Map: the 2D map screen has a new header ("2D map", "Relative coordinates") with **Re-scan**, a strip of area chips ("Yard · 2 cameras") over a built map, and new cards for the empty map, a running scan (count, progress bar, **Stop scan**) and a scan that stopped before any map was made (**Retry**). Screen readers hear the progress and the failure at once.

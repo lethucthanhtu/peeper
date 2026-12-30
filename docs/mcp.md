@@ -57,9 +57,12 @@ agent is connected." while one is. Every tool call is written to the log (in
 - The server listens only on `127.0.0.1`, at `http://127.0.0.1:<port>/mcp`. There is no `0.0.0.0`,
   no LAN access and no TLS. No other program can share the port.
 - The port is picked once, the first time you turn **Allow AI agents (MCP)** on, from
-  49152-65535. It is saved in `config.toml` and never changed silently.
-- If the port is busy, the panel says so. Press **New port**, then update the address in your AI
-  apps. You can also press **New port** at any time to move to another one.
+  40000-49151. It is saved in `config.toml` and never changed silently. Existing saved ports
+  above this range continue to work and are not changed automatically.
+- If the port is busy, the panel says so. Press **Choose another port**, then update the address
+  in your AI apps. You can also use **Choose another port** at any time.
+- If Windows has reserved the port but no program is listening, the panel explains that and
+  offers **Choose another port**. The existing saved port stays until you choose a different one.
 
 ### The token
 

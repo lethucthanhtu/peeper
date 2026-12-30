@@ -1,5 +1,8 @@
 # ADR-0047: MCP over Streamable HTTP (loopback, opt-in) next to stdio
 
+> **Port range and reserved-port diagnosis are superseded by
+> [ADR-0092](0092-mcp-port-range-and-reserved-ports.md).**
+
 - Status: Accepted (owner, 2026-12-06). Amended 2026-12-06: the addendum's option 2 is chosen, so
   Peeper serves HTTP in-process and `peeper-mcp.exe` and stdio are gone (see Step 0 below).
   Amended 2026-12-07: Orca client (see the last section)
@@ -129,9 +132,9 @@ only if sidecar supervision proves to be a burden (see Revisit).
 Details:
 
 1. **Listener.** `127.0.0.1:<port>`, path `/mcp` only. Bind with an exclusive-address option so
-   no other process can share the port. The port is chosen once at first enable (dynamic range
-   49152-65535), saved in `config.toml [mcp] http_port`, shown in the panel, and never changed
-   silently; if it is busy the panel says so and offers a new one. No `0.0.0.0`, no `::`, no LAN,
+   no other process can share the port. The port is chosen once at first enable, saved in
+   `config.toml [mcp] http_port`, shown in the panel, and never changed silently; if it is busy
+   the panel says so and offers a new one. No `0.0.0.0`, no `::`, no LAN,
    no Tailscale, no TLS (ADR-0012 and ADR-0045's HTTPS rule are about non-loopback listeners).
 2. **Switches.** A third switch in Settings > Advanced, **Allow AI apps to connect over HTTP**
    (default off, needs Allow). The Allow and Control gates stay the only policy; they are read
@@ -476,8 +479,9 @@ only user today):
 Tick each with a test or a stated evidence; unticked items block release.
 
 1. **Bind.** `127.0.0.1` only, exclusive (`SO_EXCLUSIVEADDRUSE`), non-loopback addresses refused in
-   code; the port is chosen once from 49152-65535, saved and never changed silently; a busy port is
-   shown in the panel. No `0.0.0.0`, `::`, LAN or TLS.
+   code; the port is chosen once, saved and never changed silently; a busy port is shown in the
+   panel. Port selection and Windows-reserved-port diagnosis are specified by ADR-0092. No
+   `0.0.0.0`, `::`, LAN or TLS.
 2. **Optional hardening, not prototyped:** for each accepted connection, find the owner of the
    client end (the loopback TCP table gives a process id) and refuse a process that runs as a
    different Windows user. It would bring back part of the same-user rule the pipe had. It does not
