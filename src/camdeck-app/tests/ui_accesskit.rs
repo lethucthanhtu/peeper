@@ -1830,7 +1830,7 @@ fn mcp_http_panel_flow(lang: Lang) {
     harness.run();
     assert!(harness.state().state.settings.mcp_allow);
     let port = harness.state().state.settings.mcp_http_port;
-    assert!(port >= 49152, "a port from the dynamic range: {port}");
+    assert!((40_000..=49_151).contains(&port), "chosen port: {port}");
 
     let _ = harness.get_by_label(i18n::t(Key::McpHttpTitle));
     let _ = harness.get_by_label(&i18n::mcp_http_port(port));

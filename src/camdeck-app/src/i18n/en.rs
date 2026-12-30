@@ -638,6 +638,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpHttpTitle => "Local connection",
         Key::McpHttpStatusRunning => "The HTTP server is running.",
         Key::McpHttpStatusPortBusy => "Another program is using this port. Choose another port.",
+        Key::McpHttpStatusPortReserved => {
+            "Windows has reserved this port, although no program is using it. This can happen after a restart. Choose another port, then copy the new settings into your AI apps."
+        }
         Key::McpHttpStatusFailed => {
             "The HTTP server could not start or stopped too often. Turn Allow AI agents off and on to try again."
         }
@@ -747,14 +750,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsLogRestartTip => "Applies after restart.",
         Key::SettingsDataDir => "Data folder",
         Key::DirRejectedNotAbsolute => "Enter a full path (e.g. E:\\Peeper).",
-
         // Notification settings
         Key::SettingsNotifications => "Notifications",
         Key::SettingsNotificationsEnabled => "Enable system notifications",
         Key::SettingsNotificationsDnd => "Do Not Disturb",
         Key::SettingsNotificationsCameras => "Notify for cameras",
         Key::SettingsNotificationsKinds => "Event kinds",
-
         // Notification centre & events
         Key::NotificationsTitle => "Alerts",
         Key::NotificationsBellTooltip => "Alerts",
@@ -809,7 +810,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TimeHoursAgo => "{n}h ago",
         Key::TimeYesterday => "Yesterday",
         Key::TimeDaysAgo => "{n}d ago",
-
         // Add / Edit camera dialog
         Key::AddCamSavedHeading => "LAN cameras",
         Key::AddCamScanHeading => "On network",

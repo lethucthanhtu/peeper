@@ -634,6 +634,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpHttpStatusPortBusy => {
             "Một chương trình khác đang dùng cổng này. Hãy chọn cổng khác."
         }
+        Key::McpHttpStatusPortReserved => {
+            "Windows đã giữ riêng cổng này, dù không có chương trình nào đang dùng. Việc này có thể xảy ra sau khi khởi động lại máy. Hãy chọn cổng khác, rồi sao chép lại cấu hình mới vào các ứng dụng AI."
+        }
         Key::McpHttpStatusFailed => {
             "Máy chủ HTTP không khởi động được hoặc dừng quá nhiều lần. Hãy tắt rồi bật lại mục Cho phép tác nhân AI để thử lại."
         }
@@ -741,14 +744,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsLogRestartTip => "Áp dụng sau khi khởi động lại.",
         Key::SettingsDataDir => "Thư mục dữ liệu",
         Key::DirRejectedNotAbsolute => "Nhập đường dẫn đầy đủ (vd. E:\\Peeper).",
-
         // Notification settings
         Key::SettingsNotifications => "Thông báo",
         Key::SettingsNotificationsEnabled => "Bật thông báo hệ thống",
         Key::SettingsNotificationsDnd => "Không làm phiền",
         Key::SettingsNotificationsCameras => "Camera nhận thông báo",
         Key::SettingsNotificationsKinds => "Loại sự kiện",
-
         // Notification centre & events
         Key::NotificationsTitle => "Cảnh báo",
         Key::NotificationsBellTooltip => "Cảnh báo",
@@ -801,7 +802,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TimeHoursAgo => "{n} giờ trước",
         Key::TimeYesterday => "Hôm qua",
         Key::TimeDaysAgo => "{n} ngày trước",
-
         // Add / Edit camera dialog
         Key::AddCamSavedHeading => "Camera LAN",
         Key::AddCamScanHeading => "Trên mạng",

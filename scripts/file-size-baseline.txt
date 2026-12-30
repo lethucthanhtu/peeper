@@ -18,7 +18,6 @@
 4023 src/camdeck-app/src/i18n/mod.rs
 1775 src/camdeck-app/src/i18n/vi.rs
 1940 src/camdeck-app/src/mcp.rs
-862 src/camdeck-app/src/mcp_http.rs
 2049 src/camdeck-app/src/preset_schedule.rs
 924 src/camdeck-app/src/preset_thumbs.rs
 978 src/camdeck-app/src/sync_flow.rs

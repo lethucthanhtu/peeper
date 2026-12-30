@@ -388,7 +388,6 @@ define_keys! {
     PtzPresetSourceNoneTip,
     PtzPresetSchedulePaused,
     PtzPresetScheduleNone,
-
     // Window chrome
     WindowMinimize,
     WindowMaximize,
@@ -681,6 +680,7 @@ define_keys! {
     McpHttpTitle,
     McpHttpStatusRunning,
     McpHttpStatusPortBusy,
+    McpHttpStatusPortReserved,
     McpHttpStatusFailed,
     McpHttpStatusNoToken,
     McpHttpStatusBroken,

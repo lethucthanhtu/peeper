@@ -287,7 +287,7 @@ fn allowing_agents_chooses_a_port_once_and_keeps_it() {
     let fx = update(&mut st, Msg::SetMcpAllow(true));
     assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
     let port = st.settings.mcp_http_port;
-    assert!(port >= 49152, "chosen once from the dynamic range: {port}");
+    assert!((40_000..=49_151).contains(&port), "chosen port: {port}");
     update(&mut st, Msg::SetMcpAllow(false));
     update(&mut st, Msg::SetMcpAllow(true));
     assert_eq!(st.settings.mcp_http_port, port, "never changed silently");
@@ -322,6 +322,7 @@ fn an_old_config_that_allowed_agents_without_http_starts_with_access_off_once() 
     old.mcp.http_port = 51_234;
     let kept = AppState::new(&dir, &old, Layout::default());
     assert!(kept.settings.mcp_allow && kept.settings.mcp_control);
+    assert_eq!(kept.settings.mcp_http_port, 51_234);
     assert!(!kept.mcp_migrated_off, "HTTP was already agreed to");
 }
 
@@ -343,7 +344,7 @@ fn a_config_that_allows_agents_without_a_port_counts_as_off() {
     assert!(!saved.mcp.allow && !saved.mcp.control);
     update(&mut st, Msg::SetMcpAllow(true));
     assert!(
-        st.settings.mcp_http_port >= 49152,
+        (40_000..=49_151).contains(&st.settings.mcp_http_port),
         "turning it on picks a port"
     );
 }

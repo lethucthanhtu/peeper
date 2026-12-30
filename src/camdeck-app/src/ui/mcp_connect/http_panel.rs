@@ -27,6 +27,7 @@ fn status_key(status: HttpStatus) -> Option<Key> {
         HttpStatus::Off => None,
         HttpStatus::Running => Some(Key::McpHttpStatusRunning),
         HttpStatus::PortBusy => Some(Key::McpHttpStatusPortBusy),
+        HttpStatus::PortReserved => Some(Key::McpHttpStatusPortReserved),
         HttpStatus::Failed => Some(Key::McpHttpStatusFailed),
         HttpStatus::NoToken => Some(Key::McpHttpStatusNoToken),
         HttpStatus::Broken => Some(Key::McpHttpStatusBroken),
@@ -37,14 +38,21 @@ fn status_key(status: HttpStatus) -> Option<Key> {
 /// only restart the app offers, so it helps only when the port or the start failed; a missing
 /// token or a broken server needs another fix.
 fn restartable(status: HttpStatus) -> bool {
-    matches!(status, HttpStatus::PortBusy | HttpStatus::Failed)
+    matches!(
+        status,
+        HttpStatus::PortBusy | HttpStatus::PortReserved | HttpStatus::Failed
+    )
 }
 
 /// True when the status is a problem rather than "running" or "off".
 fn is_error(status: HttpStatus) -> bool {
     matches!(
         status,
-        HttpStatus::PortBusy | HttpStatus::Failed | HttpStatus::NoToken | HttpStatus::Broken
+        HttpStatus::PortBusy
+            | HttpStatus::PortReserved
+            | HttpStatus::Failed
+            | HttpStatus::NoToken
+            | HttpStatus::Broken
     )
 }
 
@@ -144,8 +152,9 @@ mod tests {
     use crate::ui::mcp_connect::test_support::{app_harness_with, store_with_token};
     use egui_kittest::kittest::Queryable;
 
-    const PROBLEMS: [(HttpStatus, Key); 4] = [
+    const PROBLEMS: [(HttpStatus, Key); 5] = [
         (HttpStatus::PortBusy, Key::McpHttpStatusPortBusy),
+        (HttpStatus::PortReserved, Key::McpHttpStatusPortReserved),
         (HttpStatus::Failed, Key::McpHttpStatusFailed),
         (HttpStatus::NoToken, Key::McpHttpStatusNoToken),
         (HttpStatus::Broken, Key::McpHttpStatusBroken),
@@ -173,6 +182,19 @@ mod tests {
             let line = format!("{}: {}", i18n::t(Key::McpHttpErrorWord), i18n::t(key));
             assert!(h.query_by_label(&line).is_some(), "{status:?}: {line}");
         }
+    }
+
+    #[test]
+    fn a_reserved_port_shows_its_message_and_new_port_buttons() {
+        let h = panel(HttpStatus::PortReserved);
+        let line = format!(
+            "{}: {}",
+            i18n::t(Key::McpHttpErrorWord),
+            i18n::t(Key::McpHttpStatusPortReserved)
+        );
+        assert!(h.query_by_label(&line).is_some(), "{line}");
+        assert!(h.query_by_label(i18n::t(Key::McpHttpRestart)).is_some());
+        assert!(h.query_by_label(i18n::t(Key::McpHttpNewPort)).is_some());
     }
 
     #[test]

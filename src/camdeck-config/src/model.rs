@@ -198,7 +198,7 @@ pub struct McpConfig {
     /// writes it equal to `allow`. A file with `allow = true` and `http = false` came from a stdio
     /// user, whose access is switched off once instead of opening a port by surprise.
     pub http: bool,
-    /// The HTTP port, chosen once at first enable from 49152-65535 and never changed silently.
+    /// The HTTP port, chosen once at first enable from 40000-49151 and never changed silently.
     /// `0` means none has been chosen yet.
     pub http_port: u16,
 }

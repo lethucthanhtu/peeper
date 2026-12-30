@@ -9,7 +9,6 @@
 //! switches apply to every request. The token lives only in the Credential Manager
 //! ([`SecretStore`]) and in memory, and is never logged.
 
-use std::net::{Ipv4Addr, TcpListener};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -26,11 +25,16 @@ use secrecy::{ExposeSecret as _, SecretString};
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
+mod port;
+mod status;
+
+use self::port::bind;
+use self::status::{Status, set_status};
+pub use port::{FIRST_PORT, random_port};
+pub use status::HttpStatus;
+
 /// Credential Manager entry of the token: `camdeck/mcp/http-token`.
 pub const TOKEN_REF: &str = "mcp/http-token";
-/// The ports Peeper picks from (the dynamic range).
-pub const FIRST_PORT: u16 = 49152;
-const PORT_COUNT: u32 = 65536 - FIRST_PORT as u32;
 /// Marks a token, so secret scanners can find a leak.
 pub const TOKEN_PREFIX: &str = "pmcp_";
 /// Worker threads of the server's own runtime.
@@ -38,24 +42,6 @@ const WORKERS: usize = 2;
 /// How long dropping the host (at exit) waits for the listeners to close. Stops while the app runs
 /// never wait: see [`HttpHost::sync`].
 const DROP_WAIT: Duration = Duration::from_secs(2);
-
-/// What the panel says about the HTTP server.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum HttpStatus {
-    /// Not wanted: "Allow AI agents" is off.
-    #[default]
-    Off,
-    Running,
-    /// Another program holds the port; the user can pick a new one.
-    PortBusy,
-    /// The server could not start.
-    Failed,
-    /// The Credential Manager would not give or keep the token.
-    NoToken,
-    /// A tool call failed inside Peeper, so agent access stays off until Peeper restarts. The
-    /// host itself never reports this; the app sets it.
-    Broken,
-}
 
 /// A fresh token: `pmcp_` and 256 random bits as base64url.
 pub fn new_token() -> Result<SecretString, SecretError> {
@@ -103,23 +89,6 @@ pub fn regenerate_token(store: &dyn SecretStore) -> Result<SecretString, SecretE
     Ok(token)
 }
 
-/// A random port from the dynamic range that nobody listens on right now (best effort), never
-/// `not`.
-pub fn random_port(not: u16) -> u16 {
-    let mut pick = FIRST_PORT;
-    for _ in 0..32 {
-        let mut bytes = [0u8; 4];
-        if getrandom::fill(&mut bytes).is_err() {
-            break;
-        }
-        pick = FIRST_PORT + (u32::from_le_bytes(bytes) % PORT_COUNT) as u16;
-        if pick != not && TcpListener::bind((Ipv4Addr::LOCALHOST, pick)).is_ok() {
-            return pick;
-        }
-    }
-    pick
-}
-
 /// What the server needs from the app.
 pub struct HostConfig {
     pub store: Arc<dyn SecretStore>,
@@ -134,8 +103,6 @@ pub struct HostConfig {
 pub fn tracing_log() -> Log {
     Arc::new(|line| tracing::info!("MCP {line}"))
 }
-
-type Status = Arc<Mutex<HttpStatus>>;
 
 /// One start of the server on `port`, or the record that it could not start there.
 struct Run {
@@ -188,11 +155,11 @@ impl HttpHost {
     }
 
     /// Brings the server in line with `want`: `Some(port)` serves on that port, `None` stops it
-    /// and drops every connection. A port that could not be opened is not tried again until the
-    /// port changes or `want` goes `None` and back.
+    /// and drops every connection. A failed port is not retried while the same run remains active;
+    /// disabling and re-enabling access, regenerating the token, or restarting Peeper starts again.
     ///
-    /// Called on the UI thread, so it never waits: a stop only cancels the server, and a start on
-    /// the port a stopped server may still hold waits for that server on the server's own runtime.
+    /// Called on the UI thread. A permission-denied bind may add up to 200 ms for its one loopback
+    /// probe. A start on a port a stopped server may still hold waits on the server's own runtime.
     pub fn sync(&self, want: Option<u16>) {
         let mut run = lock(&self.run);
         let Some(port) = want else {
@@ -386,42 +353,6 @@ impl Launch {
     }
 }
 
-/// Binds `127.0.0.1:port` exclusively. Must run inside the host's runtime.
-fn bind(port: u16) -> Result<tokio::net::TcpListener, HttpStatus> {
-    let listener = match peeper_mcp::bind::bind_exclusive(port) {
-        Ok(listener) => listener,
-        Err(e) if is_busy(&e) => {
-            tracing::warn!("the MCP HTTP port is in use by another program");
-            return Err(HttpStatus::PortBusy);
-        }
-        Err(e) => {
-            tracing::warn!(kind = ?e.kind(), "the MCP HTTP server could not open its port");
-            return Err(HttpStatus::Failed);
-        }
-    };
-    tokio::net::TcpListener::from_std(listener).map_err(|_| HttpStatus::Failed)
-}
-
-/// Another socket holds the port. Windows reports an exclusive holder as access denied.
-fn is_busy(e: &std::io::Error) -> bool {
-    matches!(
-        e.kind(),
-        std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
-    )
-}
-
-fn set_status(status: &Mutex<HttpStatus>, repaint: Option<&RepaintFn>, new: HttpStatus) {
-    let changed = {
-        let mut now = lock(status);
-        let changed = *now != new;
-        *now = new;
-        changed
-    };
-    if changed && let Some(repaint) = repaint {
-        repaint();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::AtomicBool;
@@ -488,14 +419,6 @@ mod tests {
         let store = InMemorySecretStore::new();
         store.set_unavailable(true);
         assert!(ensure_token(&store).is_err());
-    }
-
-    #[test]
-    fn random_ports_are_in_the_dynamic_range_and_differ_from_the_current_one() {
-        for _ in 0..20 {
-            let port = random_port(FIRST_PORT);
-            assert!(port > FIRST_PORT, "{port}");
-        }
     }
 
     #[test]
