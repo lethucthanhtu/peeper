@@ -2,7 +2,7 @@
 
 Current state and next step for the project. Update this file at the end of each wave.
 
-Last update: 2026-12-28.
+Last update: 2026-12-31.
 
 ## Audio intelligence
 
@@ -82,7 +82,17 @@ ADR-0079:
 - The 2D map ships in release builds. Looks for a map build are taken only while story tracking is on.
 - EZVIZ cloud live audio: the bridge logs the audio codec and why audio is dropped; G.711 over RTP goes to the audio path.
 
+## Done in W26
+
+- MCP over HTTP: a port that Windows reserves is told apart from a port in use, and new ports are picked from 40000 to 49151 ([ADR-0092](adr/0092-mcp-port-range-and-reserved-ports.md)).
+- Speech alert (ADR-0079 S2): wired to live tiles, in the preview build only.
+- The vulnerable D-Bus packages in the lock file are updated.
+
 ## 2D Map (0.5.61, not released)
+
+**Paused for new app code (owner, 2026-12-28).** The owner tried 0.5.61 and rejected the map: no camera turned, and it did not detect the house, the neighbours or the current facing. The agreed order is: mockup (approved), proof on one real camera, then app code. Prediction waits until the 2D map is complete.
+
+**Real-camera proof: open.** In a short check on 2026-12-31, control, measuring and stop worked, but the camera came back 36.9 px off; the limit is 30 px. The full scan did not run. A fix to the test driver is in review and has been shown in simulation only.
 
 | Slice | Status |
 |---|---|
@@ -110,7 +120,7 @@ ADR-0079:
 
 **Also built since 0.5.60:** the S1 frames were compared with the mockup ([map2d-output-check](design/map2d-output-check.md)); the **Auto-turn to scan** switch ([ADR-0088](adr/0088-map-auto-scan-setting.md)); the headless `Engine` ([ADR-0089](adr/0089-engine-seam.md)); the core stays free of the UI ([ADR-0090](adr/0090-core-stays-ui-free.md)).
 
-**Next:** one real-camera session for S2 and S4 with the owner. Do not release a 2D Map version before S2 has been tried on real cameras.
+**Next:** a new short check on one real camera, then one full scan, each after a new owner OK. Do not release a 2D Map version before S2 has been tried on real cameras.
 
 ## Next step
 
@@ -119,7 +129,7 @@ The account login is provisionally accepted. Next, in this order:
 1. Off-LAN EZVIZ audio: read the 0.5.59 logs from a machine off the LAN and fix the cause.
 2. Family share and sign-in by email code. Family share v1 is an encrypted file with a passphrase, on the LAN, for desktop: [ADR-0086](adr/0086-family-share-v1-encrypted-file-and-passphrase.md) has the owner's answers of 2026-12-24. Its code starts after the 2D map work, which the owner put first. Sign-in by email code gets ADR-0087, not yet written.
 3. EZVIZ talk off the LAN: the owner chose a live probe. It waits for a time when the owner is at the PC.
-4. ADR-0078 S2 and S4: one session on real cameras with the owner, asked first. S6, walls: automatic walls are stopped, because a small error in the camera angle gives false walls. Walls drawn by hand are not built; the owner looks at them again after S7. The two trial branches (`lethucthanhtu/s6l1-reader`, `lethucthanhtu/s6r2-walls`) are kept, and no new wall work starts.
+4. ADR-0078 S2 and S4: the real-camera proof above comes first. S6, walls: automatic walls are stopped, because a small error in the camera angle gives false walls. Walls drawn by hand are not built; the owner looks at them again after S7. The two trial branches (`lethucthanhtu/s6l1-reader`, `lethucthanhtu/s6r2-walls`) are kept, and no new wall work starts.
 5. Login follow-ups: a full two-device test, and the small review items that are still open.
 6. A release with the owner's OK, after S2 was tried on real cameras (owner, 2026-12-27).
 
